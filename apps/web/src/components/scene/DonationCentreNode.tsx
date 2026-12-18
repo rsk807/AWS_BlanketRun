@@ -6,6 +6,7 @@ import {
   GableRoof,
   SnowDrifts,
   GroundRing,
+  NameSign,
   LitWindow,
   PALETTE,
   useCladdingTexture,
@@ -95,6 +96,13 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
           skipFront={hallW + annexW + 2}
         />
       </group>
+
+      {/* Name sign on the apron corner, clear of the loading dock */}
+      <NameSign
+        text={centre.name}
+        accent="#f5a524"
+        position={[-annexSide * ((hallW + annexW + 1.0) / 2 - 0.65), APRON_H, hallD / 2 + 1.05]}
+      />
 
       {/* Concrete apron */}
       <mesh position={[0, APRON_H / 2, 0.15]} receiveShadow>

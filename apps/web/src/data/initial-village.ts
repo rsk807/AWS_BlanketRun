@@ -1,4 +1,4 @@
-import type { ActivityEvent, Delivery, DonationCentre, Shelter, Volunteer } from "@/types/domain";
+import type { ActivityEvent, Delivery, DonationCentre, Shelter, ShelterStaff, Volunteer } from "@/types/domain";
 
 /**
  * SAMPLE DATA. Static preview dataset for the Phase 1 frontend; it is not
@@ -69,7 +69,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
     rotationY: -Math.PI / 2,
     occupancy: 54,
     capacity: 60,
-    urgency: "CRITICAL",
     demands: [
       {
         id: "dem-101",
@@ -77,7 +76,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
         label: "Thermal Blankets",
         requestedQty: 30,
         fulfilledQty: 12,
-        urgency: "CRITICAL",
       },
       {
         id: "dem-102",
@@ -85,7 +83,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
         label: "Insulated Coats",
         requestedQty: 15,
         fulfilledQty: 6,
-        urgency: "HIGH",
       },
     ],
   },
@@ -97,7 +94,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
     rotationY: Math.PI,
     occupancy: 41,
     capacity: 50,
-    urgency: "HIGH",
     demands: [
       {
         id: "dem-201",
@@ -105,7 +101,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
         label: "Thermal Blankets",
         requestedQty: 24,
         fulfilledQty: 10,
-        urgency: "HIGH",
       },
     ],
   },
@@ -117,7 +112,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
     rotationY: Math.PI / 2,
     occupancy: 28,
     capacity: 40,
-    urgency: "MEDIUM",
     demands: [
       {
         id: "dem-301",
@@ -125,7 +119,6 @@ export const INITIAL_SHELTERS: Shelter[] = [
         label: "Sub-Zero Sleeping Bags",
         requestedQty: 14,
         fulfilledQty: 8,
-        urgency: "MEDIUM",
       },
     ],
   },
@@ -140,6 +133,7 @@ export const INITIAL_VOLUNTEERS: Volunteer[] = [
     coordinates: [-6.1, 0, -10.8],
     rotationY: 0.45,
     status: "ASSIGNED",
+    onShift: true,
     assignedCentreId: "centre-northwind",
   },
   {
@@ -150,6 +144,7 @@ export const INITIAL_VOLUNTEERS: Volunteer[] = [
     coordinates: [-6.4, 0, 1.4],
     rotationY: -0.35,
     status: "DELIVERING",
+    onShift: true,
     assignedCentreId: "centre-harbor",
   },
   {
@@ -160,6 +155,8 @@ export const INITIAL_VOLUNTEERS: Volunteer[] = [
     coordinates: [10.8, 0, -5.8],
     rotationY: -1.8,
     status: "IDLE",
+    onShift: true,
+    stationedAtShelterId: "shelter-pinecrest",
   },
   {
     id: "vol-kofi",
@@ -169,6 +166,7 @@ export const INITIAL_VOLUNTEERS: Volunteer[] = [
     coordinates: [-11.2, 0, 1.6],
     rotationY: 0.6,
     status: "ASSIGNED",
+    onShift: true,
     assignedCentreId: "centre-harbor",
   },
 ];
@@ -189,7 +187,7 @@ export const INITIAL_DELIVERIES: Delivery[] = [
     itemType: "THERMAL_BLANKET",
     quantity: 12,
     status: "RESERVED",
-    departAt: 1,
+    departAt: 4.5,
     cruiseSpeed: 2.6,
   },
   {
@@ -202,7 +200,7 @@ export const INITIAL_DELIVERIES: Delivery[] = [
     itemType: "THERMAL_BLANKET",
     quantity: 18,
     status: "RESERVED",
-    departAt: 2.5,
+    departAt: 6.5,
     cruiseSpeed: 2.8,
   },
   {
@@ -215,7 +213,7 @@ export const INITIAL_DELIVERIES: Delivery[] = [
     itemType: "SLEEPING_BAG",
     quantity: 6,
     status: "RESERVED",
-    departAt: 5,
+    departAt: 9.5,
     cruiseSpeed: 2.4,
   },
 ];
@@ -223,14 +221,20 @@ export const INITIAL_DELIVERIES: Delivery[] = [
 export const INITIAL_EVENTS: ActivityEvent[] = [
   {
     id: "evt-2",
-    timestamp: "11:11",
+    minutesAgo: 4,
     type: "ALERT",
     message: "Pinecrest Hearth Shelter reported a blanket shortage (18 needed).",
   },
   {
     id: "evt-3",
-    timestamp: "11:06",
+    minutesAgo: 9,
     type: "RESERVATION",
     message: "Arjun Mehta reserved 12 blankets from Harbor Ice Depot.",
   },
+];
+
+/** Unnamed staff who receive deliveries at the two shelters without a volunteer liaison. */
+export const SHELTER_STAFF: ShelterStaff[] = [
+  { id: "staff-cedarvale", shelterId: "shelter-cedarvale", coatColor: "#475569" },
+  { id: "staff-frostbrook", shelterId: "shelter-frostbrook", coatColor: "#3f6b66" },
 ];

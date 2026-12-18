@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
+import { findVehicle } from "@/simulation/registry";
 import { useVillageStore } from "@/store/village-store";
 
 import type { CameraPreset } from "@/types/domain";
@@ -33,6 +34,8 @@ const PRESET_VIEWS: Record<CameraPreset, View> = {
 };
 
 const FOCUS_OFFSET = new THREE.Vector3(14, 13.5, 16);
+/** Offset in a building's own frame: in front (+Z), slightly to one side, above. */
+const FRONT_OFFSET = new THREE.Vector3(7, 13.5, 18);
 
 // Footprint of the HUD panels in CSS px (kept in sync with VillageHudOverlay).
 const DESKTOP_INSPECTOR_PX = 344;
@@ -83,6 +86,10 @@ export function CameraRig() {
   const desiredTarget = useRef(PRESET_VIEWS.overview.target.clone());
   const isTransitioning = useRef(false);
   const initialised = useRef(false);
+  /** Van being followed, and the HUD/framing offset kept while following. */
+  const followId = useRef<string | null>(null);
+  const followOffset = useRef(new THREE.Vector3());
+  const followShift = useRef(new THREE.Vector3());
 
   // Narrow or portrait viewports need the camera further back to keep the
   // valley's width in frame. Rounded so it only changes across real layout
@@ -92,11 +99,21 @@ export function CameraRig() {
 
   useEffect(() => {
     let view: View;
+    followId.current = null;
     if (cameraCommand.kind === "preset") {
       view = PRESET_VIEWS[cameraCommand.preset];
+    } else if (cameraCommand.kind === "follow") {
+      const v = findVehicle(cameraCommand.vehicleId);
+      const target = v ? new THREE.Vector3(v.x, 0.6, v.z) : PRESET_VIEWS.overview.target.clone();
+      view = { target, position: target.clone().add(FOCUS_OFFSET) };
+      followId.current = v ? cameraCommand.vehicleId : null;
     } else {
       const target = new THREE.Vector3(...cameraCommand.target).setY(0.6);
-      view = { target, position: target.clone().add(FOCUS_OFFSET) };
+      const offset =
+        cameraCommand.facing === undefined
+          ? FOCUS_OFFSET.clone()
+          : FRONT_OFFSET.clone().applyAxisAngle(WORLD_UP, cameraCommand.facing);
+      view = { target, position: target.clone().add(offset) };
     }
 
     const offset = view.position.clone().sub(view.target).multiplyScalar(distanceScale);
@@ -113,6 +130,8 @@ export function CameraRig() {
     );
     desiredTarget.current.copy(framed.target);
     desiredPos.current.copy(framed.position);
+    followShift.current.copy(framed.target).sub(scaled.target);
+    followOffset.current.copy(framed.position).sub(framed.target);
 
     const controls = controlsRef.current;
     const snap = prefersReducedMotion || !initialised.current;
@@ -129,7 +148,28 @@ export function CameraRig() {
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
-    if (!controls || !isTransitioning.current) return;
+    if (!controls) return;
+
+    // Following a van: aim at where it is now (plus the HUD framing shift).
+    if (followId.current) {
+      const v = findVehicle(followId.current);
+      if (v) {
+        const aim = new THREE.Vector3(v.x, 0.6, v.z).add(followShift.current);
+        if (isTransitioning.current) {
+          desiredTarget.current.copy(aim);
+          desiredPos.current.copy(aim).add(followOffset.current);
+        } else {
+          // Arrived: glide target and camera together, keeping the user's orbit.
+          const k = 1 - Math.exp(-4 * Math.min(delta, 0.05));
+          const move = aim.sub(controls.target).multiplyScalar(k);
+          controls.target.add(move);
+          camera.position.add(move);
+          controls.update();
+          return;
+        }
+      }
+    }
+    if (!isTransitioning.current) return;
 
     const alpha = 1 - Math.exp(-3.6 * Math.min(delta, 0.05));
     camera.position.lerp(desiredPos.current, alpha);

@@ -3,6 +3,8 @@ import { HeadContent, Link, Outlet, Scripts, createRootRoute } from "@tanstack/r
 import { INTRO_GATE_SCRIPT } from "@/components/brand/brand-assets";
 import { IntroReveal } from "@/components/brand/IntroReveal";
 import { AppShell } from "@/components/layout/AppShell";
+import { useLocalClockDriver } from "@/lib/local-clock";
+import { SimulationRunner } from "@/simulation/SimulationRunner";
 import appCss from "@/styles/app.css?url";
 
 import type { ReactNode } from "react";
@@ -38,8 +40,11 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
+  // One shared clock and one simulation loop for the whole app.
+  useLocalClockDriver();
   return (
     <RootDocument>
+      <SimulationRunner />
       <IntroReveal />
       <AppShell>
         <Outlet />

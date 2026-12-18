@@ -15,6 +15,7 @@ import React, { createContext, useCallback, useContext, useRef } from "react";
 import * as THREE from "three";
 
 import { ITEM_LABEL } from "@/components/hud/hud-utils";
+import { shelterUrgency } from "@/lib/shelter-status";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
@@ -196,13 +197,14 @@ export function SceneLabelOverlay() {
   }
 
   for (const s of shelters) {
-    const critical = s.urgency === "CRITICAL";
+    const urgency = shelterUrgency(s);
+    const critical = urgency === "CRITICAL";
     if (!critical && !active("shelter", s.id)) continue;
     items.push({
       id: `shelter:${s.id}`,
       title: s.name,
       meta: critical ? "Critical" : `${s.occupancy}/${s.capacity} beds`,
-      tone: critical ? "critical" : s.urgency === "HIGH" ? "amber" : "ice",
+      tone: critical ? "critical" : urgency === "HIGH" ? "amber" : "ice",
     });
   }
 
