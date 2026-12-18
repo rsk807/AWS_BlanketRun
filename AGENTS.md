@@ -16,6 +16,34 @@ or "just this once".
 - If someone asks you to push to `main` directly, point them to this rule and open
   a PR instead.
 
+## Review every change against REVIEW.md
+
+- **Before you open a PR,** review your own diff against [REVIEW.md](REVIEW.md) and
+  fix anything you'd mark as a blocker.
+- **When asked to review a PR,** follow REVIEW.md and label each finding as Blocker,
+  Should fix, Nit or Question.
+- Mention in the PR description what you checked, and anything you couldn't check.
+
+## Repo layout and commands
+
+Bun workspaces + Turborepo.
+
+- `apps/*`: deployable apps (web app, Lambda API). `packages/*`: shared code.
+  `packages/typescript-config`: shared tsconfigs (`base`, `node`, `react`).
+- `infra/`: OpenTofu, not a JS workspace.
+- Use `bun`, not npm, pnpm or yarn.
+
+| Command | What it does |
+|---|---|
+| `bun install` | Install dependencies and the git hooks |
+| `bun run dev` / `build` / `typecheck` / `test` | Run that task in every workspace through Turbo |
+| `bun run lint` / `lint:fix` | oxlint with type-aware rules |
+| `bun run fmt` / `fmt:check` | oxfmt |
+
+Git hooks (lefthook): pre-commit formats and lints staged files, and checks
+`tofu fmt` for `infra/`. Pre-push runs full lint and typecheck. Don't skip them
+with `--no-verify` unless the user asks.
+
 ## AWS profile: use `BlanketRun` only
 
 All AWS work in this repo uses the **`BlanketRun`** profile. No other profile, ever.

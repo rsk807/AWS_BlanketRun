@@ -1,0 +1,28 @@
+{
+  "name": "blanketrun",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "prepare": "lefthook install",
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "oxlint --type-aware --no-error-on-unmatched-pattern",
+    "lint:fix": "oxlint --type-aware --fix --no-error-on-unmatched-pattern",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
+  },
+  "devDependencies": {
+    "lefthook": "^2.3.3",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.0.2009",
+    "turbo": "^2.11.14",
+    "typescript": "^7.0.2"
+  },
+  "packageManager": "bun@1.4.4"
+}
