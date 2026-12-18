@@ -14,6 +14,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import React, { createContext, useCallback, useContext, useRef } from "react";
 import * as THREE from "three";
 
+import { ITEM_LABEL } from "@/components/hud/hud-utils";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
@@ -164,7 +165,7 @@ function LabelChip({ item, registry }: { item: VisibleLabelItem; registry: Label
         )}
       />
       <span className="font-medium text-white">{item.title}</span>
-      {item.meta && <span className="font-mono text-[10px] text-slate-400">{item.meta}</span>}
+      {item.meta && <span className="num text-[10px] text-slate-400">{item.meta}</span>}
     </div>
   );
 }
@@ -212,7 +213,12 @@ export function SceneLabelOverlay() {
 
   for (const d of deliveries) {
     if (!active("delivery", d.id)) continue;
-    items.push({ id: `delivery:${d.id}`, title: d.vehicleLabel, meta: `${d.quantity} blankets`, tone: "amber" });
+    items.push({
+      id: `delivery:${d.id}`,
+      title: d.vehicleLabel,
+      meta: `${d.quantity} ${ITEM_LABEL[d.itemType]}`,
+      tone: "amber",
+    });
   }
 
   return (

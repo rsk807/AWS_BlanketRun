@@ -1,14 +1,16 @@
-import { useFrame } from "@react-three/fiber";
-import React, { useEffect, useMemo } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
 import { useVillageStore, type SnowIntensity } from "@/store/village-store";
 
+import { useLighting } from "./lighting-presets";
 import { mulberry32 } from "./village-layout";
 
-const BOUNDS_XZ = 64;
-const MAX_Y = 24;
+/** Snow volume around the camera target (x/z half-extent and height). */
+const HALF_EXTENT = 30;
+const MAX_Y = 26;
 
 function createFlakeTexture() {
   const size = 64;
@@ -17,10 +19,12 @@ function createFlakeTexture() {
   canvas.height = size;
   const ctx = canvas.getContext("2d");
   if (ctx) {
+    // Solid core with a short soft edge reads as a flake, not a blur.
     const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     g.addColorStop(0, "rgba(255,255,255,1)");
-    g.addColorStop(0.35, "rgba(240,247,255,0.75)");
-    g.addColorStop(1, "rgba(220,235,255,0)");
+    g.addColorStop(0.45, "rgba(255,255,255,0.9)");
+    g.addColorStop(0.75, "rgba(245,250,255,0.35)");
+    g.addColorStop(1, "rgba(240,246,255,0)");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
   }
@@ -31,6 +35,7 @@ function createFlakeTexture() {
 
 interface LayerConfig {
   count: number;
+  /** World-space size; ~0.5 renders a few pixels wide at overview distance. */
   size: number;
   opacity: number;
   fallSpeed: number;
@@ -40,12 +45,14 @@ interface LayerConfig {
 
 const LAYERS: Record<Exclude<SnowIntensity, "off">, LayerConfig[]> = {
   subtle: [
-    { count: 420, size: 0.16, opacity: 0.55, fallSpeed: 0.75, sway: 0.25, seed: 7 },
-    { count: 140, size: 0.23, opacity: 0.6, fallSpeed: 1.0, sway: 0.35, seed: 19 },
+    { count: 900, size: 0.42, opacity: 0.75, fallSpeed: 0.9, sway: 0.35, seed: 7 },
+    { count: 260, size: 0.7, opacity: 0.85, fallSpeed: 1.2, sway: 0.45, seed: 19 },
+    { count: 40, size: 0.95, opacity: 0.7, fallSpeed: 1.5, sway: 0.5, seed: 31 },
   ],
   steady: [
-    { count: 950, size: 0.17, opacity: 0.65, fallSpeed: 1.15, sway: 0.4, seed: 7 },
-    { count: 320, size: 0.24, opacity: 0.7, fallSpeed: 1.5, sway: 0.55, seed: 19 },
+    { count: 2200, size: 0.45, opacity: 0.8, fallSpeed: 1.4, sway: 0.5, seed: 7 },
+    { count: 650, size: 0.75, opacity: 0.9, fallSpeed: 1.8, sway: 0.6, seed: 19 },
+    { count: 90, size: 0.95, opacity: 0.75, fallSpeed: 2.2, sway: 0.7, seed: 31 },
   ],
 };
 
@@ -54,13 +61,17 @@ function SnowLayer({
   texture,
   qualityScale,
   paused,
+  color,
+  opacityScale,
 }: {
   config: LayerConfig;
   texture: THREE.Texture;
   qualityScale: number;
   paused: boolean;
+  color: string;
+  opacityScale: number;
 }) {
-  const count = Math.max(80, Math.floor(config.count * qualityScale));
+  const count = Math.max(60, Math.floor(config.count * qualityScale));
 
   const { geometry, speeds, phases } = useMemo(() => {
     const rand = mulberry32(config.seed);
@@ -68,9 +79,9 @@ function SnowLayer({
     const fall = new Float32Array(count);
     const phase = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (rand() - 0.5) * BOUNDS_XZ;
+      positions[i * 3] = (rand() - 0.5) * HALF_EXTENT * 2;
       positions[i * 3 + 1] = rand() * MAX_Y;
-      positions[i * 3 + 2] = (rand() - 0.5) * BOUNDS_XZ;
+      positions[i * 3 + 2] = (rand() - 0.5) * HALF_EXTENT * 2;
       fall[i] = config.fallSpeed * (0.7 + rand() * 0.6);
       phase[i] = rand() * Math.PI * 2;
     }
@@ -87,9 +98,8 @@ function SnowLayer({
     const t = state.clock.elapsedTime;
     const attr = geometry.getAttribute("position") as THREE.BufferAttribute;
     const arr = attr.array as Float32Array;
-    const half = BOUNDS_XZ / 2;
-    // Gentle global wind gusts shared by all flakes.
-    const wind = Math.sin(t * 0.13) * 0.35;
+    // A slow shared gust keeps the whole field drifting together.
+    const wind = Math.sin(t * 0.13) * 0.4 + 0.15;
 
     for (let i = 0; i < count; i++) {
       const idx = i * 3;
@@ -98,8 +108,10 @@ function SnowLayer({
       arr[idx + 2] += Math.cos(t * 0.5 + phases[i]) * config.sway * 0.6 * dt;
 
       if (arr[idx + 1] < 0) arr[idx + 1] += MAX_Y;
-      if (arr[idx] > half) arr[idx] -= BOUNDS_XZ;
-      else if (arr[idx] < -half) arr[idx] += BOUNDS_XZ;
+      if (arr[idx] > HALF_EXTENT) arr[idx] -= HALF_EXTENT * 2;
+      else if (arr[idx] < -HALF_EXTENT) arr[idx] += HALF_EXTENT * 2;
+      if (arr[idx + 2] > HALF_EXTENT) arr[idx + 2] -= HALF_EXTENT * 2;
+      else if (arr[idx + 2] < -HALF_EXTENT) arr[idx + 2] += HALF_EXTENT * 2;
     }
     attr.needsUpdate = true;
   });
@@ -111,9 +123,11 @@ function SnowLayer({
         size={config.size}
         sizeAttenuation
         transparent
-        opacity={config.opacity}
+        opacity={config.opacity * opacityScale}
         depthWrite={false}
-        color="#f4f8ff"
+        color={color}
+        toneMapped={false}
+        fog={false}
       />
     </points>
   );
@@ -122,13 +136,22 @@ function SnowLayer({
 export function Snowfall({ qualityScale = 1 }: { qualityScale?: number }) {
   const snowIntensity = useVillageStore((s) => s.snowIntensity);
   const prefersReducedMotion = usePrefersReducedMotion();
+  const lighting = useLighting();
+  const groupRef = useRef<THREE.Group>(null);
   const texture = useMemo(createFlakeTexture, []);
   useEffect(() => () => texture.dispose(), [texture]);
+
+  // Centre the snow volume on whatever the camera is looking at.
+  const controls = useThree((s) => s.controls) as unknown as { target?: THREE.Vector3 } | null;
+  useFrame(() => {
+    const target = controls?.target;
+    if (groupRef.current && target) groupRef.current.position.set(target.x, 0, target.z);
+  });
 
   if (snowIntensity === "off") return null;
 
   return (
-    <group>
+    <group ref={groupRef}>
       {LAYERS[snowIntensity].map((layer) => (
         <SnowLayer
           key={`${snowIntensity}-${layer.seed}`}
@@ -136,6 +159,8 @@ export function Snowfall({ qualityScale = 1 }: { qualityScale?: number }) {
           texture={texture}
           qualityScale={qualityScale}
           paused={prefersReducedMotion}
+          color={lighting.flakeColor}
+          opacityScale={lighting.flakeOpacity}
         />
       ))}
     </group>

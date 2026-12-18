@@ -1,8 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { pct, urgencyTone } from "@/components/hud/hud-utils";
+import { ITEM_LABEL, PHASE_META, pct, urgencyTone } from "@/components/hud/hud-utils";
 import { DataSourceNotice, PageHeader, StatTile } from "@/components/layout/PageHeader";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
@@ -17,6 +16,7 @@ function OperationsPage() {
   const shelters = useVillageStore((s) => s.shelters);
   const deliveries = useVillageStore((s) => s.deliveries);
   const events = useVillageStore((s) => s.events);
+  const simStatus = useVillageStore((s) => s.simStatus);
 
   const nameOfCentre = (id: string) => centres.find((c) => c.id === id)?.name ?? id;
   const nameOfShelter = (id: string) => shelters.find((s) => s.id === id)?.name ?? id;
@@ -83,13 +83,11 @@ function OperationsPage() {
                     {centre.inventory.map((item) => (
                       <tr key={item.itemType}>
                         <td className="py-1 text-slate-300">{item.label}</td>
-                        <td className="py-1 text-right font-mono tabular-nums text-white">
+                        <td className="py-1 text-right num  text-white">
                           {item.availableQty}
-                          <span className="text-slate-500"> avail</span>
+                          <span className="text-slate-400"> avail</span>
                         </td>
-                        <td className="w-24 py-1 text-right font-mono tabular-nums text-slate-400">
-                          {item.reservedQty} res
-                        </td>
+                        <td className="w-24 py-1 text-right num  text-slate-400">{item.reservedQty} res</td>
                       </tr>
                     ))}
                   </tbody>
@@ -125,7 +123,7 @@ function OperationsPage() {
                     <div key={demand.id} className="space-y-1.5">
                       <div className="flex items-baseline justify-between text-xs">
                         <span className="text-slate-300">{demand.label}</span>
-                        <span className="font-mono tabular-nums text-slate-400">
+                        <span className="num  text-slate-400">
                           {demand.fulfilledQty}/{demand.requestedQty} received
                         </span>
                       </div>
@@ -145,25 +143,34 @@ function OperationsPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Vans on the road</CardTitle>
+            <CardTitle>Delivery runs</CardTitle>
+            <CardDescription>Demonstration scenario. It advances only while the village map is open.</CardDescription>
           </CardHeader>
           <CardContent className="divide-y divide-white/[0.06]">
-            {deliveries.map((del) => (
-              <div key={del.id} className="flex items-start justify-between gap-3 py-3 text-xs first:pt-0 last:pb-0">
-                <div className="min-w-0">
-                  <p className="font-medium text-white">
-                    {del.vehicleLabel} <span className="font-normal text-slate-400">· {del.volunteerName}</span>
-                  </p>
-                  <p className="mt-0.5 text-slate-400">
-                    {nameOfCentre(del.centreId)} → {nameOfShelter(del.shelterId)}
-                  </p>
+            {deliveries.map((del) => {
+              const phase = PHASE_META[simStatus[del.id]?.phase ?? "waiting"];
+              return (
+                <div key={del.id} className="flex items-start justify-between gap-3 py-3 text-xs first:pt-0 last:pb-0">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white">
+                      {del.vehicleLabel} <span className="font-medium text-slate-400">· {del.volunteerName}</span>
+                    </p>
+                    <p className="mt-0.5 text-slate-400">
+                      {nameOfCentre(del.centreId)} → {nameOfShelter(del.shelterId)}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <span className={cn("inline-flex items-center gap-1.5 font-semibold", phase.tone)}>
+                      <span className={cn("size-1.5 rounded-full", phase.dot)} aria-hidden />
+                      {phase.label}
+                    </span>
+                    <p className="num mt-1 text-slate-400">
+                      {del.quantity} {ITEM_LABEL[del.itemType]}
+                    </p>
+                  </div>
                 </div>
-                <div className="shrink-0 text-right">
-                  <Badge variant="amber">In transit</Badge>
-                  <p className="mt-1 font-mono tabular-nums text-slate-400">{del.quantity} blankets</p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </CardContent>
         </Card>
 
@@ -175,7 +182,7 @@ function OperationsPage() {
             <ol className="divide-y divide-white/[0.06]">
               {events.map((evt) => (
                 <li key={evt.id} className="flex items-baseline gap-3 py-2.5 text-xs first:pt-0 last:pb-0">
-                  <time className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500">{evt.timestamp}</time>
+                  <time className="shrink-0 num text-[11px]  text-slate-400">{evt.timestamp}</time>
                   <span className="text-slate-200">{evt.message}</span>
                 </li>
               ))}

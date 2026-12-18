@@ -15,40 +15,40 @@ const NAV_ITEMS = [
   { href: "/concurrency", label: "Concurrency" },
 ] as const;
 
+function Stat({ value, label, tone }: { value: number; label: string; tone?: "critical" }) {
+  return (
+    <div className="flex flex-col items-end leading-none">
+      <span
+        className={cn("num text-[13px] font-bold", tone === "critical" && value > 0 ? "text-red-300" : "text-white")}
+      >
+        {value}
+      </span>
+      <span className="mt-1 text-[10px] font-medium text-slate-400">{label}</span>
+    </div>
+  );
+}
+
 function HeaderStats() {
   const centres = useVillageStore((s) => s.centres);
   const shelters = useVillageStore((s) => s.shelters);
-  const deliveries = useVillageStore((s) => s.deliveries);
+  const simStatus = useVillageStore((s) => s.simStatus);
 
-  const totalBlankets = centres.reduce(
-    (sum, c) =>
-      sum +
-      c.inventory
-        .filter((item) => item.itemType === "THERMAL_BLANKET")
-        .reduce((acc, item) => acc + item.availableQty, 0),
-    0,
-  );
-  const activeVans = deliveries.filter((d) => d.status !== "DELIVERED").length;
-  const criticalShelters = shelters.filter((s) => s.urgency === "CRITICAL").length;
+  const blankets = centres
+    .flatMap((c) => c.inventory)
+    .filter((item) => item.itemType === "THERMAL_BLANKET")
+    .reduce((sum, item) => sum + item.availableQty, 0);
+  const vansOut = Object.values(simStatus).filter(
+    (s) => s.phase === "outbound" || s.phase === "unloading" || s.phase === "returning",
+  ).length;
+  const critical = shelters.filter((s) => s.urgency === "CRITICAL").length;
 
   return (
-    <div className="hidden items-center gap-4 text-xs text-slate-400 lg:flex">
-      <div className="flex items-baseline gap-1.5">
-        <span className="font-mono font-medium tabular-nums text-slate-100">{totalBlankets}</span>
-        <span>blankets in stock</span>
-      </div>
-      <div className="flex items-baseline gap-1.5">
-        <span className="font-mono font-medium tabular-nums text-slate-100">{activeVans}</span>
-        <span>vans out</span>
-      </div>
-      <div className="flex items-baseline gap-1.5">
-        <span
-          className={cn("font-mono font-medium tabular-nums", criticalShelters > 0 ? "text-red-300" : "text-slate-100")}
-        >
-          {criticalShelters}
-        </span>
-        <span>critical</span>
-      </div>
+    <div className="hidden items-center gap-5 lg:flex">
+      <Stat value={blankets} label="Blankets in stock" />
+      <span className="h-6 w-px bg-white/[0.08]" aria-hidden />
+      <Stat value={vansOut} label="Vans on the road" />
+      <span className="h-6 w-px bg-white/[0.08]" aria-hidden />
+      <Stat value={critical} label="Critical shelters" tone="critical" />
     </div>
   );
 }
@@ -57,9 +57,9 @@ function DataSourceTag() {
   return (
     <span
       title={DATA_SOURCE.detail}
-      className="hidden items-center gap-1.5 rounded-md border border-white/[0.08] px-2 py-1 text-[11px] text-slate-400 sm:flex"
+      className="hidden items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-300 sm:flex"
     >
-      <span className="size-1.5 rounded-full bg-slate-500" aria-hidden />
+      <span className="size-1.5 rounded-full bg-slate-400" aria-hidden />
       {DATA_SOURCE.label}
     </span>
   );
@@ -81,16 +81,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [mobileMenuOpen]);
 
   return (
-    <div className="relative min-h-dvh w-full bg-navy-950 text-slate-100">
-      <header className="fixed inset-x-0 top-0 z-40 h-12 border-b border-white/[0.07] bg-[#0a1322]/95 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-5">
-          <div className="flex items-center gap-7">
-            <Link to="/" className="flex shrink-0 items-center gap-2 text-slate-100 hover:text-white">
-              <BrandMark className="size-5" />
-              <span className="font-display text-sm font-semibold tracking-tight">Blanket Run</span>
+    <div
+      className={cn(
+        "relative min-h-dvh w-full bg-navy-950 text-slate-100",
+        // Dashboard pages get a faint cold glow from above; the village is the backdrop otherwise.
+        !isSceneRoute && "bg-[radial-gradient(1200px_480px_at_50%_-120px,rgba(56,120,190,0.16),transparent)]",
+      )}
+    >
+      <header
+        data-hud-panel
+        className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[rgb(9_17_31/0.58)] shadow-[0_1px_0_rgb(255_255_255/0.03),0_12px_30px_-20px_rgb(2_6_23/0.9)] backdrop-blur-xl backdrop-saturate-150"
+      >
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex items-center gap-8">
+            <Link to="/" className="flex shrink-0 items-center gap-2.5 text-white">
+              <BrandMark className="size-[22px]" />
+              <span className="text-[15px] font-extrabold tracking-[-0.02em]">Blanket Run</span>
             </Link>
 
-            <nav aria-label="Primary" className="hidden items-center gap-0.5 md:flex">
+            <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
               {NAV_ITEMS.map(({ href, label }) => {
                 const active = pathname === href;
                 return (
@@ -99,24 +108,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     to={href}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "relative px-2.5 py-3.5 text-xs font-medium transition-colors",
-                      active ? "text-white" : "text-slate-400 hover:text-slate-200",
+                      "relative rounded-md px-3 py-1.5 text-[13px] font-semibold transition-colors duration-150",
+                      active
+                        ? "bg-white/[0.08] text-white"
+                        : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-100",
                     )}
                   >
                     {label}
-                    {active && <span className="absolute inset-x-2.5 -bottom-px h-px bg-amber-400" aria-hidden />}
+                    {active && (
+                      <span
+                        className="absolute inset-x-3 -bottom-[11px] h-[2px] rounded-full bg-amber-400"
+                        aria-hidden
+                      />
+                    )}
                   </Link>
                 );
               })}
             </nav>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-5">
             <HeaderStats />
             <DataSourceTag />
             <button
               type="button"
-              className="flex size-8 cursor-pointer items-center justify-center rounded-md text-slate-300 hover:bg-white/[0.06] hover:text-white md:hidden"
+              className="flex size-9 cursor-pointer items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white md:hidden"
               aria-label={mobileMenuOpen ? "Close navigation" : "Open navigation"}
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav"
@@ -131,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <nav
             id="mobile-nav"
             aria-label="Primary"
-            className="border-b border-white/[0.07] bg-[#0a1322] px-2 py-2 md:hidden"
+            className="animate-fade-in border-t border-white/[0.06] px-2 py-2 md:hidden"
           >
             {NAV_ITEMS.map(({ href, label }) => {
               const active = pathname === href;
@@ -142,15 +158,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-current={active ? "page" : undefined}
                   onClick={() => setMobileMenuOpen(false)}
                   className={cn(
-                    "block rounded-md px-3 py-2.5 text-sm transition-colors",
-                    active ? "bg-white/[0.06] text-white" : "text-slate-300 hover:bg-white/[0.04]",
+                    "block rounded-md px-3 py-2.5 text-sm font-semibold transition-colors",
+                    active ? "bg-white/[0.08] text-white" : "text-slate-300 hover:bg-white/[0.04]",
                   )}
                 >
                   {label}
                 </Link>
               );
             })}
-            <p className="px-3 pb-1 pt-2 text-[11px] text-slate-500">
+            <p className="px-3 pb-1 pt-2 text-[11px] text-slate-400">
               {DATA_SOURCE.label} · {DATA_SOURCE.detail}
             </p>
           </nav>
@@ -160,7 +176,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main
         className={cn(
           "w-full",
-          isSceneRoute ? "h-dvh overflow-hidden pt-12" : "mx-auto max-w-6xl px-4 pb-16 pt-20 sm:px-6",
+          // The village runs edge to edge behind the translucent header.
+          isSceneRoute ? "h-dvh overflow-hidden" : "mx-auto max-w-6xl px-4 pb-20 pt-24 sm:px-6",
         )}
       >
         {children}

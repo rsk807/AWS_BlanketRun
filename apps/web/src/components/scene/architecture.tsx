@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 
+import { useLighting } from "./lighting-presets";
+
 /**
  * Procedural architectural primitives shared by the village buildings.
  * Everything is generated from code: no external models or textures.
@@ -65,6 +67,8 @@ interface GableRoofProps {
   wallColor: string;
   snowColor?: string;
   trimColor?: string;
+  /** Hang icicles along both eaves (main roofs only; skip on small porches). */
+  icicles?: boolean;
 }
 
 /**
@@ -82,6 +86,7 @@ export function GableRoof({
   wallColor,
   snowColor = PALETTE.snow,
   trimColor = PALETTE.fascia,
+  icicles = false,
 }: GableRoofProps) {
   const gableGeo = useDisposable(() => createGableGeometry(width - 0.02, depth - 0.02, rise), [width, depth, rise]);
 
@@ -139,7 +144,158 @@ export function GableRoof({
         <cylinderGeometry args={[0.09, 0.09, roofLen - 0.06, 8]} />
         <meshStandardMaterial color={snowColor} roughness={0.93} />
       </mesh>
+      {icicles && (
+        <Icicles length={roofLen - 0.2} eaveZ={run + nZ * boardT} eaveY={-overhang * Math.tan(theta) - 0.02} />
+      )}
     </group>
+  );
+}
+
+/** Deterministic pseudo-random value in [0, 1) for a given index and seed. */
+function hash(i: number, seed: number) {
+  const x = Math.sin(i * 127.1 + seed * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+/** Icicles hanging along both eaves of a gable roof. */
+function Icicles({ length, eaveZ, eaveY }: { length: number; eaveZ: number; eaveY: number }) {
+  const ref = React.useRef<THREE.InstancedMesh>(null);
+  const items = useMemo(() => {
+    const out: { x: number; z: number; len: number }[] = [];
+    const count = Math.max(3, Math.floor(length / 0.26));
+    for (const side of [1, -1]) {
+      for (let i = 0; i < count; i++) {
+        const r = hash(i, side + length);
+        // Leave natural gaps; vary length so the row never looks combed.
+        if (r < 0.28) continue;
+        out.push({
+          x: -length / 2 + (i + 0.5) * (length / count) + (hash(i, 7) - 0.5) * 0.08,
+          z: side * eaveZ,
+          len: 0.07 + r * 0.2,
+        });
+      }
+    }
+    return out;
+  }, [length, eaveZ]);
+
+  React.useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const m = new THREE.Object3D();
+    items.forEach((it, i) => {
+      m.position.set(it.x, eaveY - it.len / 2, it.z);
+      m.rotation.set(Math.PI, 0, 0);
+      m.scale.set(1, it.len, 1);
+      m.updateMatrix();
+      mesh.setMatrixAt(i, m.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [items, eaveY]);
+
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, items.length]} key={items.length}>
+      <coneGeometry args={[0.022, 1, 5]} />
+      <meshStandardMaterial color="#dceefc" roughness={0.15} metalness={0.05} transparent opacity={0.9} />
+    </instancedMesh>
+  );
+}
+
+/**
+ * Soft snow drifts banked against a rectangular footprint. Mounds are placed
+ * deterministically from `seed`, so every building gets its own pattern.
+ */
+export function SnowDrifts({
+  width,
+  depth,
+  seed,
+  skipFront = 1.6,
+}: {
+  width: number;
+  depth: number;
+  seed: number;
+  /** Clear width left in front of the entrance (+Z side). */
+  skipFront?: number;
+}) {
+  const ref = React.useRef<THREE.InstancedMesh>(null);
+  const mounds = useMemo(() => {
+    const out: { x: number; z: number; sx: number; sz: number; sy: number }[] = [];
+    const perimeter: [number, number, number][] = []; // x, z, along-edge rotation
+    const step = 0.55;
+    for (let x = -width / 2; x <= width / 2; x += step) {
+      perimeter.push([x, -depth / 2, 0]);
+      if (Math.abs(x) > skipFront / 2) perimeter.push([x, depth / 2, 0]);
+    }
+    for (let z = -depth / 2 + step; z < depth / 2; z += step) {
+      perimeter.push([-width / 2, z, 1]);
+      perimeter.push([width / 2, z, 1]);
+    }
+    perimeter.forEach(([x, z, alongZ], i) => {
+      const r = hash(i, seed);
+      if (r < 0.35) return;
+      const big = 0.35 + r * 0.45;
+      out.push({
+        x: x + (hash(i, seed + 3) - 0.5) * 0.2,
+        z: z + (hash(i, seed + 5) - 0.5) * 0.2,
+        sx: alongZ ? big * 0.7 : big * 1.4,
+        sz: alongZ ? big * 1.4 : big * 0.7,
+        sy: 0.1 + r * 0.14,
+      });
+    });
+    return out;
+  }, [width, depth, seed, skipFront]);
+
+  React.useLayoutEffect(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const m = new THREE.Object3D();
+    mounds.forEach((d, i) => {
+      m.position.set(d.x, 0, d.z);
+      m.scale.set(d.sx, d.sy, d.sz);
+      m.updateMatrix();
+      mesh.setMatrixAt(i, m.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [mounds]);
+
+  return (
+    <instancedMesh ref={ref} args={[undefined, undefined, mounds.length]} key={mounds.length} receiveShadow>
+      <sphereGeometry args={[0.5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2]} />
+      <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
+    </instancedMesh>
+  );
+}
+
+let contactShadowTexture: THREE.CanvasTexture | null = null;
+function getContactShadowTexture() {
+  if (contactShadowTexture) return contactShadowTexture;
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 8, 32, 32, 32);
+    g.addColorStop(0, "rgba(10,18,32,0.55)");
+    g.addColorStop(1, "rgba(10,18,32,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  contactShadowTexture = new THREE.CanvasTexture(canvas);
+  return contactShadowTexture;
+}
+
+/**
+ * Cheap ambient-occlusion stand-in: a soft dark falloff under a footprint so
+ * buildings sit in the snow instead of floating on it. One shared texture.
+ */
+export function ContactShadow({ width, depth, opacity = 0.7 }: { width: number; depth: number; opacity?: number }) {
+  const texture = useMemo(getContactShadowTexture, []);
+  return (
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} renderOrder={1}>
+      <planeGeometry args={[width, depth]} />
+      <meshBasicMaterial map={texture} transparent opacity={opacity} depthWrite={false} />
+    </mesh>
   );
 }
 
@@ -165,6 +321,7 @@ export function LitWindow({
   cool = false,
   mullions = true,
 }: WindowProps) {
+  const lighting = useLighting();
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
       <mesh>
@@ -176,7 +333,7 @@ export function LitWindow({
         <meshStandardMaterial
           color={cool ? PALETTE.glassCool : PALETTE.glassWarm}
           emissive={cool ? "#7fb8ec" : PALETTE.glassWarmEmissive}
-          emissiveIntensity={glow}
+          emissiveIntensity={glow * lighting.windowGlow}
           roughness={0.35}
           toneMapped={false}
         />

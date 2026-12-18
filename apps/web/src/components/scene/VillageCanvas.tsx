@@ -14,6 +14,7 @@ import { LabelRegistryProvider, SceneLabelOverlay, SceneLabelProjector } from ".
 import { ShelterNode } from "./ShelterNode";
 import { Snowfall } from "./Snowfall";
 import { TerrainAndRoads } from "./TerrainAndRoads";
+import { TrafficController } from "./TrafficController";
 import { VillageLoadingFallback } from "./VillageLoadingFallback";
 import { VolunteerActor } from "./VolunteerActor";
 
@@ -31,6 +32,7 @@ function VillageWorld({ qualityScale }: { qualityScale: number }) {
       <Forest />
       <Snowfall qualityScale={qualityScale} />
       <SceneLabelProjector />
+      <TrafficController />
 
       {centres.map((centre) => (
         <DonationCentreNode key={centre.id} centre={centre} />

@@ -1,7 +1,17 @@
 import React, { useEffect } from "react";
 import * as THREE from "three";
 
-import { GableRoof, GroundRing, LitWindow, PALETTE, useCladdingTexture, useShutterTexture } from "./architecture";
+import {
+  ContactShadow,
+  GableRoof,
+  SnowDrifts,
+  GroundRing,
+  LitWindow,
+  PALETTE,
+  useCladdingTexture,
+  useShutterTexture,
+} from "./architecture";
+import { useLighting } from "./lighting-presets";
 import { useLabelAnchor } from "./SceneLabels";
 import { useEntityInteraction } from "./use-entity-interaction";
 
@@ -39,6 +49,7 @@ const DEFAULT_DEPOT: DepotStyle = {
 
 export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
   const { isSelected, isHovered, handlers } = useEntityInteraction("centre", centre.id);
+  const lighting = useLighting();
   const style = DEPOT_STYLES[centre.id] ?? DEFAULT_DEPOT;
   const { hallW, hallD, hallH, annexSide } = style;
 
@@ -74,6 +85,17 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
 
   return (
     <group position={centre.coordinates} rotation={[0, centre.rotationY ?? 0, 0]} {...handlers}>
+      {/* Grounding: contact shadow and drifts along the apron edges (dock side kept clear) */}
+      <ContactShadow width={hallW + annexW + 3.2} depth={hallD + 4.2} opacity={0.55} />
+      <group position={[0, 0, 0.15]}>
+        <SnowDrifts
+          width={hallW + annexW + 1.1}
+          depth={hallD + 2.3}
+          seed={centre.coordinates[2]}
+          skipFront={hallW + annexW + 2}
+        />
+      </group>
+
       {/* Concrete apron */}
       <mesh position={[0, APRON_H / 2, 0.15]} receiveShadow>
         <boxGeometry args={[hallW + annexW + 1.0, APRON_H, hallD + 2.2]} />
@@ -93,12 +115,18 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
         position={[hallX, eaveY, hallZ]}
         wallColor={PALETTE.steel}
         trimColor="#1b2533"
+        icicles
       />
 
       {/* Clerestory light band under the eave */}
       <mesh position={[hallX, eaveY - 0.26, hallFront + 0.012]}>
         <planeGeometry args={[hallW - 0.5, 0.16]} />
-        <meshStandardMaterial color={PALETTE.glassCool} emissive="#8cc4f5" emissiveIntensity={0.9} toneMapped={false} />
+        <meshStandardMaterial
+          color={PALETTE.glassCool}
+          emissive="#8cc4f5"
+          emissiveIntensity={0.9 * lighting.windowGlow}
+          toneMapped={false}
+        />
       </mesh>
 
       {/* Raised loading dock */}
@@ -122,7 +150,12 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
             {open && (
               <mesh position={[0, doorH * 0.3, -0.002]}>
                 <planeGeometry args={[doorW, doorH * 0.6]} />
-                <meshStandardMaterial color="#ffd9a0" emissive="#f0a040" emissiveIntensity={0.9} toneMapped={false} />
+                <meshStandardMaterial
+                  color="#ffd9a0"
+                  emissive="#f0a040"
+                  emissiveIntensity={0.9 * lighting.windowGlow}
+                  toneMapped={false}
+                />
               </mesh>
             )}
             <mesh position={[0, open ? doorH * 0.8 : doorH / 2, 0.004]}>
@@ -158,7 +191,7 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
       </group>
       <pointLight
         position={[doorXs[0], APRON_H + 1.4, hallFront + 1.1]}
-        intensity={2.6}
+        intensity={2.6 * lighting.pointLight}
         distance={4.5}
         decay={2}
         color="#ffc27a"
@@ -206,7 +239,12 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
         {/* Amber sign band, the depot's restrained identity marker */}
         <mesh position={[0, APRON_H + annexH - 0.14, annexD / 2 + 0.03]}>
           <boxGeometry args={[annexW - 0.2, 0.12, 0.03]} />
-          <meshStandardMaterial color="#f2b35a" emissive="#e08a1c" emissiveIntensity={1.2} toneMapped={false} />
+          <meshStandardMaterial
+            color="#f2b35a"
+            emissive="#e08a1c"
+            emissiveIntensity={1.2 * Math.max(0.5, lighting.lampGlow)}
+            toneMapped={false}
+          />
         </mesh>
 
         {/* Signal mast with a small status beacon */}

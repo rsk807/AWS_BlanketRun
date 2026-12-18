@@ -68,9 +68,10 @@ export interface Delivery {
   itemType: ItemType;
   quantity: number;
   status: DeliveryStatus;
-  waypoints: Coordinates3D[];
-  speed: number;
-  initialProgress: number;
+  /** Seconds after the scenario starts that the van leaves the depot. */
+  departAt: number;
+  /** Cruising speed in world units per second. Routes come from the road graph. */
+  cruiseSpeed: number;
 }
 
 export interface ActivityEvent {
