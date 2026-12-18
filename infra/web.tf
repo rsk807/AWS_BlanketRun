@@ -8,9 +8,11 @@ resource "aws_amplify_app" "web" {
   # Amplify can't turn off its default amplifyapp.com address, so send it to the
   # custom domain instead. Rules run top to bottom, so this must stay first.
   # The address is written out because the app can't reference its own default_domain.
+  # Amplify only accepts a bare domain as the source of a domain redirect: adding a
+  # path such as /<*> stops the rule from matching at all.
   custom_rule {
-    source = "https://main.dgmviu4uj7pwb.amplifyapp.com/<*>"
-    target = "https://${var.app_domain}/<*>"
+    source = "https://main.dgmviu4uj7pwb.amplifyapp.com"
+    target = "https://${var.app_domain}"
     status = "301"
   }
 
