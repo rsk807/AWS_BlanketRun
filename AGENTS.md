@@ -1,5 +1,21 @@
 # Agent instructions
 
+## Every change goes through a pull request
+
+Nothing lands on `main` without a PR. No exceptions for small fixes, docs, reverts
+or "just this once".
+
+- **Never commit or push to `main` directly.** Start a branch for every change,
+  push the branch and open a PR against `main`.
+- **Never force-push `main`**, and never rewrite or delete its history.
+- **Wait for CI to pass** before the PR is merged. If CI fails, fix it on the branch.
+- **Don't merge a PR yourself** unless the user asks you to merge that specific PR.
+- **Infrastructure changes go through PRs too.** Run `tofu plan` locally to check
+  your work, but don't run `tofu apply` locally. CI applies `infra/` when the PR
+  merges to `main`.
+- If someone asks you to push to `main` directly, point them to this rule and open
+  a PR instead.
+
 ## AWS profile: use `BlanketRun` only
 
 All AWS work in this repo uses the **`BlanketRun`** profile. No other profile, ever.
