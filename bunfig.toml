@@ -1,0 +1,5 @@
+[install]
+registry = "https://registry.npmjs.org"
+# Only install package versions that have been public for at least 3 days,
+# so a freshly hijacked release has time to be caught and pulled.
+minimumReleaseAge = 259200
