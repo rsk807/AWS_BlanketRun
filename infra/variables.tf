@@ -5,9 +5,9 @@ variable "aws_profile" {
 }
 
 variable "github_repo" {
-  description = "GitHub repo (owner/name) allowed to assume the CI roles."
+  description = "GitHub repo allowed to assume the CI roles, as it appears in GitHub OIDC tokens: owner@owner_id/name@repo_id. GitHub puts the numeric IDs in the token subject, which also stops a deleted-and-recreated repo with the same name from getting in."
   type        = string
-  default     = "rsk807/AWS_BlanketRun"
+  default     = "rsk807@149878351/AWS_BlanketRun@1501567886"
 }
 
 variable "app_domain" {
