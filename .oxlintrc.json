@@ -26,7 +26,14 @@
     "typescript/restrict-template-expressions": "warn",
     "import/no-cycle": ["warn", { "maxDepth": 3 }],
     "promise/no-return-wrap": "error",
-    "react/rules-of-hooks": "error"
+    "react/rules-of-hooks": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/immutability": "warn",
+    "react/refs": "warn",
+    "react/use-memo": "warn",
+    "react/set-state-in-effect": "warn",
+    "react-hooks/exhaustive-deps": "warn",
+    "typescript/no-unsafe-type-assertion": "off"
   },
   "ignorePatterns": ["**/dist/**", "**/.output/**", "**/routeTree.gen.ts", "infra/**"]
 }
