@@ -42,7 +42,7 @@ export function LightingAndFog({ qualityScale = 1 }: { qualityScale?: number }) 
         shadow-normalBias={0.03}
       />
 
-      <directionalLight position={[16, 8, -18]} intensity={preset.fillIntensity} color="#f6b56a" />
+      <directionalLight position={[16, 8, -18]} intensity={preset.fillIntensity} color={preset.fillColor} />
     </>
   );
 }

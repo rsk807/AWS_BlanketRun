@@ -1,14 +1,27 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useState } from "react";
 
+import { EventTime } from "@/components/ui/local-time";
 import { DATA_SOURCE } from "@/data/data-source";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
 import { EVENT_TONE } from "./hud-utils";
 
-export function ActivityList({ limit, className }: { limit?: number; className?: string }) {
-  const events = useVillageStore((s) => s.events);
+import type { ActivityEvent } from "@/types/domain";
+
+export function ActivityList({
+  limit,
+  className,
+  events: given,
+}: {
+  limit?: number;
+  className?: string;
+  /** Show these events instead of the whole log (e.g. one depot's dispatches). */
+  events?: ActivityEvent[];
+}) {
+  const all = useVillageStore((s) => s.events);
+  const events = given ?? all;
   const visible = limit ? events.slice(0, limit) : events;
 
   if (visible.length === 0) {
@@ -20,8 +33,8 @@ export function ActivityList({ limit, className }: { limit?: number; className?:
       {visible.map((evt) => {
         const tone = EVENT_TONE[evt.type];
         return (
-          <li key={evt.id} className="grid grid-cols-[2.6rem_1fr] gap-x-2 text-xs leading-snug">
-            <time className="pt-px num text-[11px]  text-slate-400">{evt.timestamp}</time>
+          <li key={evt.id} className="grid grid-cols-[3.9rem_1fr] gap-x-2 text-xs leading-snug">
+            <EventTime event={evt} className="num pt-px text-[11px] text-slate-400" />
             <p className="text-slate-300">
               <span className={cn("mr-1.5 inline-block size-1.5 -translate-y-px rounded-full", tone.dot)} aria-hidden />
               <span className="sr-only">{tone.label}: </span>
@@ -57,7 +70,7 @@ export function ActivityFeed() {
         <span className="shrink-0 font-medium text-slate-200">Activity</span>
         {!open && latest ? (
           <span className="flex min-w-0 flex-1 items-center gap-2 text-slate-400">
-            <span className="shrink-0 num text-[11px]  text-slate-400">{latest.timestamp}</span>
+            <EventTime event={latest} className="num shrink-0 text-[11px] text-slate-400" />
             <span className="truncate">{latest.message}</span>
           </span>
         ) : (

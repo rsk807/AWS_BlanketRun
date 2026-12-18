@@ -3,6 +3,7 @@ import { Canvas, useFrame, type RootState } from "@react-three/fiber";
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
+import { SHELTER_STAFF } from "@/data/initial-village";
 import { useVillageStore } from "@/store/village-store";
 
 import { CameraRig } from "./CameraRig";
@@ -11,12 +12,12 @@ import { DonationCentreNode } from "./DonationCentreNode";
 import { Forest } from "./Forest";
 import { LightingAndFog } from "./LightingAndFog";
 import { LabelRegistryProvider, SceneLabelOverlay, SceneLabelProjector } from "./SceneLabels";
+import { SelectedRoute } from "./SelectedRoute";
 import { ShelterNode } from "./ShelterNode";
 import { Snowfall } from "./Snowfall";
 import { TerrainAndRoads } from "./TerrainAndRoads";
-import { TrafficController } from "./TrafficController";
 import { VillageLoadingFallback } from "./VillageLoadingFallback";
-import { VolunteerActor } from "./VolunteerActor";
+import { StaffActor, VolunteerActor } from "./VolunteerActor";
 
 function VillageWorld({ qualityScale }: { qualityScale: number }) {
   const centres = useVillageStore((s) => s.centres);
@@ -32,7 +33,6 @@ function VillageWorld({ qualityScale }: { qualityScale: number }) {
       <Forest />
       <Snowfall qualityScale={qualityScale} />
       <SceneLabelProjector />
-      <TrafficController />
 
       {centres.map((centre) => (
         <DonationCentreNode key={centre.id} centre={centre} />
@@ -43,6 +43,11 @@ function VillageWorld({ qualityScale }: { qualityScale: number }) {
       {volunteers.map((volunteer) => (
         <VolunteerActor key={volunteer.id} volunteer={volunteer} />
       ))}
+      {SHELTER_STAFF.map((member) => (
+        <StaffActor key={member.id} id={member.id} coatColor={member.coatColor} />
+      ))}
+      <SelectedRoute />
+
       {deliveries.map((delivery) => (
         <DeliveryVehicle key={delivery.id} delivery={delivery} />
       ))}

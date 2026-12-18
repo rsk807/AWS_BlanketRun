@@ -5,6 +5,7 @@ import { buildingAccessPoint } from "@/simulation/road-graph";
 import { useVillageStore } from "@/store/village-store";
 
 import { PALETTE } from "./architecture";
+import { ClockTower } from "./ClockTower";
 import { useLighting } from "./lighting-presets";
 import {
   LAMP_POSITIONS,
@@ -294,8 +295,9 @@ function Roads() {
             <boxGeometry args={[seg.width + 0.9, 0.024, len + 0.9]} />
             <meshStandardMaterial color="#c3cfdc" roughness={0.95} />
           </mesh>
-          {/* Ploughed, packed-snow road surface */}
-          <mesh position={[0, 0.03, 0]} receiveShadow>
+          {/* Ploughed, packed-snow road surface. A tiny per-segment lift stops
+              overlapping segments at junctions from z-fighting. */}
+          <mesh position={[0, 0.03 + idx * 0.0015, 0]} receiveShadow>
             <boxGeometry args={[seg.width, 0.03, len]} />
             <meshStandardMaterial map={texture} roughness={0.85} />
           </mesh>
@@ -348,41 +350,14 @@ function Roundabout() {
         <meshStandardMaterial color="#6a7484" roughness={0.9} />
       </mesh>
 
-      {/* Lantern monument */}
-      <group position={[0, 0.14, 0]}>
-        <mesh position={[0, 0.18, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.8, 0.36, 0.8]} />
-          <meshStandardMaterial color={PALETTE.stone} roughness={0.92} />
-        </mesh>
-        <mesh position={[0, 0.38, 0]}>
-          <boxGeometry args={[0.74, 0.05, 0.74]} />
-          <meshStandardMaterial color={PALETTE.snow} roughness={0.93} />
-        </mesh>
-        <mesh position={[0, 1.18, 0]} castShadow>
-          <cylinderGeometry args={[0.06, 0.1, 1.55, 8]} />
-          <meshStandardMaterial color="#1f2937" metalness={0.5} roughness={0.45} />
-        </mesh>
-        <mesh position={[0, 2.06, 0]}>
-          <boxGeometry args={[0.28, 0.34, 0.28]} />
-          <meshStandardMaterial
-            color="#ffe2a8"
-            emissive="#f5a524"
-            emissiveIntensity={1.8 * lighting.lampGlow}
-            toneMapped={false}
-          />
-        </mesh>
-        <mesh position={[0, 2.32, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
-          <coneGeometry args={[0.28, 0.24, 4]} />
-          <meshStandardMaterial color="#1f2937" roughness={0.7} />
-        </mesh>
-        <pointLight position={[0, 2.1, 0]} intensity={5 * lighting.pointLight} distance={8} decay={2} color="#ffb85c" />
-      </group>
+      {/* The village clock tower: local time, centre of the roundabout */}
+      <ClockTower />
 
-      {/* Benches around the monument, facing outwards */}
+      {/* Benches around the clock tower, facing outwards */}
       {[0, 1, 2, 3].map((i) => {
         const a = Math.PI / 4 + (i * Math.PI) / 2;
         return (
-          <group key={i} position={[Math.cos(a) * 1.3, 0.14, Math.sin(a) * 1.3]} rotation={[0, -a + Math.PI / 2, 0]}>
+          <group key={i} position={[Math.cos(a) * 1.58, 0.14, Math.sin(a) * 1.58]} rotation={[0, -a + Math.PI / 2, 0]}>
             <mesh position={[0, 0.2, 0]} castShadow>
               <boxGeometry args={[0.8, 0.07, 0.28]} />
               <meshStandardMaterial color="#6b4a30" roughness={0.88} />

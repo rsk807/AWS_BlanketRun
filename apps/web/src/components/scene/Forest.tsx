@@ -44,42 +44,69 @@ const TREE_TIERS: Record<TreeKind, { trunk: [number, number, number]; tiers: Tie
   },
 };
 
+const SNOW_LINE: Record<TreeKind, number> = { spruce: 0.58, fir: 0.54, pine: 0.4 };
+
 const NEEDLE = new THREE.Color("#1f4a41");
 const NEEDLE_DEEP = new THREE.Color("#163a34");
 const SNOW = new THREE.Color("#eef4fb");
 const BARK = new THREE.Color("#4a3426");
 
-/** One merged, vertex-coloured geometry per tree type (trunk + tiers + snow tips). */
-function buildTreeGeometry(kind: TreeKind, snowLine: number) {
+/** Deterministic noise in [0, 1) for tree shaping. */
+function hash(...n: number[]) {
+  let h = 0;
+  for (const v of n) h = Math.sin(h * 1.7 + v * 12.9898 + 78.233) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+/**
+ * One merged, vertex-coloured geometry per tree type and variant: trunk plus
+ * tiers whose rims are irregular and droop at the branch tips, with snow that
+ * settles unevenly on the upper slopes and dusts the branches below.
+ */
+function buildTreeGeometry(kind: TreeKind, snowLine: number, variant: number) {
   const spec = TREE_TIERS[kind];
   const parts: THREE.BufferGeometry[] = [];
   const c = new THREE.Color();
 
-  const paint = (geo: THREE.BufferGeometry, colorAt: (localY: number) => THREE.Color) => {
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const col = colorAt(pos.getY(i));
-      colors[i * 3] = col.r;
-      colors[i * 3 + 1] = col.g;
-      colors[i * 3 + 2] = col.b;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  };
-
   const [rTop, rBottom, trunkH] = spec.trunk;
   const trunk = new THREE.CylinderGeometry(rTop, rBottom, trunkH, 6);
-  paint(trunk, () => BARK);
+  const trunkColors = new Float32Array(trunk.attributes.position.count * 3);
+  for (let i = 0; i < trunk.attributes.position.count; i++) trunkColors.set([BARK.r, BARK.g, BARK.b], i * 3);
+  trunk.setAttribute("color", new THREE.BufferAttribute(trunkColors, 3));
   trunk.translate(0, trunkH / 2, 0);
   parts.push(trunk);
 
   spec.tiers.forEach((tier, idx) => {
-    const cone = new THREE.ConeGeometry(tier.radius, tier.height, 8, 3);
-    paint(cone, (localY) => {
-      const t = (localY + tier.height / 2) / tier.height; // 0 at rim, 1 at tip
-      if (t >= snowLine) return SNOW;
-      return c.copy(NEEDLE_DEEP).lerp(NEEDLE, Math.min(1, t * 1.4 + idx * 0.1));
-    });
+    const segments = 11;
+    const cone = new THREE.ConeGeometry(tier.radius, tier.height, segments, 4);
+    const pos = cone.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const t = (y + tier.height / 2) / tier.height; // 0 at rim, 1 at tip
+      const ang = Math.atan2(z, x);
+      const sector = Math.round(((ang + Math.PI) / (Math.PI * 2)) * segments) % segments;
+      // Irregular rim: branch tips reach out by different amounts and droop.
+      const reach = 1 + (hash(variant, idx, sector) - 0.5) * 0.36 * (1 - t);
+      const droop = t < 0.05 ? -hash(variant, idx, sector, 7) * 0.12 * tier.height : 0;
+      pos.setXYZ(i, x * reach, y + droop, z * reach);
+
+      // Snow line wanders per branch; a dusting reaches further down.
+      const edge = snowLine - hash(variant, idx, sector, 3) * 0.22;
+      let col: THREE.Color;
+      if (t >= edge) col = SNOW;
+      else {
+        col = c.copy(NEEDLE_DEEP).lerp(NEEDLE, Math.min(1, t * 1.4 + idx * 0.1));
+        if (t > edge - 0.18 && hash(variant, idx, sector, 11) > 0.45) col.lerp(SNOW, 0.45);
+      }
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+    cone.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    cone.rotateY(hash(variant, idx) * Math.PI);
     cone.translate(0, tier.y, 0);
     parts.push(cone);
   });
@@ -96,6 +123,9 @@ interface TreeInstance {
   z: number;
   y: number;
   scale: number;
+  /** Width relative to height, so neighbouring trees differ in build. */
+  girth: number;
+  variant: number;
   rotY: number;
   lean: [number, number];
   shade: number;
@@ -134,7 +164,10 @@ function scatterTrees(obstacles: Obstacle[]): TreeInstance[] {
       const kindRoll = rand();
       const kind: TreeKind =
         d > 24 ? (kindRoll < 0.6 ? "spruce" : "fir") : kindRoll < 0.4 ? "spruce" : kindRoll < 0.72 ? "fir" : "pine";
-      const scale = (0.72 + rand() * 0.55) * (d > 24 ? 1.25 : 1);
+      // Wide size range: saplings near the village, mature trees on the slopes.
+      const scale = (0.58 + rand() * 0.85) * (d > 24 ? 1.25 : 1);
+      const girth = 0.86 + rand() * 0.28;
+      const variant = rand() < 0.5 ? 0 : 1;
 
       trees.push({
         kind,
@@ -142,6 +175,8 @@ function scatterTrees(obstacles: Obstacle[]): TreeInstance[] {
         z,
         y: terrainHeight(x, z) - 0.05,
         scale,
+        girth,
+        variant,
         rotY: rand() * Math.PI * 2,
         lean: [(rand() - 0.5) * 0.06, (rand() - 0.5) * 0.06],
         shade: 0.82 + rand() * 0.18,
@@ -151,9 +186,19 @@ function scatterTrees(obstacles: Obstacle[]): TreeInstance[] {
   return trees;
 }
 
-function TreeBatch({ kind, trees, snowLine }: { kind: TreeKind; trees: TreeInstance[]; snowLine: number }) {
+function TreeBatch({
+  kind,
+  variant,
+  trees,
+  snowLine,
+}: {
+  kind: TreeKind;
+  variant: number;
+  trees: TreeInstance[];
+  snowLine: number;
+}) {
   const ref = useRef<THREE.InstancedMesh>(null);
-  const geometry = useMemo(() => buildTreeGeometry(kind, snowLine), [kind, snowLine]);
+  const geometry = useMemo(() => buildTreeGeometry(kind, snowLine, variant), [kind, snowLine, variant]);
   useEffect(() => () => geometry.dispose(), [geometry]);
 
   useLayoutEffect(() => {
@@ -164,7 +209,7 @@ function TreeBatch({ kind, trees, snowLine }: { kind: TreeKind; trees: TreeInsta
     trees.forEach((t, i) => {
       m.position.set(t.x, t.y, t.z);
       m.rotation.set(t.lean[0], t.rotY, t.lean[1]);
-      m.scale.setScalar(t.scale);
+      m.scale.set(t.scale * t.girth, t.scale, t.scale * t.girth);
       m.updateMatrix();
       mesh.setMatrixAt(i, m.matrix);
       mesh.setColorAt(i, col.setScalar(t.shade));
@@ -196,21 +241,30 @@ export function Forest() {
     return scatterTrees(obstacles);
   }, [centres, shelters, volunteers]);
 
-  const byKind = useMemo(
-    () => ({
-      spruce: trees.filter((t) => t.kind === "spruce"),
-      fir: trees.filter((t) => t.kind === "fir"),
-      pine: trees.filter((t) => t.kind === "pine"),
-    }),
+  const batches = useMemo(
+    () =>
+      (["spruce", "fir", "pine"] as const).flatMap((kind) =>
+        [0, 1].map((variant) => ({
+          kind,
+          variant,
+          trees: trees.filter((t) => t.kind === kind && t.variant === variant),
+        })),
+      ),
     [trees],
   );
 
   return (
     <group>
-      {/* Keyed by count so the instanced buffer is re-allocated if it changes. */}
-      <TreeBatch key={`spruce-${byKind.spruce.length}`} kind="spruce" trees={byKind.spruce} snowLine={0.58} />
-      <TreeBatch key={`fir-${byKind.fir.length}`} kind="fir" trees={byKind.fir} snowLine={0.54} />
-      <TreeBatch key={`pine-${byKind.pine.length}`} kind="pine" trees={byKind.pine} snowLine={0.4} />
+      {/* Two silhouette variants per species; keyed by count so buffers re-allocate if it changes. */}
+      {batches.map(({ kind, variant, trees: list }) => (
+        <TreeBatch
+          key={`${kind}-${variant}-${list.length}`}
+          kind={kind}
+          variant={variant}
+          trees={list}
+          snowLine={SNOW_LINE[kind]}
+        />
+      ))}
     </group>
   );
 }

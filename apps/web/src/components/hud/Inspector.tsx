@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, Crosshair, PanelRightClose, PanelRightOpen, X }
 import React from "react";
 
 import { DATA_SOURCE } from "@/data/data-source";
+import { shelterUrgency, urgencyReason } from "@/lib/shelter-status";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
@@ -48,6 +49,20 @@ function EntityLink({ entity, children }: { entity: NonNullable<SelectedEntity>;
   );
 }
 
+/** A van in a list, with its live simulation phase. */
+function VanRow({ delivery }: { delivery: Delivery }) {
+  const phase = PHASE_META[useVillageStore((s) => s.simStatus[delivery.id]?.phase ?? "waiting")];
+  return (
+    <div className="flex items-baseline justify-between gap-2 text-xs">
+      <EntityLink entity={{ kind: "delivery", id: delivery.id }}>{delivery.vehicleLabel}</EntityLink>
+      <span className={cn("flex items-center gap-1.5", phase.tone)}>
+        <span className={cn("size-1.5 rounded-full", phase.dot)} aria-hidden />
+        {phase.label}
+      </span>
+    </div>
+  );
+}
+
 function FactRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-1">
@@ -63,12 +78,15 @@ function FactRow({ label, children }: { label: string; children: React.ReactNode
 
 function ShelterDetail({ shelter }: { shelter: Shelter }) {
   const deliveries = useVillageStore((s) => s.deliveries);
-  const tone = urgencyTone(shelter.urgency);
+  const tone = urgencyTone(shelterUrgency(shelter));
   const inbound = deliveries.filter((d) => d.shelterId === shelter.id);
   const occ = pct(shelter.occupancy, shelter.capacity);
 
   return (
     <div className="space-y-4 px-4 pb-4">
+      <p className={cn("rounded-md bg-white/[0.04] px-2.5 py-2 text-[11.5px] leading-snug", tone.text)}>
+        {urgencyReason(shelter)}
+      </p>
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between text-xs">
           <span className="text-slate-400">Occupancy</span>
@@ -103,12 +121,9 @@ function ShelterDetail({ shelter }: { shelter: Shelter }) {
 
       {inbound.length > 0 && (
         <div className="space-y-1">
-          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Inbound</p>
+          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Inbound vans</p>
           {inbound.map((d) => (
-            <div key={d.id} className="flex items-baseline justify-between gap-2 text-xs">
-              <EntityLink entity={{ kind: "delivery", id: d.id }}>{d.vehicleLabel}</EntityLink>
-              <span className="num  text-slate-400">{d.quantity} blankets</span>
-            </div>
+            <VanRow key={d.id} delivery={d} />
           ))}
         </div>
       )}
@@ -121,6 +136,8 @@ function CentreDetail({ centre }: { centre: DonationCentre }) {
   const volunteers = useVillageStore((s) => s.volunteers);
   const outbound = deliveries.filter((d) => d.centreId === centre.id);
   const crew = volunteers.filter((v) => v.assignedCentreId === centre.id);
+  const events = useVillageStore((s) => s.events);
+  const activity = events.filter((e) => e.message.includes(centre.name)).slice(0, 3);
 
   return (
     <div className="space-y-4 px-4 pb-4">
@@ -153,13 +170,17 @@ function CentreDetail({ centre }: { centre: DonationCentre }) {
 
       {outbound.length > 0 && (
         <div className="space-y-1">
-          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Outbound runs</p>
+          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Assigned vans</p>
           {outbound.map((d) => (
-            <div key={d.id} className="flex items-baseline justify-between gap-2 text-xs">
-              <EntityLink entity={{ kind: "delivery", id: d.id }}>{d.vehicleLabel}</EntityLink>
-              <span className="num  text-slate-400">{d.quantity} blankets</span>
-            </div>
+            <VanRow key={d.id} delivery={d} />
           ))}
+        </div>
+      )}
+
+      {activity.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Dispatch activity</p>
+          <ActivityList events={activity} className="space-y-1.5" />
         </div>
       )}
 
@@ -237,10 +258,20 @@ function VolunteerDetail({ volunteer }: { volunteer: Volunteer }) {
   const deliveries = useVillageStore((s) => s.deliveries);
   const centre = centres.find((c) => c.id === volunteer.assignedCentreId);
   const run = deliveries.find((d) => d.volunteerId === volunteer.id);
+  const activity = useVillageStore((s) => s.peopleStatus[volunteer.id]);
+  const stationed = useVillageStore((s) => s.shelters.find((sh) => sh.id === volunteer.stationedAtShelterId));
 
   return (
     <dl className="px-4 pb-4 text-xs">
+      <FactRow label="Now">
+        <span className="text-white">{activity?.label ?? "Starting shift"}</span>
+      </FactRow>
       <FactRow label="Role">{volunteer.role}</FactRow>
+      {stationed && (
+        <FactRow label="Stationed at">
+          <EntityLink entity={{ kind: "shelter", id: stationed.id }}>{stationed.name}</EntityLink>
+        </FactRow>
+      )}
       <FactRow label="Assigned to">
         {centre ? (
           <EntityLink entity={{ kind: "centre", id: centre.id }}>{centre.name}</EntityLink>
@@ -318,7 +349,7 @@ function Directory() {
       <SectionLabel>Shelters</SectionLabel>
       <ul>
         {shelters.map((s) => {
-          const tone = urgencyTone(s.urgency);
+          const tone = urgencyTone(shelterUrgency(s));
           return (
             <DirectoryRow
               key={s.id}
@@ -429,7 +460,7 @@ function SelectionHeader({ selection }: { selection: NonNullable<ReturnType<type
   let title = "";
   switch (selection.kind) {
     case "shelter": {
-      const tone = urgencyTone(selection.record.urgency);
+      const tone = urgencyTone(shelterUrgency(selection.record));
       title = selection.record.name;
       subtitle = selection.record.district;
       status = (

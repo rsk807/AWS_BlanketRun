@@ -7,8 +7,9 @@ import {
   INITIAL_SHELTERS,
   INITIAL_VOLUNTEERS,
 } from "@/data/initial-village";
-import { findVehicle } from "@/simulation/registry";
+import { findPerson, findVehicle } from "@/simulation/registry";
 
+import type { PersonActivity } from "@/simulation/people";
 import type { SimEvent, SimPhase } from "@/simulation/traffic";
 import type {
   ActivityEvent,
@@ -23,16 +24,18 @@ import type {
 } from "@/types/domain";
 
 export type SnowIntensity = "off" | "subtle" | "steady";
-export type TimeOfDay = "day" | "dusk" | "night";
+/** "auto" follows the visitor's local time; the others are manual overrides. */
+export type LightingMode = "auto" | "day" | "sunset" | "night";
 
 /**
- * Camera requests are modelled as commands with a nonce so that re-issuing the
- * same preset (or focusing the same entity twice) still moves the camera after
- * the user has orbited away.
+ * Camera requests are commands with a nonce, so re-issuing the same preset (or
+ * focusing the same entity twice) still moves the camera after the user has
+ * orbited away. "follow" keeps a moving van centred until something else is chosen.
  */
 export type CameraCommand =
   | { kind: "preset"; preset: CameraPreset; nonce: number }
-  | { kind: "focus"; target: Coordinates3D; nonce: number };
+  | { kind: "focus"; target: Coordinates3D; nonce: number; facing?: number }
+  | { kind: "follow"; vehicleId: string; nonce: number };
 
 export interface SimStatus {
   phase: SimPhase;
@@ -51,7 +54,7 @@ interface VillageState {
   cameraPreset: CameraPreset | null;
   cameraCommand: CameraCommand;
   snowIntensity: SnowIntensity;
-  timeOfDay: TimeOfDay;
+  lightingMode: LightingMode;
   isHudOpen: boolean;
   /** True once the 3D village has drawn its first frame (used by the opening reveal). */
   sceneReady: boolean;
@@ -59,23 +62,27 @@ interface VillageState {
   /** Demonstration simulation (sample data only, never backend-confirmed). */
   simNonce: number;
   simPaused: boolean;
-  simClock: number;
   simStatus: Record<string, SimStatus>;
+  /** What each person in the village is doing, for the HUD and Volunteers page. */
+  peopleStatus: Record<string, PersonActivity>;
 
-  selectEntity: (entity: SelectedEntity) => void;
+  /** Selects an entity and, unless told otherwise, brings it into view. */
+  selectEntity: (entity: SelectedEntity, options?: { focus?: boolean }) => void;
   setHoveredEntity: (entity: SelectedEntity) => void;
   clearHoveredEntity: (kind: EntityKind, id: string) => void;
   setCameraPreset: (preset: CameraPreset) => void;
   focusEntity: (entity: NonNullable<SelectedEntity>) => void;
+  /** Clears the selection and returns to the village overview. */
+  returnToOverview: () => void;
   setSnowIntensity: (intensity: SnowIntensity) => void;
-  setTimeOfDay: (time: TimeOfDay) => void;
+  setLightingMode: (mode: LightingMode) => void;
   setHudOpen: (open: boolean) => void;
   setSceneReady: (ready: boolean) => void;
 
   setSimPaused: (paused: boolean) => void;
   resetSimulation: () => void;
-  reportSimStatus: (clock: number, status: Record<string, SimStatus>) => void;
-  applySimEvent: (event: SimEvent, clock: number) => void;
+  reportSimStatus: (status: Record<string, SimStatus>, people: Record<string, PersonActivity>) => void;
+  applySimEvent: (event: SimEvent) => void;
 }
 
 /** Ground-level anchor used to frame an entity with the camera. */
@@ -88,8 +95,11 @@ export function getEntityAnchor(
       return state.centres.find((c) => c.id === entity.id)?.coordinates ?? null;
     case "shelter":
       return state.shelters.find((s) => s.id === entity.id)?.coordinates ?? null;
-    case "volunteer":
+    case "volunteer": {
+      const person = findPerson(entity.id);
+      if (person) return [person.x, 0, person.z];
       return state.volunteers.find((v) => v.id === entity.id)?.coordinates ?? null;
+    }
     case "delivery": {
       const vehicle = findVehicle(entity.id);
       if (vehicle) return [vehicle.x, 0, vehicle.z];
@@ -99,17 +109,30 @@ export function getEntityAnchor(
   }
 }
 
-/** Simulated wall clock: the scenario starts at 11:15 and runs at 12x. */
-export function simTimestamp(clockSeconds: number) {
-  const minutes = 11 * 60 + 15 + Math.floor(clockSeconds / 5);
-  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
-}
-
 function initialSimStatus(): Record<string, SimStatus> {
   return Object.fromEntries(INITIAL_DELIVERIES.map((d) => [d.id, { phase: "waiting", progress: 0 }]));
 }
 
 let eventCounter = 0;
+
+/** Camera command that brings an entity into view (vans are followed). */
+function viewCommandFor(
+  state: Pick<VillageState, "centres" | "shelters" | "volunteers" | "deliveries" | "cameraCommand">,
+  entity: NonNullable<SelectedEntity>,
+): CameraCommand | null {
+  const nonce = state.cameraCommand.nonce + 1;
+  if (entity.kind === "delivery") return { kind: "follow", vehicleId: entity.id, nonce };
+  const target = getEntityAnchor(state, entity);
+  if (!target) return null;
+  // Buildings are framed from the front, where their entrance, kerb and signs are.
+  const facing =
+    entity.kind === "shelter"
+      ? state.shelters.find((s) => s.id === entity.id)?.rotationY
+      : entity.kind === "centre"
+        ? state.centres.find((c) => c.id === entity.id)?.rotationY
+        : undefined;
+  return { kind: "focus", target, nonce, facing };
+}
 
 export const useVillageStore = create<VillageState>((set, get) => ({
   centres: INITIAL_DONATION_CENTRES,
@@ -117,25 +140,30 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   volunteers: INITIAL_VOLUNTEERS,
   deliveries: INITIAL_DELIVERIES,
   events: INITIAL_EVENTS,
-  selectedEntity: { kind: "shelter", id: "shelter-pinecrest" },
+  selectedEntity: null,
   hoveredEntity: null,
   cameraPreset: "overview",
   cameraCommand: { kind: "preset", preset: "overview", nonce: 0 },
   snowIntensity: "steady",
-  timeOfDay: "dusk",
+  lightingMode: "auto",
   isHudOpen: true,
   sceneReady: false,
 
   simNonce: 0,
   simPaused: false,
-  simClock: 0,
   simStatus: initialSimStatus(),
+  peopleStatus: {},
 
-  selectEntity: (entity) =>
-    set((state) => ({
-      selectedEntity: entity,
-      isHudOpen: entity !== null ? true : state.isHudOpen,
-    })),
+  selectEntity: (entity, options) =>
+    set((state) => {
+      if (entity === null) return { selectedEntity: null };
+      const command = options?.focus === false ? null : viewCommandFor(state, entity);
+      return {
+        selectedEntity: entity,
+        isHudOpen: true,
+        ...(command ? { cameraCommand: command, cameraPreset: null } : {}),
+      };
+    }),
   setHoveredEntity: (entity) => set({ hoveredEntity: entity }),
   // Only clears hover if it still points at the caller, so a late pointer-out
   // from one object cannot wipe the hover state of the object now under the cursor.
@@ -149,17 +177,18 @@ export const useVillageStore = create<VillageState>((set, get) => ({
       cameraCommand: { kind: "preset", preset, nonce: state.cameraCommand.nonce + 1 },
     })),
   focusEntity: (entity) => {
-    const target = getEntityAnchor(get(), entity);
-    if (!target) return;
-    set((state) => ({
-      selectedEntity: entity,
-      isHudOpen: true,
-      cameraPreset: null,
-      cameraCommand: { kind: "focus", target, nonce: state.cameraCommand.nonce + 1 },
-    }));
+    const command = viewCommandFor(get(), entity);
+    if (!command) return;
+    set({ selectedEntity: entity, isHudOpen: true, cameraPreset: null, cameraCommand: command });
   },
+  returnToOverview: () =>
+    set((state) => ({
+      selectedEntity: null,
+      cameraPreset: "overview",
+      cameraCommand: { kind: "preset", preset: "overview", nonce: state.cameraCommand.nonce + 1 },
+    })),
   setSnowIntensity: (intensity) => set({ snowIntensity: intensity }),
-  setTimeOfDay: (timeOfDay) => set({ timeOfDay }),
+  setLightingMode: (lightingMode) => set({ lightingMode }),
   setHudOpen: (open) => set({ isHudOpen: open }),
   setSceneReady: (sceneReady) => set({ sceneReady }),
 
@@ -171,25 +200,33 @@ export const useVillageStore = create<VillageState>((set, get) => ({
       deliveries: INITIAL_DELIVERIES,
       events: INITIAL_EVENTS,
       simNonce: state.simNonce + 1,
-      simClock: 0,
       simPaused: false,
       simStatus: initialSimStatus(),
+      peopleStatus: {},
     })),
-  reportSimStatus: (clock, status) => set({ simClock: clock, simStatus: status }),
+  // Only publish real changes, so the HUD and pages don't re-render 4x a second for nothing.
+  reportSimStatus: (simStatus, peopleStatus) =>
+    set((state) =>
+      JSON.stringify(state.simStatus) === JSON.stringify(simStatus) &&
+      JSON.stringify(state.peopleStatus) === JSON.stringify(peopleStatus)
+        ? state
+        : { simStatus, peopleStatus },
+    ),
 
-  applySimEvent: (event, clock) =>
+  applySimEvent: (event) =>
     set((state) => {
       const delivery = state.deliveries.find((d) => d.id === event.id);
       if (!delivery) return state;
       const centre = state.centres.find((c) => c.id === delivery.centreId);
       const shelter = state.shelters.find((s) => s.id === delivery.shelterId);
       const itemLabel = centre?.inventory.find((i) => i.itemType === delivery.itemType)?.label.toLowerCase() ?? "items";
-      const timestamp = simTimestamp(clock);
+      // Simulated events are stamped with the visitor's real local time.
       const logEvent = (type: ActivityEvent["type"], message: string): ActivityEvent => ({
         id: `sim-${++eventCounter}`,
-        timestamp,
+        at: Date.now(),
         type,
         message: `${message} (simulated)`,
+        simulated: true,
       });
 
       switch (event.type) {

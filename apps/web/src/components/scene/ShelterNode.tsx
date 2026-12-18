@@ -1,14 +1,15 @@
 import { useFrame } from "@react-three/fiber";
 import React, { useRef } from "react";
 
+import { shelterUrgency } from "@/lib/shelter-status";
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
 
-import { ContactShadow, GableRoof, GroundRing, LitWindow, PALETTE, SnowDrifts } from "./architecture";
+import { ContactShadow, GableRoof, GroundRing, LitWindow, NameSign, PALETTE, SnowDrifts } from "./architecture";
 import { useLighting } from "./lighting-presets";
 import { useLabelAnchor } from "./SceneLabels";
 import { useEntityInteraction } from "./use-entity-interaction";
 
-import type { Shelter } from "@/types/domain";
+import type { Shelter, ShelterUrgency } from "@/types/domain";
 import type * as THREE from "three";
 
 interface ShelterStyle {
@@ -66,7 +67,7 @@ const SHELTER_STYLES: Record<string, Partial<ShelterStyle>> = {
 const PLINTH_H = 0.2;
 const ROOF_LABEL_CLEARANCE = 1.1;
 
-const URGENCY_COLOR: Record<Shelter["urgency"], string> = {
+const URGENCY_COLOR: Record<ShelterUrgency, string> = {
   CRITICAL: "#ef4444",
   HIGH: "#f59e0b",
   MEDIUM: "#38bdf8",
@@ -90,7 +91,8 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
     shelter.coordinates[2],
   ]);
 
-  const isCritical = shelter.urgency === "CRITICAL";
+  // Only a genuinely critical shelter (derived from its live stock and beds) gets a marker.
+  const isCritical = shelterUrgency(shelter) === "CRITICAL";
 
   useFrame((state) => {
     const ring = criticalRingRef.current;
@@ -121,6 +123,9 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
       <group position={[0, 0, 0.1]}>
         <SnowDrifts width={plinthW + 0.1} depth={hallD + 1.0} seed={shelter.coordinates[0]} skipFront={2} />
       </group>
+
+      {/* Name sign beside the entrance path */}
+      <NameSign text={shelter.name} accent="#7dd3fc" position={[-1.35, 0, front + 1.05]} />
 
       {/* Cut-stone plinth and entrance steps */}
       <mesh position={[0, PLINTH_H / 2, 0.1]} receiveShadow castShadow>

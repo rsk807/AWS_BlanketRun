@@ -57,6 +57,11 @@ export interface VehicleState {
   departAt: number;
   cruise: number;
   depotId: string;
+  shelterId: string;
+  /** False until the driver has boarded; the van never leaves without them. */
+  ready: boolean;
+  /** Set once a shelter receiver has come out for this van's delivery. */
+  served: boolean;
   outbound: Polyline;
   inbound: Polyline;
   spans: ZoneSpan[];
@@ -97,7 +102,8 @@ export const SIM = {
   // Lane centres 1.1 apart: oncoming vans (0.92 wide) pass with room to
   // spare, even while one is still straightening out of a turn.
   laneOffset: 0.55,
-  unloadSeconds: 4,
+  // Long enough for a receiver to walk out, collect and step clear before the van turns round.
+  unloadSeconds: 6,
   /** Centre-to-centre gap at which a van stops behind another. */
   stopGap: 2.35,
   lookAhead: 4.5,
@@ -328,6 +334,9 @@ export function createTraffic(deliveries: Delivery[], centres: DonationCentre[],
       departAt: delivery.departAt,
       cruise: delivery.cruiseSpeed,
       depotId: centre.id,
+      shelterId: shelter.id,
+      ready: true,
+      served: false,
       outbound,
       inbound: makePolyline(back),
       spans: zoneSpans(outbound, zones),
@@ -523,7 +532,7 @@ export function stepTraffic(world: TrafficWorld, dt: number, time: number): SimE
   const { vehicles } = world;
 
   for (const v of vehicles) {
-    if (v.phase === "waiting" && time >= v.departAt) {
+    if (v.phase === "waiting" && v.ready && time >= v.departAt) {
       v.phase = "outbound";
       events.push({ type: "departed", id: v.id });
     }

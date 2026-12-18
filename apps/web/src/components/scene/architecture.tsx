@@ -421,3 +421,90 @@ export function useShutterTexture() {
     return tex;
   }, []);
 }
+
+/**
+ * Freestanding name sign: two posts and a board with the building's real name,
+ * drawn once into a canvas texture after the brand font has loaded.
+ */
+export function NameSign({
+  text,
+  accent,
+  position,
+  rotationY = 0,
+}: {
+  text: string;
+  accent: string;
+  position: [number, number, number];
+  rotationY?: number;
+}) {
+  const [texture, setTexture] = React.useState<THREE.CanvasTexture | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let made: THREE.CanvasTexture | null = null;
+    const draw = () => {
+      if (cancelled) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = 768;
+      canvas.height = 160;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = "#0e1828";
+      ctx.fillRect(0, 0, 768, 160);
+      ctx.fillStyle = accent;
+      ctx.fillRect(0, 0, 768, 10);
+      ctx.fillStyle = "#f1f5f9";
+      ctx.font = '700 58px "Manrope Variable", system-ui, sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      let size = 58;
+      while (ctx.measureText(text).width > 700 && size > 30) {
+        size -= 2;
+        ctx.font = `700 ${size}px "Manrope Variable", system-ui, sans-serif`;
+      }
+      ctx.fillText(text, 384, 88);
+      made = new THREE.CanvasTexture(canvas);
+      made.colorSpace = THREE.SRGBColorSpace;
+      made.anisotropy = 8;
+      setTexture(made);
+    };
+    // Draw with the real brand font; fall back after a short wait.
+    const fonts = document.fonts;
+    if (fonts?.load) {
+      Promise.race([fonts.load('700 58px "Manrope Variable"'), new Promise((r) => setTimeout(r, 1500))]).then(
+        draw,
+        draw,
+      );
+    } else draw();
+    return () => {
+      cancelled = true;
+      made?.dispose();
+    };
+  }, [text, accent]);
+
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {[-0.62, 0.62].map((x) => (
+        <mesh key={x} position={[x, 0.42, 0]} castShadow>
+          <boxGeometry args={[0.06, 0.84, 0.06]} />
+          <meshStandardMaterial color={PALETTE.fascia} roughness={0.85} />
+        </mesh>
+      ))}
+      <mesh position={[0, 0.66, 0]} castShadow>
+        <boxGeometry args={[1.42, 0.32, 0.05]} />
+        <meshStandardMaterial color="#0e1828" roughness={0.7} />
+      </mesh>
+      {texture && (
+        <mesh position={[0, 0.66, 0.027]}>
+          <planeGeometry args={[1.38, 0.29]} />
+          <meshStandardMaterial map={texture} roughness={0.6} />
+        </mesh>
+      )}
+      {/* Snow along the top of the board */}
+      <mesh position={[0, 0.835, 0]}>
+        <boxGeometry args={[1.46, 0.035, 0.09]} />
+        <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
+      </mesh>
+    </group>
+  );
+}

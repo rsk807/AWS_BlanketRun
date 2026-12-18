@@ -1,3 +1,7 @@
+import { useEffect } from "react";
+
+import { useVillageStore } from "@/store/village-store";
+
 import { ActivityFeed } from "./ActivityFeed";
 import { BrandPlate } from "./BrandPlate";
 import { Inspector } from "./Inspector";
@@ -12,6 +16,26 @@ import { SceneControls } from "./SceneControls";
  * carries the activity list.
  */
 export function VillageHudOverlay() {
+  const returnToOverview = useVillageStore((s) => s.returnToOverview);
+  const setHudOpen = useVillageStore((s) => s.setHudOpen);
+
+  // Escape returns to the village overview from any selection.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      returnToOverview();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [returnToOverview]);
+
+  // Phones: the village comes first, the inspector starts as a compact bar.
+  useEffect(() => {
+    if (window.matchMedia("(max-width: 767px)").matches) setHudOpen(false);
+  }, [setHudOpen]);
+
   return (
     <div className="pointer-events-none absolute inset-0 z-30">
       <div className="absolute inset-x-3 top-[4.25rem] flex flex-col items-start gap-2 md:inset-x-auto md:bottom-4 md:left-4 md:top-auto md:max-w-[calc(100%-22.5rem)] md:justify-end">

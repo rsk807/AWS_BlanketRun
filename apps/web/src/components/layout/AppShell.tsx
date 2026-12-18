@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
 import { DATA_SOURCE } from "@/data/data-source";
+import { shelterUrgency } from "@/lib/shelter-status";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
@@ -39,7 +40,7 @@ function HeaderStats() {
   const vansOut = Object.values(simStatus).filter(
     (s) => s.phase === "outbound" || s.phase === "unloading" || s.phase === "returning",
   ).length;
-  const critical = shelters.filter((s) => s.urgency === "CRITICAL").length;
+  const critical = shelters.filter((s) => shelterUrgency(s) === "CRITICAL").length;
 
   return (
     <div className="hidden items-center gap-5 lg:flex">
@@ -84,7 +85,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       className={cn(
         "relative min-h-dvh w-full bg-navy-950 text-slate-100",
         // Dashboard pages get a faint cold glow from above; the village is the backdrop otherwise.
-        !isSceneRoute && "bg-[radial-gradient(1200px_480px_at_50%_-120px,rgba(56,120,190,0.16),transparent)]",
+        !isSceneRoute && "winter-backdrop",
       )}
     >
       <header
@@ -127,7 +128,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <div className="flex items-center gap-5">
-            <HeaderStats />
+            {/* Village-wide counts live on the map; each dashboard view shows its own. */}
+            {isSceneRoute && <HeaderStats />}
             <DataSourceTag />
             <button
               type="button"

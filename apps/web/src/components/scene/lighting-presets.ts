@@ -1,4 +1,8 @@
-import { useVillageStore, type TimeOfDay } from "@/store/village-store";
+import { useMemo } from "react";
+import * as THREE from "three";
+
+import { useLocalHours } from "@/lib/local-clock";
+import { useVillageStore, type LightingMode } from "@/store/village-store";
 
 export interface LightingPreset {
   sky: string;
@@ -10,6 +14,7 @@ export interface LightingPreset {
   keyColor: string;
   keyIntensity: number;
   keyPosition: [number, number, number];
+  fillColor: string;
   fillIntensity: number;
   exposure: number;
   /** Multiplier for warm window glow. */
@@ -25,8 +30,10 @@ export interface LightingPreset {
   flakeOpacity: number;
 }
 
-export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
-  // Overcast winter daylight: cool, soft and bright. Lights are mostly off.
+export type EnvironmentState = "day" | "sunset" | "dusk" | "night";
+
+export const LIGHTING: Record<EnvironmentState, LightingPreset> = {
+  // Overcast winter daylight: cool, soft and bright. Interior lights stay subtle.
   day: {
     sky: "#a9bcd2",
     fogNear: 48,
@@ -37,6 +44,7 @@ export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     keyColor: "#fff6ea",
     keyIntensity: 2.4,
     keyPosition: [-20, 34, 18],
+    fillColor: "#cfe0ff",
     fillIntensity: 0.15,
     exposure: 0.95,
     windowGlow: 0.35,
@@ -46,7 +54,30 @@ export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     flakeColor: "#ffffff",
     flakeOpacity: 0.95,
   },
-  // Blue hour: the signature look. Cool snow, warm windows.
+  // Winter golden hour: a low peach sun, rose-tinted snow, lavender shadows and
+  // long shadows. Colours stay muted so it reads as light, not a pink filter.
+  sunset: {
+    sky: "#d9b4c3",
+    fogNear: 46,
+    fogFar: 140,
+    hemiSky: "#ffd6ce",
+    hemiGround: "#8f80b8",
+    hemiIntensity: 1.3,
+    keyColor: "#ffbb90",
+    keyIntensity: 2.45,
+    keyPosition: [-34, 13, 8],
+    fillColor: "#b8a8ec",
+    fillIntensity: 0.35,
+    exposure: 1.05,
+    windowGlow: 0.85,
+    lampGlow: 0.7,
+    pointLight: 0.6,
+    poolOpacity: 0.14,
+    flakeColor: "#fff6f3",
+    flakeOpacity: 0.92,
+  },
+
+  // Blue hour: cool snow, warm windows. Bridges sunset and night.
   dusk: {
     sky: "#0c1729",
     fogNear: 52,
@@ -57,6 +88,7 @@ export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     keyColor: "#dce8ff",
     keyIntensity: 1.9,
     keyPosition: [-18, 30, 14],
+    fillColor: "#f6b56a",
     fillIntensity: 0.22,
     exposure: 1.0,
     windowGlow: 1,
@@ -66,7 +98,7 @@ export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     flakeColor: "#f4f8ff",
     flakeOpacity: 0.9,
   },
-  // Clear night: moonlight on snow, practical lights carry the scene.
+  // Clear winter night: moonlight on snow; windows, lamps and headlights carry the scene.
   night: {
     sky: "#060c18",
     fogNear: 44,
@@ -77,6 +109,7 @@ export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
     keyColor: "#b8ccf5",
     keyIntensity: 0.95,
     keyPosition: [-14, 30, -10],
+    fillColor: "#f6b56a",
     fillIntensity: 0.12,
     exposure: 1.05,
     windowGlow: 1.3,
@@ -88,7 +121,93 @@ export const LIGHTING: Record<TimeOfDay, LightingPreset> = {
   },
 };
 
+/**
+ * A winter day in local hours. Between keyframes the environment blends
+ * smoothly, so dawn and dusk unfold over roughly an hour instead of switching.
+ */
+const DAY_CYCLE: [number, EnvironmentState][] = [
+  [0, "night"],
+  [6.25, "night"],
+  [7.0, "dusk"],
+  [7.6, "sunset"],
+  [8.6, "day"],
+  [15.6, "day"],
+  [16.4, "sunset"],
+  [17.3, "sunset"],
+  [18.0, "dusk"],
+  [18.8, "night"],
+  [24, "night"],
+];
+
+function smoothstep(t: number) {
+  return t * t * (3 - 2 * t);
+}
+
+/** Which presets apply at a local hour, and how far between them. */
+export function environmentAt(hours: number): { from: EnvironmentState; to: EnvironmentState; t: number } {
+  const h = ((hours % 24) + 24) % 24;
+  for (let i = 0; i < DAY_CYCLE.length - 1; i++) {
+    const [h0, a] = DAY_CYCLE[i];
+    const [h1, b] = DAY_CYCLE[i + 1];
+    if (h >= h0 && h <= h1) return { from: a, to: b, t: h1 === h0 ? 0 : smoothstep((h - h0) / (h1 - h0)) };
+  }
+  return { from: "night", to: "night", t: 0 };
+}
+
+/** The dominant state, for labels such as "Auto · Sunset". */
+export function dominantState(hours: number): EnvironmentState {
+  const { from, to, t } = environmentAt(hours);
+  return t < 0.5 ? from : to;
+}
+
+const ca = new THREE.Color();
+const cb = new THREE.Color();
+function mixColor(a: string, b: string, t: number) {
+  return `#${ca.set(a).lerp(cb.set(b), t).getHexString()}`;
+}
+const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+
+export function blendPresets(a: LightingPreset, b: LightingPreset, t: number): LightingPreset {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  return {
+    sky: mixColor(a.sky, b.sky, t),
+    fogNear: mix(a.fogNear, b.fogNear, t),
+    fogFar: mix(a.fogFar, b.fogFar, t),
+    hemiSky: mixColor(a.hemiSky, b.hemiSky, t),
+    hemiGround: mixColor(a.hemiGround, b.hemiGround, t),
+    hemiIntensity: mix(a.hemiIntensity, b.hemiIntensity, t),
+    keyColor: mixColor(a.keyColor, b.keyColor, t),
+    keyIntensity: mix(a.keyIntensity, b.keyIntensity, t),
+    keyPosition: [
+      mix(a.keyPosition[0], b.keyPosition[0], t),
+      mix(a.keyPosition[1], b.keyPosition[1], t),
+      mix(a.keyPosition[2], b.keyPosition[2], t),
+    ],
+    fillColor: mixColor(a.fillColor, b.fillColor, t),
+    fillIntensity: mix(a.fillIntensity, b.fillIntensity, t),
+    exposure: mix(a.exposure, b.exposure, t),
+    windowGlow: mix(a.windowGlow, b.windowGlow, t),
+    lampGlow: mix(a.lampGlow, b.lampGlow, t),
+    pointLight: mix(a.pointLight, b.pointLight, t),
+    poolOpacity: mix(a.poolOpacity, b.poolOpacity, t),
+    flakeColor: mixColor(a.flakeColor, b.flakeColor, t),
+    flakeOpacity: mix(a.flakeOpacity, b.flakeOpacity, t),
+  };
+}
+
+/** Before the first client clock tick (server render) automatic mode shows dusk. */
+const FALLBACK_HOURS = 18;
+
+export function presetFor(mode: LightingMode, hours: number | null): LightingPreset {
+  if (mode !== "auto") return LIGHTING[mode];
+  const { from, to, t } = environmentAt(hours ?? FALLBACK_HOURS);
+  return blendPresets(LIGHTING[from], LIGHTING[to], t);
+}
+
+/** Current lighting: the visitor's local time in automatic mode, or the manual choice. */
 export function useLighting(): LightingPreset {
-  const time = useVillageStore((s) => s.timeOfDay);
-  return LIGHTING[time];
+  const mode = useVillageStore((s) => s.lightingMode);
+  const hours = useLocalHours();
+  return useMemo(() => presetFor(mode, hours), [mode, hours]);
 }

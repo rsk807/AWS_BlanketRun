@@ -133,6 +133,27 @@ h3 {
     0 12px 32px -22px rgb(2 6 23 / 0.9);
 }
 
+/*
+ * Shared backdrop for the dashboard views: the village's navy night with a
+ * cold glow from above and a very faint, static scatter of snow.
+ */
+.winter-backdrop {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(1200px 480px at 50% -120px, rgb(56 120 190 / 0.16), transparent),
+    radial-gradient(1.2px 1.2px at 20% 30%, rgb(226 236 248 / 0.22), transparent 60%),
+    radial-gradient(1px 1px at 70% 60%, rgb(226 236 248 / 0.18), transparent 60%),
+    radial-gradient(1.4px 1.4px at 45% 80%, rgb(226 236 248 / 0.14), transparent 60%),
+    radial-gradient(1px 1px at 85% 15%, rgb(226 236 248 / 0.2), transparent 60%);
+  background-size:
+    100% 100%,
+    230px 230px,
+    310px 310px,
+    270px 270px,
+    190px 190px;
+  background-attachment: fixed;
+}
+
 /* Gentle entrance for panels and swapped content. */
 @keyframes panel-in {
   from {
