@@ -3,7 +3,8 @@ import React, { useRef } from "react";
 
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
 
-import { GableRoof, GroundRing, LitWindow, PALETTE } from "./architecture";
+import { ContactShadow, GableRoof, GroundRing, LitWindow, PALETTE, SnowDrifts } from "./architecture";
+import { useLighting } from "./lighting-presets";
 import { useLabelAnchor } from "./SceneLabels";
 import { useEntityInteraction } from "./use-entity-interaction";
 
@@ -76,6 +77,7 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
   const criticalRingRef = useRef<THREE.Mesh>(null);
   const prefersReducedMotion = usePrefersReducedMotion();
   const { isSelected, isHovered, handlers } = useEntityInteraction("shelter", shelter.id);
+  const lighting = useLighting();
 
   const style: ShelterStyle = { ...DEFAULT_STYLE, ...SHELTER_STYLES[shelter.id] };
   const { hallW, hallD, wallH, rise, wallColor, trimColor, wing, storeys } = style;
@@ -105,6 +107,7 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
   const wingW = 1.45;
   const wingD = 2.0;
   const wingH = wallH * 0.82;
+  const plinthW = hallW + (wing ? wingW + 0.5 : 0.6);
 
   const frontWindowXs = hallW > 3 ? [-hallW / 2 + 0.6, hallW / 2 - 0.6] : [-hallW / 2 + 0.55, hallW / 2 - 0.55];
   const windowRows = storeys === 2 ? [PLINTH_H + 0.75, PLINTH_H + 1.65] : [PLINTH_H + 0.82];
@@ -113,9 +116,15 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
 
   return (
     <group position={shelter.coordinates} rotation={[0, shelter.rotationY ?? 0, 0]} {...handlers}>
+      {/* Grounding: soft contact shadow and drifts banked against the plinth */}
+      <ContactShadow width={plinthW + 2.2} depth={hallD + 3.2} />
+      <group position={[0, 0, 0.1]}>
+        <SnowDrifts width={plinthW + 0.1} depth={hallD + 1.0} seed={shelter.coordinates[0]} skipFront={2} />
+      </group>
+
       {/* Cut-stone plinth and entrance steps */}
       <mesh position={[0, PLINTH_H / 2, 0.1]} receiveShadow castShadow>
-        <boxGeometry args={[hallW + (wing ? wingW + 0.5 : 0.6), PLINTH_H, hallD + 0.9]} />
+        <boxGeometry args={[plinthW, PLINTH_H, hallD + 0.9]} />
         <meshStandardMaterial color={PALETTE.stone} roughness={0.95} />
       </mesh>
       <mesh position={[0, 0.06, front + 0.85]} receiveShadow>
@@ -145,6 +154,7 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
         position={[0, eaveY, 0]}
         wallColor={wallColor}
         trimColor={PALETTE.fascia}
+        icicles
       />
 
       {/* Side wing with its own perpendicular gable */}
@@ -162,6 +172,7 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
             rotationY={Math.PI / 2}
             position={[0, PLINTH_H + wingH, 0]}
             wallColor={wallColor}
+            icicles
           />
           <LitWindow position={[0, PLINTH_H + 0.68, wingD / 2 + 0.02]} width={0.62} height={0.48} />
           <LitWindow
@@ -233,16 +244,27 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
           <meshStandardMaterial
             color={PALETTE.glassWarm}
             emissive={PALETTE.glassWarmEmissive}
-            emissiveIntensity={1.3}
+            emissiveIntensity={1.3 * lighting.windowGlow}
             toneMapped={false}
           />
         </mesh>
         {/* Porch lantern */}
         <mesh position={[0.42, PLINTH_H + 0.98, 0.08]}>
           <boxGeometry args={[0.1, 0.16, 0.1]} />
-          <meshStandardMaterial color="#ffe2a8" emissive="#f5a524" emissiveIntensity={2.2} toneMapped={false} />
+          <meshStandardMaterial
+            color="#ffe2a8"
+            emissive="#f5a524"
+            emissiveIntensity={2.2 * lighting.lampGlow}
+            toneMapped={false}
+          />
         </mesh>
-        <pointLight position={[0, PLINTH_H + 1.0, 0.9]} intensity={3.2} distance={5.5} decay={2} color="#ffb85c" />
+        <pointLight
+          position={[0, PLINTH_H + 1.0, 0.9]}
+          intensity={3.2 * lighting.pointLight}
+          distance={5.5}
+          decay={2}
+          color="#ffb85c"
+        />
       </group>
 
       {/* Front and gable-end windows */}

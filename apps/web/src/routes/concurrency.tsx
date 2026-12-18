@@ -12,9 +12,8 @@ const STEPS = [
     title: "One atomic, conditional write",
     body: (
       <>
-        Each claim runs a DynamoDB <code className="font-mono text-amber-300">TransactWriteItems</code> that decrements
-        stock only if <code className="font-mono text-sky-300">availableQty &gt;= :qty</code> and the item version still
-        matches.
+        Each claim runs a DynamoDB <code className="num text-amber-300">TransactWriteItems</code> that decrements stock
+        only if <code className="num text-sky-300">availableQty &gt;= :qty</code> and the item version still matches.
       </>
     ),
   },
@@ -22,9 +21,8 @@ const STEPS = [
     title: "Exactly one claim wins",
     body: (
       <>
-        The first commit returns <code className="font-mono text-emerald-300">201 Created</code>. The competing claim
-        fails its condition and returns <code className="font-mono text-red-300">409 Conflict</code>, so stock is never
-        oversold.
+        The first commit returns <code className="num text-emerald-300">201 Created</code>. The competing claim fails
+        its condition and returns <code className="num text-red-300">409 Conflict</code>, so stock is never oversold.
       </>
     ),
   },
@@ -66,7 +64,7 @@ function ConcurrencyPage() {
           <ol className="grid gap-x-8 gap-y-6 md:grid-cols-2">
             {STEPS.map((step, i) => (
               <li key={step.title} className="flex gap-3.5">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-white/[0.12] font-mono text-[11px] text-slate-300">
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-white/[0.12] num text-[11px] text-slate-300">
                   {i + 1}
                 </span>
                 <div>

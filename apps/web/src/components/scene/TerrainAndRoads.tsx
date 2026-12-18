@@ -1,7 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 
+import { buildingAccessPoint } from "@/simulation/road-graph";
+import { useVillageStore } from "@/store/village-store";
+
 import { PALETTE } from "./architecture";
+import { useLighting } from "./lighting-presets";
 import {
   LAMP_POSITIONS,
   ROUNDABOUT,
@@ -9,6 +13,7 @@ import {
   ROADS,
   directionToNearestRoad,
   distanceToRoadEdge,
+  distanceToSegment,
   mulberry32,
   terrainHeight,
 } from "./village-layout";
@@ -30,7 +35,15 @@ function buildTerrainGeometry() {
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const z = pos.getZ(i);
-    const y = terrainHeight(x, z);
+    // Gentle wind-blown drifts on open snow; roads stay level.
+    const roadGap = distanceToRoadEdge(x, z);
+    const relief =
+      roadGap > 1.6
+        ? (Math.sin(x * 0.9 + z * 0.35) * Math.cos(z * 0.8 - x * 0.2) * 0.5 + 0.5) *
+          0.07 *
+          Math.min(1, (roadGap - 1.6) / 2)
+        : 0;
+    const y = terrainHeight(x, z) + relief;
     pos.setY(i, y);
 
     // Wind-swept variation: soft low-frequency patches of slightly greyer snow.
@@ -114,45 +127,197 @@ function DistantRidges() {
   );
 }
 
+/** Packed-snow road surface: slushy edges, compacted wheel tracks, fresh specks. */
+function createRoadTexture() {
+  const w = 128;
+  const h = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    ctx.fillStyle = "#66717f";
+    ctx.fillRect(0, 0, w, h);
+    // Slush creeping in from both edges
+    const edge = ctx.createLinearGradient(0, 0, w, 0);
+    edge.addColorStop(0, "rgba(214,226,238,0.95)");
+    edge.addColorStop(0.12, "rgba(190,204,220,0.35)");
+    edge.addColorStop(0.2, "rgba(190,204,220,0)");
+    edge.addColorStop(0.8, "rgba(190,204,220,0)");
+    edge.addColorStop(0.88, "rgba(190,204,220,0.35)");
+    edge.addColorStop(1, "rgba(214,226,238,0.95)");
+    ctx.fillStyle = edge;
+    ctx.fillRect(0, 0, w, h);
+    // Lighter packed snow on the crown between the tracks
+    ctx.fillStyle = "rgba(200,212,226,0.22)";
+    ctx.fillRect(w * 0.42, 0, w * 0.16, h);
+    // Darker compacted wheel tracks, two per lane
+    for (const x of [0.22, 0.34, 0.66, 0.78]) {
+      const track = ctx.createLinearGradient(w * x - 6, 0, w * x + 6, 0);
+      track.addColorStop(0, "rgba(52,61,74,0)");
+      track.addColorStop(0.5, "rgba(52,61,74,0.45)");
+      track.addColorStop(1, "rgba(52,61,74,0)");
+      ctx.fillStyle = track;
+      ctx.fillRect(w * x - 6, 0, 12, h);
+    }
+    // Deterministic snow specks
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let i = 0; i < 420; i++) {
+      // Specks thin out towards the wheel tracks, where traffic packs the snow.
+      const x = rand() * w;
+      ctx.fillStyle = `rgba(232,240,248,${0.12 + rand() * 0.28})`;
+      ctx.fillRect(x, rand() * h, 1 + rand(), 1 + rand() * 3);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+const BANK_STEP = 0.7;
+
+/**
+ * Ploughed snow banks along both sides of every road. They stop at junctions,
+ * around the roundabout and in front of each building entrance.
+ */
+function buildBankPieces(accessPoints: [number, number][]) {
+  const pieces: { x: number; z: number; rot: number; sx: number; sy: number; sz: number }[] = [];
+  let n = 0;
+  ROADS.forEach((seg, i) => {
+    const [ax, az] = seg.from;
+    const [bx, bz] = seg.to;
+    const len = Math.hypot(bx - ax, bz - az);
+    const dx = (bx - ax) / len;
+    const dz = (bz - az) / len;
+    const rot = Math.atan2(dx, dz);
+
+    for (let d = BANK_STEP / 2; d < len; d += BANK_STEP) {
+      const cx = ax + dx * d;
+      const cz = az + dz * d;
+      // Gap wherever another road meets this one.
+      const nearJunction = ROADS.some(
+        (other, j) => j !== i && distanceToSegment(cx, cz, other) < other.width / 2 + 1.3,
+      );
+      if (nearJunction) continue;
+      if (Math.hypot(cx, cz) < ROUNDABOUT.outer + 1.6) continue;
+      if (accessPoints.some(([px, pz]) => Math.hypot(cx - px, cz - pz) < 2.4)) continue;
+
+      for (const side of [-1, 1]) {
+        const r = Math.abs(Math.sin((n += 1) * 12.9898) * 43758.5453) % 1;
+        const r2 = Math.abs(Math.sin(n * 78.233) * 12345.6789) % 1;
+        // Long, heavily overlapping pieces blend into one continuous berm.
+        const off = seg.width / 2 + 0.44 + (r2 - 0.5) * 0.08;
+        pieces.push({
+          x: cx + -dz * off * side,
+          z: cz + dx * off * side,
+          rot: rot + (r - 0.5) * 0.08,
+          sx: 0.6 + r2 * 0.14,
+          sy: 0.13 + r * 0.06,
+          sz: BANK_STEP * (2.4 + r * 0.6),
+        });
+      }
+    }
+  });
+  return pieces;
+}
+
 function Roads() {
-  return (
-    <group>
-      {ROADS.map((seg, idx) => {
+  const centres = useVillageStore((s) => s.centres);
+  const shelters = useVillageStore((s) => s.shelters);
+  const bankRef = useRef<THREE.InstancedMesh>(null);
+  const baseTexture = useMemo(createRoadTexture, []);
+
+  const segments = useMemo(
+    () =>
+      ROADS.map((seg) => {
         const [ax, az] = seg.from;
         const [bx, bz] = seg.to;
         const len = Math.hypot(bx - ax, bz - az);
-        const cx = (ax + bx) / 2;
-        const cz = (az + bz) / 2;
-        const rotY = Math.atan2(bx - ax, bz - az);
-        const rutOffset = seg.width * 0.2;
-        return (
-          <group key={idx} position={[cx, 0, cz]} rotation={[0, rotY, 0]}>
-            {/* Slushy shoulder blending into the snow */}
-            <mesh position={[0, 0.012, 0]} receiveShadow>
-              <boxGeometry args={[seg.width + 0.9, 0.024, len + 0.9]} />
-              <meshStandardMaterial color="#a9b6c6" roughness={0.95} />
-            </mesh>
-            {/* Ploughed road surface with a light dusting */}
-            <mesh position={[0, 0.03, 0]} receiveShadow>
-              <boxGeometry args={[seg.width, 0.03, len]} />
-              <meshStandardMaterial color="#56616f" roughness={0.9} />
-            </mesh>
-            {/* Compacted wheel ruts */}
-            {[-1, 1].map((s) => (
-              <mesh key={s} position={[s * rutOffset, 0.047, 0]} receiveShadow>
-                <boxGeometry args={[0.2, 0.004, len - 0.4]} />
-                <meshStandardMaterial color="#454f5c" roughness={0.95} />
-              </mesh>
-            ))}
-          </group>
-        );
-      })}
+        const texture = baseTexture.clone();
+        texture.repeat.set(1, len / 5);
+        texture.needsUpdate = true;
+        return {
+          seg,
+          len,
+          texture,
+          center: [(ax + bx) / 2, (az + bz) / 2] as [number, number],
+          rotY: Math.atan2(bx - ax, bz - az),
+        };
+      }),
+    [baseTexture],
+  );
+  useEffect(
+    () => () => {
+      segments.forEach((s) => s.texture.dispose());
+      baseTexture.dispose();
+    },
+    [segments, baseTexture],
+  );
+
+  const banks = useMemo(
+    () =>
+      buildBankPieces([
+        ...centres.map((c) => buildingAccessPoint(c.coordinates, c.rotationY)),
+        ...shelters.map((s) => buildingAccessPoint(s.coordinates, s.rotationY)),
+      ]),
+    [centres, shelters],
+  );
+
+  useLayoutEffect(() => {
+    const mesh = bankRef.current;
+    if (!mesh) return;
+    const m = new THREE.Object3D();
+    banks.forEach((b, i) => {
+      m.position.set(b.x, 0.02, b.z);
+      m.rotation.set(0, b.rot, 0);
+      m.scale.set(b.sx, b.sy, b.sz);
+      m.updateMatrix();
+      mesh.setMatrixAt(i, m.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [banks]);
+
+  return (
+    <group>
+      {segments.map(({ seg, len, texture, center, rotY }, idx) => (
+        <group key={idx} position={[center[0], 0, center[1]]} rotation={[0, rotY, 0]}>
+          {/* Slushy shoulder blending into the snow */}
+          <mesh position={[0, 0.012, 0]} receiveShadow>
+            <boxGeometry args={[seg.width + 0.9, 0.024, len + 0.9]} />
+            <meshStandardMaterial color="#c3cfdc" roughness={0.95} />
+          </mesh>
+          {/* Ploughed, packed-snow road surface */}
+          <mesh position={[0, 0.03, 0]} receiveShadow>
+            <boxGeometry args={[seg.width, 0.03, len]} />
+            <meshStandardMaterial map={texture} roughness={0.85} />
+          </mesh>
+        </group>
+      ))}
+      <instancedMesh
+        ref={bankRef}
+        args={[undefined, undefined, banks.length]}
+        key={banks.length}
+        castShadow
+        receiveShadow
+      >
+        <sphereGeometry args={[0.5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2]} />
+        <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
+      </instancedMesh>
     </group>
   );
 }
 
 /** Central roundabout: ring road around a stone island with the lantern monument. */
 function Roundabout() {
+  const lighting = useLighting();
   return (
     <group>
       {/* Slushy outer shoulder and ring road */}
@@ -199,13 +364,18 @@ function Roundabout() {
         </mesh>
         <mesh position={[0, 2.06, 0]}>
           <boxGeometry args={[0.28, 0.34, 0.28]} />
-          <meshStandardMaterial color="#ffe2a8" emissive="#f5a524" emissiveIntensity={1.8} toneMapped={false} />
+          <meshStandardMaterial
+            color="#ffe2a8"
+            emissive="#f5a524"
+            emissiveIntensity={1.8 * lighting.lampGlow}
+            toneMapped={false}
+          />
         </mesh>
         <mesh position={[0, 2.32, 0]} rotation={[0, Math.PI / 4, 0]} castShadow>
           <coneGeometry args={[0.28, 0.24, 4]} />
           <meshStandardMaterial color="#1f2937" roughness={0.7} />
         </mesh>
-        <pointLight position={[0, 2.1, 0]} intensity={5} distance={8} decay={2} color="#ffb85c" />
+        <pointLight position={[0, 2.1, 0]} intensity={5 * lighting.pointLight} distance={8} decay={2} color="#ffb85c" />
       </group>
 
       {/* Benches around the monument, facing outwards */}
@@ -236,6 +406,7 @@ function Roundabout() {
 
 /** Streetlamps rendered as instances, with a soft additive light pool each. */
 function StreetLamps() {
+  const lighting = useLighting();
   const poleRef = useRef<THREE.InstancedMesh>(null);
   const armRef = useRef<THREE.InstancedMesh>(null);
   const headRef = useRef<THREE.InstancedMesh>(null);
@@ -305,14 +476,19 @@ function StreetLamps() {
       </instancedMesh>
       <instancedMesh ref={headRef} args={[undefined, undefined, n]}>
         <boxGeometry args={[0.16, 0.1, 0.22]} />
-        <meshStandardMaterial color="#ffe2a8" emissive="#f5a524" emissiveIntensity={2} toneMapped={false} />
+        <meshStandardMaterial
+          color="#ffe2a8"
+          emissive="#f5a524"
+          emissiveIntensity={2 * lighting.lampGlow}
+          toneMapped={false}
+        />
       </instancedMesh>
       <instancedMesh ref={poolRef} args={[undefined, undefined, n]} renderOrder={1}>
         <planeGeometry args={[3.2, 3.2]} />
         <meshBasicMaterial
           map={poolTexture}
           transparent
-          opacity={0.32}
+          opacity={lighting.poolOpacity}
           depthWrite={false}
           blending={THREE.AdditiveBlending}
         />

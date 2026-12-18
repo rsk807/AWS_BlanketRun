@@ -53,7 +53,7 @@ export const INITIAL_DONATION_CENTRES: DonationCentre[] = [
         itemType: "SLEEPING_BAG",
         label: "Sub-Zero Sleeping Bags",
         availableQty: 24,
-        reservedQty: 4,
+        reservedQty: 6,
         version: 3,
       },
     ],
@@ -161,29 +161,24 @@ export const INITIAL_VOLUNTEERS: Volunteer[] = [
     rotationY: -1.8,
     status: "IDLE",
   },
+  {
+    id: "vol-kofi",
+    name: "Kofi Mensah",
+    role: "Fleet Volunteer",
+    coatColor: "#14b8a6",
+    coordinates: [-11.2, 0, 1.6],
+    rotationY: 0.6,
+    status: "ASSIGNED",
+    assignedCentreId: "centre-harbor",
+  },
 ];
 
+/**
+ * Demonstration dispatch scenario. Each van has a fixed origin depot,
+ * destination shelter and departure time; routes are computed from the road
+ * network at runtime. Completing a run only updates this sample state.
+ */
 export const INITIAL_DELIVERIES: Delivery[] = [
-  {
-    id: "del-alpha",
-    vehicleLabel: "BR-01 SnowVan",
-    volunteerId: "vol-maya",
-    volunteerName: "Maya Lin",
-    centreId: "centre-northwind",
-    shelterId: "shelter-pinecrest",
-    itemType: "THERMAL_BLANKET",
-    quantity: 18,
-    status: "IN_TRANSIT",
-    waypoints: [
-      [-8.2, 0, -9.5],
-      [0, 0, -9.5],
-      [0, 0, 0],
-      [9.5, 0, 0],
-      [9.5, 0, -7.8],
-    ],
-    speed: 0.052,
-    initialProgress: 0.24,
-  },
   {
     id: "del-aurora",
     vehicleLabel: "BR-02 FrostRunner",
@@ -193,30 +188,44 @@ export const INITIAL_DELIVERIES: Delivery[] = [
     shelterId: "shelter-cedarvale",
     itemType: "THERMAL_BLANKET",
     quantity: 12,
-    status: "IN_TRANSIT",
-    waypoints: [
-      [-8.8, 0, 0],
-      [0, 0, 0],
-      [0, 0, 9.5],
-      [8.2, 0, 9.5],
-    ],
-    speed: 0.045,
-    initialProgress: 0.58,
+    status: "RESERVED",
+    departAt: 1,
+    cruiseSpeed: 2.6,
+  },
+  {
+    id: "del-alpha",
+    vehicleLabel: "BR-01 SnowVan",
+    volunteerId: "vol-maya",
+    volunteerName: "Maya Lin",
+    centreId: "centre-northwind",
+    shelterId: "shelter-pinecrest",
+    itemType: "THERMAL_BLANKET",
+    quantity: 18,
+    status: "RESERVED",
+    departAt: 2.5,
+    cruiseSpeed: 2.8,
+  },
+  {
+    id: "del-ridge",
+    vehicleLabel: "BR-03 Ridgeline",
+    volunteerId: "vol-kofi",
+    volunteerName: "Kofi Mensah",
+    centreId: "centre-harbor",
+    shelterId: "shelter-frostbrook",
+    itemType: "SLEEPING_BAG",
+    quantity: 6,
+    status: "RESERVED",
+    departAt: 5,
+    cruiseSpeed: 2.4,
   },
 ];
 
 export const INITIAL_EVENTS: ActivityEvent[] = [
   {
-    id: "evt-1",
-    timestamp: "11:14",
-    type: "DISPATCH",
-    message: "BR-01 SnowVan departed Northwind Hub with 18 thermal blankets.",
-  },
-  {
     id: "evt-2",
     timestamp: "11:11",
     type: "ALERT",
-    message: "Pinecrest Hearth Shelter updated blanket shortage (18 remaining).",
+    message: "Pinecrest Hearth Shelter reported a blanket shortage (18 needed).",
   },
   {
     id: "evt-3",

@@ -14,13 +14,13 @@ export const ROADS: RoadSegment[] = [
   { from: [-42, 0], to: [42, 0], width: 2.0 },
   { from: [0, -42], to: [0, 42], width: 2.0 },
   // Spurs to depots and shelters.
-  { from: [-10.6, -9.5], to: [0, -9.5], width: 1.8 },
-  { from: [9.5, -10.6], to: [9.5, 0], width: 1.8 },
-  { from: [0, 9.5], to: [10.6, 9.5], width: 1.8 },
+  { from: [-10.6, -9.5], to: [0, -9.5], width: 2.0 },
+  { from: [9.5, -10.6], to: [9.5, 0], width: 2.0 },
+  { from: [0, 9.5], to: [10.6, 9.5], width: 2.0 },
 ];
 
 /** Central roundabout: island radius, driving lane radius, outer kerb radius. */
-export const ROUNDABOUT = { island: 2.1, lane: 2.85, outer: 3.6 };
+export const ROUNDABOUT = { island: 2.1, lane: 2.85, outer: 3.95 };
 export const PLAZA_RADIUS = ROUNDABOUT.outer + 0.4;
 
 export const POND = { x: -14.2, z: 12.4, rx: 3.3, rz: 2.2 };
@@ -59,7 +59,7 @@ export function terrainHeight(x: number, z: number) {
   return Math.max(0, ridge * (1 + d * 0.025) * valley * corridor);
 }
 
-function distanceToSegment(px: number, pz: number, seg: RoadSegment) {
+export function distanceToSegment(px: number, pz: number, seg: RoadSegment) {
   const [ax, az] = seg.from;
   const [bx, bz] = seg.to;
   const dx = bx - ax;

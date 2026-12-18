@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { VOLUNTEER_STATUS_LABEL, urgencyTone } from "@/components/hud/hud-utils";
+import { ITEM_LABEL, VOLUNTEER_STATUS_LABEL, urgencyTone } from "@/components/hud/hud-utils";
 import { DataSourceNotice, PageHeader } from "@/components/layout/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -23,7 +23,7 @@ function VolunteerPage() {
         .filter((d) => d.requestedQty > d.fulfilledQty)
         .map((d) => ({ shelter: s, demand: d, remaining: d.requestedQty - d.fulfilledQty })),
     )
-    .sort((a, b) => {
+    .toSorted((a, b) => {
       const rank = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 } as const;
       return rank[a.demand.urgency] - rank[b.demand.urgency] || b.remaining - a.remaining;
     });
@@ -58,17 +58,17 @@ function VolunteerPage() {
               <CardContent>
                 <dl className="space-y-1.5 text-xs">
                   <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Status</dt>
+                    <dt className="text-slate-400">Status</dt>
                     <dd className="text-slate-200">{VOLUNTEER_STATUS_LABEL[vol.status]}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Assigned to</dt>
+                    <dt className="text-slate-400">Assigned to</dt>
                     <dd className="truncate text-slate-200">{centre?.name ?? "Standby"}</dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Current run</dt>
+                    <dt className="text-slate-400">Current run</dt>
                     <dd className="text-slate-200">
-                      {run ? `${run.vehicleLabel} · ${run.quantity} blankets` : "None"}
+                      {run ? `${run.vehicleLabel} · ${run.quantity} ${ITEM_LABEL[run.itemType]}` : "None"}
                     </dd>
                   </div>
                 </dl>
@@ -99,7 +99,7 @@ function VolunteerPage() {
                     </p>
                   </div>
                   <div className="flex items-center gap-4">
-                    <span className="font-mono tabular-nums text-slate-200">{remaining} needed</span>
+                    <span className="num  text-slate-200">{remaining} needed</span>
                     <span className={cn("flex w-16 items-center gap-1.5", tone.text)}>
                       <span className={cn("size-1.5 rounded-full", tone.dot)} aria-hidden />
                       {tone.label}

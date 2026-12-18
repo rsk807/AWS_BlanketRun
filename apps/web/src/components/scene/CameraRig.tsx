@@ -35,7 +35,7 @@ const PRESET_VIEWS: Record<CameraPreset, View> = {
 const FOCUS_OFFSET = new THREE.Vector3(14, 13.5, 16);
 
 // Footprint of the HUD panels in CSS px (kept in sync with VillageHudOverlay).
-const DESKTOP_INSPECTOR_PX = 336;
+const DESKTOP_INSPECTOR_PX = 344;
 const MOBILE_SHEET_FRACTION = 0.42;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 

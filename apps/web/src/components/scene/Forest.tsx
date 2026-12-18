@@ -208,9 +208,9 @@ export function Forest() {
   return (
     <group>
       {/* Keyed by count so the instanced buffer is re-allocated if it changes. */}
-      <TreeBatch key={`spruce-${byKind.spruce.length}`} kind="spruce" trees={byKind.spruce} snowLine={0.7} />
-      <TreeBatch key={`fir-${byKind.fir.length}`} kind="fir" trees={byKind.fir} snowLine={0.66} />
-      <TreeBatch key={`pine-${byKind.pine.length}`} kind="pine" trees={byKind.pine} snowLine={0.5} />
+      <TreeBatch key={`spruce-${byKind.spruce.length}`} kind="spruce" trees={byKind.spruce} snowLine={0.58} />
+      <TreeBatch key={`fir-${byKind.fir.length}`} kind="fir" trees={byKind.fir} snowLine={0.54} />
+      <TreeBatch key={`pine-${byKind.pine.length}`} kind="pine" trees={byKind.pine} snowLine={0.4} />
     </group>
   );
 }

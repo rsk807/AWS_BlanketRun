@@ -8,8 +8,8 @@ export function PageHeader({ eyebrow, title, description }: { eyebrow: string; t
   return (
     <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4 pb-6">
       <div className="max-w-2xl">
-        <p className="text-xs font-medium text-slate-400">{eyebrow}</p>
-        <h1 className="mt-1.5 font-display text-2xl font-semibold tracking-tight text-white sm:text-[1.7rem]">
+        <p className="eyebrow">{eyebrow}</p>
+        <h1 className="mt-1.5 text-[1.75rem] font-extrabold leading-tight tracking-[-0.025em] text-white sm:text-[2rem]">
           {title}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-slate-400">{description}</p>
@@ -53,8 +53,8 @@ export function StatTile({
   return (
     <div className="px-4 py-3.5">
       <p className="text-xs text-slate-400">{label}</p>
-      <p className={`mt-1 font-mono text-2xl font-semibold tabular-nums ${color}`}>{value}</p>
-      {hint && <p className="mt-0.5 text-[11px] text-slate-500">{hint}</p>}
+      <p className={`mt-1 num text-2xl font-semibold  ${color}`}>{value}</p>
+      {hint && <p className="mt-0.5 text-[11px] text-slate-400">{hint}</p>}
     </div>
   );
 }
