@@ -1,4 +1,5 @@
 import { ActivityFeed } from "./ActivityFeed";
+import { BrandPlate } from "./BrandPlate";
 import { Inspector } from "./Inspector";
 import { SceneControls } from "./SceneControls";
 
@@ -18,6 +19,10 @@ export function VillageHudOverlay() {
           <ActivityFeed />
         </div>
         <SceneControls />
+      </div>
+
+      <div className="absolute left-4 top-[4.5rem] hidden lg:block">
+        <BrandPlate />
       </div>
 
       <div className="absolute inset-x-3 bottom-3 flex max-h-[50%] flex-col items-stretch justify-end md:inset-x-auto md:bottom-4 md:right-4 md:top-[4.5rem] md:max-h-none md:w-[328px] md:items-end md:justify-start">

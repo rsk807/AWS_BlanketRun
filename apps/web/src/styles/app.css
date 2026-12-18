@@ -167,6 +167,17 @@ h3 {
   outline-offset: 2px;
 }
 
+/* Gentle opacity breathing for the loading mark; no scaling or spinning. */
+@keyframes brand-breathe {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 @keyframes loading-bar {
   0% {
     transform: translateX(-100%);
@@ -183,5 +194,225 @@ h3 {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+  }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Opening brand reveal (see IntroReveal.tsx)                               */
+/* ------------------------------------------------------------------------ */
+
+@property --intro-open {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+
+.intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: none;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(1100px 700px at 50% 42%, #0b1a33 0%, #050d1d 55%, #020814 100%);
+  --intro-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* Shown only when the <head> gate opts in before first paint. Repeat visits
+   this session, or no JavaScript at all, never see it. */
+html[data-intro="play"] .intro-overlay,
+html[data-intro="reduced"] .intro-overlay {
+  display: grid;
+}
+
+.intro-snow {
+  position: absolute;
+  inset: 0;
+  animation: fade-in 500ms ease-out both;
+}
+
+.intro-snow span {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #ffffff 0%, rgb(235 244 255 / 0.85) 55%, rgb(235 244 255 / 0) 100%);
+  animation-name: intro-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@keyframes intro-fall {
+  to {
+    transform: translate3d(var(--drift, 0px), 110vh, 0);
+  }
+}
+
+.intro-stage {
+  position: relative;
+  display: flex;
+  width: min(560px, 82vw);
+  flex-direction: column;
+  align-items: center;
+}
+
+.intro-emblem {
+  position: relative;
+  width: 100%;
+  animation: intro-emblem-in 1000ms var(--intro-ease) 150ms both;
+}
+
+.intro-emblem img,
+.intro-wordmark {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+@keyframes intro-emblem-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A restrained band of icy light crossing the artwork once. */
+.intro-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 30%,
+    rgb(186 230 253 / 0) 38%,
+    rgb(220 240 255 / 0.55) 50%,
+    rgb(186 230 253 / 0) 62%,
+    transparent 70%
+  );
+  background-size: 250% 100%;
+  background-position: 120% 0;
+  mask-size: 100% 100%;
+  -webkit-mask-size: 100% 100%;
+  mix-blend-mode: screen;
+  animation: intro-sweep 1100ms cubic-bezier(0.45, 0, 0.2, 1) 900ms both;
+}
+
+@keyframes intro-sweep {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+
+.intro-wordmark {
+  margin-top: -2%;
+  animation: intro-rise 700ms var(--intro-ease) 1050ms both;
+}
+
+.intro-tagline {
+  margin-top: 1.1rem;
+  max-width: 34ch;
+  text-align: center;
+  text-wrap: balance;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgb(186 214 240 / 0.75);
+  animation: intro-rise 700ms var(--intro-ease) 1350ms both;
+}
+
+@media (max-width: 480px) {
+  .intro-tagline {
+    font-size: 11px;
+    letter-spacing: 0.1em;
+  }
+}
+
+@keyframes intro-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+
+/* Exit: the navy ground opens from the centre onto the app beneath while the
+   logo eases forward and fades, so the reveal leads into the village. */
+.intro-overlay[data-phase="leaving"] {
+  pointer-events: none;
+  mask-image: radial-gradient(circle at 50% 46%, transparent var(--intro-open), #000 calc(var(--intro-open) + 18%));
+  -webkit-mask-image: radial-gradient(
+    circle at 50% 46%,
+    transparent var(--intro-open),
+    #000 calc(var(--intro-open) + 18%)
+  );
+  animation: intro-open 760ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+.intro-overlay[data-phase="leaving"] .intro-stage {
+  animation: intro-stage-out 620ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+@keyframes intro-open {
+  from {
+    --intro-open: 0%;
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  to {
+    --intro-open: 120%;
+    opacity: 0;
+  }
+}
+
+@keyframes intro-stage-out {
+  to {
+    opacity: 0;
+    transform: scale(1.04);
+    filter: blur(4px);
+  }
+}
+
+/* Reduced motion: no falling snow, no movement; a short cross-fade only. */
+html[data-intro="reduced"] .intro-snow span,
+html[data-intro="reduced"] .intro-sweep {
+  animation: none;
+}
+/* Still, scattered flakes instead of falling ones. */
+html[data-intro="reduced"] .intro-snow span {
+  top: var(--y, 50%);
+}
+html[data-intro="reduced"] .intro-emblem,
+html[data-intro="reduced"] .intro-wordmark,
+html[data-intro="reduced"] .intro-tagline {
+  animation: fade-in 200ms ease-out both;
+}
+html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] {
+  mask-image: none;
+  -webkit-mask-image: none;
+  animation: intro-fade-out 240ms ease-out both;
+}
+html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
+  animation: none;
+}
+
+@keyframes intro-fade-out {
+  to {
+    opacity: 0;
   }
 }

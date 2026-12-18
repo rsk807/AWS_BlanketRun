@@ -85,7 +85,12 @@ export default function VillageCanvas() {
 
   useEffect(() => () => cleanupRef.current?.(), []);
 
-  const handleReady = useCallback(() => setReady(true), []);
+  const handleReady = useCallback(() => {
+    setReady(true);
+    useVillageStore.getState().setSceneReady(true);
+  }, []);
+  // The scene is gone when the village view unmounts.
+  useEffect(() => () => useVillageStore.getState().setSceneReady(false), []);
 
   return (
     <LabelRegistryProvider>

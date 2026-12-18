@@ -1,4 +1,6 @@
-import React, { Suspense, lazy, useSyncExternalStore } from "react";
+import React, { Suspense, lazy, useEffect, useSyncExternalStore } from "react";
+
+import { useVillageStore } from "@/store/village-store";
 
 import { VillageLoadingFallback } from "./VillageLoadingFallback";
 
@@ -60,6 +62,12 @@ class SceneErrorBoundary extends React.Component<{ children: React.ReactNode }, 
 
 export function VillageSceneLoader() {
   const webgl = useWebGLSupport();
+
+  // Without WebGL the fallback message is the finished view, so the opening
+  // reveal should not wait for a 3D frame that will never come.
+  useEffect(() => {
+    if (webgl === false) useVillageStore.getState().setSceneReady(true);
+  }, [webgl]);
 
   return (
     <div className="relative h-full w-full">

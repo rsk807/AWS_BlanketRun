@@ -1,5 +1,7 @@
 import { HeadContent, Link, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 
+import { INTRO_GATE_SCRIPT } from "@/components/brand/brand-assets";
+import { IntroReveal } from "@/components/brand/IntroReveal";
 import { AppShell } from "@/components/layout/AppShell";
 import appCss from "@/styles/app.css?url";
 
@@ -20,8 +22,16 @@ export const Route = createRootRoute({
     ],
     links: [
       { rel: "stylesheet", href: appCss },
-      { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
+      // Shelter mark (Logo 1) is the application icon.
+      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
+      { rel: "icon", href: "/favicon-32.png", type: "image/png", sizes: "32x32" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" },
+      { rel: "manifest", href: "/site.webmanifest" },
+      // The reveal's logo images are preloaded automatically: React 19 emits
+      // preload links for images rendered on the server.
     ],
+    // Decides before first paint whether the opening reveal plays.
+    scripts: [{ children: INTRO_GATE_SCRIPT }],
   }),
   component: RootComponent,
   notFoundComponent: NotFound,
@@ -30,6 +40,7 @@ export const Route = createRootRoute({
 function RootComponent() {
   return (
     <RootDocument>
+      <IntroReveal />
       <AppShell>
         <Outlet />
       </AppShell>
@@ -39,7 +50,8 @@ function RootComponent() {
 
 function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="en" className="dark">
+    // The <head> gate script adds data-intro to <html> before hydration.
+    <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>

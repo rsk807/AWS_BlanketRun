@@ -53,6 +53,8 @@ interface VillageState {
   snowIntensity: SnowIntensity;
   timeOfDay: TimeOfDay;
   isHudOpen: boolean;
+  /** True once the 3D village has drawn its first frame (used by the opening reveal). */
+  sceneReady: boolean;
 
   /** Demonstration simulation (sample data only, never backend-confirmed). */
   simNonce: number;
@@ -68,6 +70,7 @@ interface VillageState {
   setSnowIntensity: (intensity: SnowIntensity) => void;
   setTimeOfDay: (time: TimeOfDay) => void;
   setHudOpen: (open: boolean) => void;
+  setSceneReady: (ready: boolean) => void;
 
   setSimPaused: (paused: boolean) => void;
   resetSimulation: () => void;
@@ -121,6 +124,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   snowIntensity: "steady",
   timeOfDay: "dusk",
   isHudOpen: true,
+  sceneReady: false,
 
   simNonce: 0,
   simPaused: false,
@@ -157,6 +161,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   setSnowIntensity: (intensity) => set({ snowIntensity: intensity }),
   setTimeOfDay: (timeOfDay) => set({ timeOfDay }),
   setHudOpen: (open) => set({ isHudOpen: open }),
+  setSceneReady: (sceneReady) => set({ sceneReady }),
 
   setSimPaused: (paused) => set({ simPaused: paused }),
   resetSimulation: () =>
