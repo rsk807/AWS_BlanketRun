@@ -1,0 +1,57 @@
+name: infra
+
+on:
+  pull_request:
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+  push:
+    branches: [main]
+    paths: ["infra/**", ".github/workflows/infra.yml"]
+
+permissions:
+  id-token: write # OIDC sign-in to AWS
+  contents: read
+
+concurrency:
+  group: infra
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  TF_VAR_aws_profile: "" # CI uses OIDC credentials, not the local BlanketRun profile
+  TF_IN_AUTOMATION: "true"
+
+defaults:
+  run:
+    working-directory: infra
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::466578118722:role/blanketrun-gha-plan
+          aws-region: ap-south-1
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.11.14
+      - run: tofu fmt -check -recursive
+      - run: tofu init -input=false
+      - run: tofu plan -input=false -lock-timeout=5m
+
+  apply:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::466578118722:role/blanketrun-gha-apply
+          aws-region: ap-south-1
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.11.14
+      - run: tofu init -input=false
+      - run: tofu apply -input=false -auto-approve -lock-timeout=5m

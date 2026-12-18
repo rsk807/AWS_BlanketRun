@@ -1,0 +1,26 @@
+glob_matcher: doublestar
+
+pre-commit:
+  parallel: false
+  jobs:
+    - name: format-staged
+      glob: "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,json,css}"
+      exclude:
+        - "infra/**"
+      run: bunx oxfmt {staged_files}
+      stage_fixed: true
+    # Syntactic rules only: fast on every commit. Type-aware rules run on pre-push and in CI.
+    - name: lint-staged
+      glob: "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"
+      run: bunx oxlint --quiet {staged_files}
+    - name: tofu-fmt
+      glob: "infra/**/*.tf"
+      run: tofu fmt -check -recursive infra
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: lint
+      run: bun run lint
+    - name: typecheck
+      run: bun run typecheck
