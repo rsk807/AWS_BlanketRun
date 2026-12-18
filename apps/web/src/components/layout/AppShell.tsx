@@ -2,11 +2,10 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { Menu, X } from "lucide-react";
 import React, { useEffect, useState } from "react";
 
+import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
 import { DATA_SOURCE } from "@/data/data-source";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
-
-import { BrandMark } from "./BrandMark";
 
 const NAV_ITEMS = [
   { href: "/", label: "Village" },
@@ -95,8 +94,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-8">
             <Link to="/" className="flex shrink-0 items-center gap-2.5 text-white">
-              <BrandMark className="size-[22px]" />
-              <span className="text-[15px] font-extrabold tracking-[-0.02em]">Blanket Run</span>
+              <BrandIcon className="size-8" />
+              <BrandWordmark className="text-[15px]" />
             </Link>
 
             <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
