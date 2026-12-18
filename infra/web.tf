@@ -5,6 +5,15 @@ resource "aws_amplify_app" "web" {
   description = "Blanket Run web app (apps/web)"
   platform    = "WEB"
 
+  # Amplify can't turn off its default amplifyapp.com address, so send it to the
+  # custom domain instead. Rules run top to bottom, so this must stay first.
+  # The address is written out because the app can't reference its own default_domain.
+  custom_rule {
+    source = "https://main.dgmviu4uj7pwb.amplifyapp.com/<*>"
+    target = "https://${var.app_domain}/<*>"
+    status = "301"
+  }
+
   # Unknown paths fall back to the app shell, which shows the router's 404 page.
   custom_rule {
     source = "/<*>"
