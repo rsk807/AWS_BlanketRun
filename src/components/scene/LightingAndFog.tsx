@@ -1,5 +1,3 @@
-"use client";
-
 import React from "react";
 
 export const SKY_COLOR = "#0c1729";

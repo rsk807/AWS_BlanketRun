@@ -1,5 +1,3 @@
-"use client";
-
 import React from "react";
 import { useVillageStore, type SnowIntensity } from "@/store/village-store";
 import { cn } from "@/lib/utils";

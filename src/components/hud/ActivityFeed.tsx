@@ -1,5 +1,3 @@
-"use client";
-
 import React, { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useVillageStore } from "@/store/village-store";

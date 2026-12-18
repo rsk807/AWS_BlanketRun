@@ -1,5 +1,5 @@
 import React from "react";
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { DATA_SOURCE } from "@/data/data-source";
 
@@ -22,7 +22,7 @@ export function PageHeader({
         <p className="mt-2 text-sm leading-relaxed text-slate-400">{description}</p>
       </div>
       <Link
-        href="/"
+        to="/"
         className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/[0.05] hover:text-white"
       >
         <ArrowLeft className="size-3.5" />

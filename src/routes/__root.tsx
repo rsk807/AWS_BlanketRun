@@ -1,0 +1,62 @@
+import type { ReactNode } from "react";
+import { HeadContent, Link, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
+import { AppShell } from "@/components/layout/AppShell";
+import appCss from "@/styles/app.css?url";
+
+export const Route = createRootRoute({
+  head: () => ({
+    meta: [
+      { charSet: "utf-8" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
+      { title: "Blanket Run | Winter Relief & 3D Dispatch Platform" },
+      {
+        name: "description",
+        content:
+          "Interactive 3D winter village for donation inventory and volunteer coordination. Preview build with sample data.",
+      },
+      { name: "theme-color", content: "#0a1322" },
+    ],
+    links: [
+      { rel: "stylesheet", href: appCss },
+      { rel: "icon", href: "/icon.svg", type: "image/svg+xml" },
+    ],
+  }),
+  component: RootComponent,
+  notFoundComponent: NotFound,
+});
+
+function RootComponent() {
+  return (
+    <RootDocument>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </RootDocument>
+  );
+}
+
+function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <html lang="en" className="dark">
+      <head>
+        <HeadContent />
+      </head>
+      <body className="bg-navy-950 font-sans text-slate-100 antialiased selection:bg-amber-400/30 selection:text-amber-200">
+        {children}
+        <Scripts />
+      </body>
+    </html>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="py-24 text-center">
+      <p className="text-xs font-medium text-slate-400">404</p>
+      <h1 className="mt-2 font-display text-2xl font-semibold text-white">Page not found</h1>
+      <Link to="/" className="mt-4 inline-block text-sm text-sky-300 hover:text-sky-200">
+        Back to the village
+      </Link>
+    </div>
+  );
+}

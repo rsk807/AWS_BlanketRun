@@ -1,8 +1,5 @@
-"use client";
-
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { Menu, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
@@ -70,7 +67,7 @@ function DataSourceTag() {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isSceneRoute = pathname === "/";
 
@@ -89,7 +86,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="fixed inset-x-0 top-0 z-40 h-12 border-b border-white/[0.07] bg-[#0a1322]/95 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-5">
           <div className="flex items-center gap-7">
-            <Link href="/" className="flex shrink-0 items-center gap-2 text-slate-100 hover:text-white">
+            <Link to="/" className="flex shrink-0 items-center gap-2 text-slate-100 hover:text-white">
               <BrandMark className="size-5" />
               <span className="font-display text-sm font-semibold tracking-tight">Blanket Run</span>
             </Link>
@@ -100,7 +97,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 return (
                   <Link
                     key={href}
-                    href={href}
+                    to={href}
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "relative px-2.5 py-3.5 text-xs font-medium transition-colors",
@@ -144,7 +141,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               return (
                 <Link
                   key={href}
-                  href={href}
+                  to={href}
                   aria-current={active ? "page" : undefined}
                   onClick={() => setMobileMenuOpen(false)}
                   className={cn(

@@ -1,5 +1,3 @@
-"use client";
-
 import React from "react";
 import { ChevronDown, ChevronUp, Crosshair, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import { useVillageStore } from "@/store/village-store";

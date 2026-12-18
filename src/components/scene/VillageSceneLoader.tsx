@@ -1,13 +1,9 @@
-"use client";
-
-import React, { useSyncExternalStore } from "react";
-import dynamic from "next/dynamic";
+import React, { Suspense, lazy, useSyncExternalStore } from "react";
 import { VillageLoadingFallback } from "./VillageLoadingFallback";
 
-const VillageCanvas = dynamic(() => import("./VillageCanvas"), {
-  ssr: false,
-  loading: () => <VillageLoadingFallback />,
-});
+// Three.js and the scene are loaded only in the browser: the component below
+// never renders VillageCanvas during SSR (WebGL support is unknown there).
+const VillageCanvas = lazy(() => import("./VillageCanvas"));
 
 let webglSupportCache: boolean | null = null;
 
@@ -70,7 +66,9 @@ export function VillageSceneLoader() {
         <VillageLoadingFallback />
       ) : webgl ? (
         <SceneErrorBoundary>
-          <VillageCanvas />
+          <Suspense fallback={<VillageLoadingFallback />}>
+            <VillageCanvas />
+          </Suspense>
         </SceneErrorBoundary>
       ) : (
         <VillageLoadingFallback error="This browser or device does not support WebGL, so the 3D village cannot be displayed." />

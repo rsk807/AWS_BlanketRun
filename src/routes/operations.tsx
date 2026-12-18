@@ -1,6 +1,4 @@
-"use client";
-
-import React from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import { useVillageStore } from "@/store/village-store";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,7 +6,12 @@ import { DataSourceNotice, PageHeader, StatTile } from "@/components/layout/Page
 import { pct, urgencyTone } from "@/components/hud/hud-utils";
 import { cn } from "@/lib/utils";
 
-export default function OperationsPage() {
+export const Route = createFileRoute("/operations")({
+  head: () => ({ meta: [{ title: "Operations | Blanket Run" }] }),
+  component: OperationsPage,
+});
+
+function OperationsPage() {
   const centres = useVillageStore((s) => s.centres);
   const shelters = useVillageStore((s) => s.shelters);
   const deliveries = useVillageStore((s) => s.deliveries);

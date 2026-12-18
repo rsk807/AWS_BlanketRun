@@ -1,7 +1,5 @@
-"use client";
-
 import React from "react";
-import Link from "next/link";
+import { Link } from "@tanstack/react-router";
 
 export function VillageLoadingFallback({
   error,
@@ -33,7 +31,7 @@ export function VillageLoadingFallback({
               </button>
             )}
             <Link
-              href="/operations"
+              to="/operations"
               className="rounded-md px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-white/[0.05]"
             >
               Open operations

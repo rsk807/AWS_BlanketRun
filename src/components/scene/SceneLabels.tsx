@@ -1,5 +1,3 @@
-"use client";
-
 /**
  * Scene labels are rendered as plain DOM in the page's React root and
  * positioned imperatively every frame from 3D anchors.

@@ -1,5 +1,3 @@
-"use client";
-
 import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Canvas, useFrame, type RootState } from "@react-three/fiber";
 import { PerformanceMonitor } from "@react-three/drei";

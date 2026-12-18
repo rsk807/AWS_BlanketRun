@@ -1,4 +1,4 @@
-import React from "react";
+import { createFileRoute } from "@tanstack/react-router";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/layout/PageHeader";
 
@@ -34,7 +34,12 @@ const STEPS = [
   },
 ];
 
-export default function ConcurrencyPage() {
+export const Route = createFileRoute("/concurrency")({
+  head: () => ({ meta: [{ title: "Concurrency | Blanket Run" }] }),
+  component: ConcurrencyPage,
+});
+
+function ConcurrencyPage() {
   return (
     <div>
       <PageHeader
