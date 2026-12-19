@@ -1,18 +1,5 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  ClipboardCheck,
-  FlaskConical,
-  HandHeart,
-  Home,
-  ListChecks,
-  Map as MapIcon,
-  Mountain,
-  PackagePlus,
-  Truck,
-} from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, ClipboardCheck, ListChecks, PackagePlus, Truck } from "lucide-react";
 import { useMemo, useState, type ComponentType } from "react";
 
 import {
@@ -26,13 +13,12 @@ import {
   type ChartState,
   type Series,
 } from "@/components/dashboard/charts";
-import { Panel, StatusText, TONE_TEXT, type Tone } from "@/components/dashboard/dashboard-ui";
+import { Lit, Panel, StatusText, figureClass, type Tone } from "@/components/dashboard/dashboard-ui";
 import { ActivityList } from "@/components/hud/ActivityFeed";
 import { ColdWaveAlert, DemandSupplyPanel, fmtTemp } from "@/components/ops/ops-ui";
 import { LiveClock } from "@/components/ui/local-time";
 import {
   deliveryPipeline,
-  demandByDistrict,
   demandByNight,
   hourlyOutlook,
   inventoryMovement,
@@ -56,6 +42,7 @@ export const Route = createFileRoute("/")({
 const S1 = "var(--series-1)";
 const S2 = "var(--series-2)";
 const S3 = "var(--series-3)";
+/** Amber: only for series that are waiting on someone (held for pickup). */
 const S4 = "var(--series-4)";
 
 function useChartState(): ChartState {
@@ -79,31 +66,30 @@ function StatusBar() {
         ? `${critical} shelter${critical > 1 ? "s" : ""} critical`
         : "All shelters covered or in progress";
   return (
-    <header data-tour="status" className="mb-5">
+    <header data-tour="status" className="mb-6">
       <p className="eyebrow">Winter relief operations</p>
       <div className="mt-1 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-        <h1 className="text-[clamp(1.7rem,2.6vw,2.15rem)] font-semibold leading-tight tracking-[-0.025em] text-ink">
-          Tonight&apos;s operations
-        </h1>
+        <h1 className="text-[28px] font-medium leading-tight text-ink">Tonight&apos;s operations</h1>
         <span className="flex items-baseline gap-2 text-[13px] text-ink-3">
           Your local time
-          <LiveClock className="num text-[15px] font-semibold text-ink" />
+          <LiveClock className="num text-[16px] font-medium text-ink" />
         </span>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-[13.5px]">
-        <span className="inline-flex items-center rounded-full border border-line bg-surface px-3 py-1">
-          <StatusText tone={tone} className="text-[13.5px]">
-            {word}
-          </StatusText>
+      <p className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] text-ink-2">
+        <StatusText tone={tone} className="text-[14px]">
+          {word}
+        </StatusText>
+        <span>
+          Updated{" "}
+          <span className="num text-ink">
+            {updated ? updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
+          </span>
         </span>
-        <span className="mono inline-flex items-center rounded-full border border-line bg-surface px-3 py-1 text-[12.5px] text-ink-2">
-          UPDATED {updated ? updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
-        </span>
-        <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-ink-2">
-          Tonight&apos;s low <span className="num font-semibold text-ink">{tonight ? fmtTemp(tonight.minC) : "—"}</span>
+        <span className="inline-flex items-center gap-2">
+          Tonight&apos;s low <span className="num font-medium text-ink">{tonight ? fmtTemp(tonight.minC) : "—"}</span>
           <SampleBadge>{tonight?.source === "open-meteo" ? "Live forecast" : "Sample forecast"}</SampleBadge>
         </span>
-      </div>
+      </p>
     </header>
   );
 }
@@ -126,31 +112,31 @@ function TopException() {
     detail = urgencyReason(critical);
   } else if (gap && shortItem) {
     title = `Not enough ${shortItem === "BLANKET" ? "blankets" : "jackets"} at collection centres`;
-    detail = `${Math.abs(gap[shortItem].balanceIncludingPending)} short against approved and pending demand.`;
+    detail = `${Math.abs(gap[shortItem].balanceIncludingPending)} short against approved and pending demand`;
     to = "/inventory";
   }
 
   if (!title) {
     return (
-      <div className="mb-5 flex items-center gap-2.5 rounded-lg border border-line bg-ok-soft px-4 py-3 text-[14px] text-ok">
-        <CheckCircle2 className="size-4 shrink-0" aria-hidden />
-        <span className="font-semibold">No shelter is critical and free stock covers tonight&apos;s demand.</span>
+      <div className="mb-6 flex items-center gap-2.5 rounded-lg border border-line bg-surface px-4 py-3 text-[14px] text-ink-2">
+        <CheckCircle2 className="size-4 shrink-0 text-ok" aria-hidden />
+        <span>No shelter is critical and free stock covers tonight&apos;s demand</span>
       </div>
     );
   }
   return (
     <div
       role="alert"
-      className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[color-mix(in_oklab,var(--short)_35%,var(--line))] bg-short-soft px-4 py-3"
+      className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[color-mix(in_oklab,var(--short)_30%,var(--line))] bg-short-soft px-4 py-3"
     >
       <div className="flex min-w-0 items-start gap-2.5">
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-short" aria-hidden />
         <div className="min-w-0">
-          <p className="text-[15px] font-semibold text-ink">{title}</p>
+          <p className="text-[16px] font-medium text-ink">{title}</p>
           <p className="text-[14px] text-ink-2">{detail}</p>
         </div>
       </div>
-      <Link to={to} className="tap inline-flex items-center gap-1 text-[14px] font-semibold text-short hover:underline">
+      <Link to={to} className="tap inline-flex items-center gap-1 text-[14px] font-medium text-short hover:underline">
         Act on it <ArrowRight className="size-3.5" aria-hidden />
       </Link>
     </div>
@@ -160,42 +146,53 @@ function TopException() {
 /* ----------------------------------------------------------- quick actions */
 
 type QuickTo = "/" | "/map" | "/village" | "/inventory" | "/shelters" | "/volunteer" | "/concurrency";
-const QUICK_ACTIONS: {
-  label: string;
-  hint: string;
-  to: QuickTo;
-  hash?: string;
-  icon: ComponentType<{ className?: string }>;
-}[] = [
-  { label: "Register shelter", hint: "Shelters & demand", to: "/shelters", hash: "register", icon: Home },
-  { label: "Add donation", hint: "Log a batch at a centre", to: "/inventory", hash: "add-donation", icon: PackagePlus },
-  { label: "Process intake", hint: "Check waiting donations", to: "/inventory", hash: "intake", icon: ClipboardCheck },
-  { label: "Review shelter demand", hint: "Tonight's suggestions", to: "/shelters", icon: ListChecks },
-  { label: "Approve requests", hint: "Pending shelter reviews", to: "/shelters", hash: "pending", icon: CheckCircle2 },
-  { label: "Dispatch volunteer", hint: "Reserve stock for a run", to: "/volunteer", hash: "claim", icon: Truck },
-  { label: "Open Live Map", hint: "Places and planned routes", to: "/map", icon: MapIcon },
-  { label: "Open 3D Village", hint: "Full-screen village", to: "/village", icon: Mountain },
-  { label: "View Concurrency Lab", hint: "Why stock is never oversold", to: "/concurrency", icon: FlaskConical },
+type QuickAction = { label: string; to: QuickTo; hash?: string; icon?: ComponentType<{ className?: string }> };
+
+/** The three things coordinators do most on a cold night. */
+const PRIMARY_ACTIONS: QuickAction[] = [
+  { label: "Add donation", to: "/inventory", hash: "add-donation", icon: PackagePlus },
+  { label: "Review shelter demand", to: "/shelters", icon: ListChecks },
+  { label: "Dispatch volunteer", to: "/volunteer", hash: "claim", icon: Truck },
+];
+const MORE_ACTIONS: QuickAction[] = [
+  { label: "Process intake", to: "/inventory", hash: "intake", icon: ClipboardCheck },
+  { label: "Approve requests", to: "/shelters", hash: "pending" },
+  { label: "Register shelter", to: "/shelters", hash: "register" },
+  { label: "Open Live Map", to: "/map" },
+  { label: "Open 3D Village", to: "/village" },
+  { label: "View Concurrency Lab", to: "/concurrency" },
 ];
 
 function QuickActions() {
   return (
-    <nav aria-label="Quick actions" data-tour="quick-actions" className="mb-5">
-      <ul className="grid grid-cols-2 gap-2 md:grid-cols-3 2xl:grid-cols-9">
-        {QUICK_ACTIONS.map(({ label, hint, to, hash, icon: Icon }) => (
+    <nav
+      aria-label="Quick actions"
+      data-tour="quick-actions"
+      className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-3"
+    >
+      <ul className="flex flex-wrap gap-2">
+        {PRIMARY_ACTIONS.map(({ label, to, hash, icon: Icon }) => (
           <li key={label}>
             <Link
               to={to}
               hash={hash}
-              className="tap group flex h-full items-center gap-2.5 rounded-lg border border-line bg-surface px-2.5 py-2 sm:gap-3 sm:px-3 sm:py-2.5 shadow-[var(--shadow-card)] transition-colors hover:border-line-strong hover:bg-sunken 2xl:flex-col 2xl:items-start 2xl:gap-2"
+              className="tap inline-flex h-9 items-center gap-2 rounded-md border border-line-strong bg-surface px-3 text-[14px] font-medium text-ink transition-colors hover:bg-sunken"
             >
-              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-route-soft text-route sm:size-8">
-                <Icon className="size-4" aria-hidden />
-              </span>
-              <span className="min-w-0">
-                <span className="block text-[13.5px] font-semibold leading-snug text-ink sm:text-[14px]">{label}</span>
-                <span className="block text-[12.5px] leading-snug text-ink-3 max-sm:hidden">{hint}</span>
-              </span>
+              {Icon && <Icon className="size-4 text-ink-3" aria-hidden />}
+              {label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px]">
+        {MORE_ACTIONS.map(({ label, to, hash }) => (
+          <li key={label}>
+            <Link
+              to={to}
+              hash={hash}
+              className="tap inline-flex items-center text-ink-2 underline-offset-4 transition-colors hover:text-ink hover:underline"
+            >
+              {label}
             </Link>
           </li>
         ))}
@@ -211,24 +208,36 @@ function Kpi({
   value,
   sub,
   tone = "neutral",
+  lead = false,
 }: {
   label: string;
   value: string | number;
   sub: string;
   tone?: Tone;
+  /** The four figures that answer "are we covered tonight?" */
+  lead?: boolean;
 }) {
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-surface px-4 py-3 shadow-[var(--shadow-card)]">
-      <p className="truncate text-[13px] font-medium text-ink-3">{label}</p>
+    <div
+      className={cn(
+        "min-w-0",
+        lead ? "rounded-lg border border-line bg-surface px-4 py-3 sm:px-5 sm:py-4" : "px-4 py-3",
+      )}
+    >
+      <p className="flex items-center gap-2 truncate text-[13px] text-ink-3">
+        {tone === "hold" && <Lit />}
+        {label}
+      </p>
       <p
         className={cn(
-          "num mt-1 text-[clamp(1.5rem,2.2vw,1.85rem)] font-semibold leading-none tracking-[-0.02em]",
-          TONE_TEXT[tone],
+          "num font-semibold leading-none",
+          lead ? "mt-2 text-[28px] sm:text-[32px]" : "mt-1.5 text-[20px]",
+          figureClass(tone),
         )}
       >
         {value}
       </p>
-      <p className="mt-1.5 truncate text-[12.5px] text-ink-3">{sub}</p>
+      <p className={cn("text-[13px] text-ink-3", lead ? "mt-2" : "mt-1 truncate")}>{sub}</p>
     </div>
   );
 }
@@ -265,48 +274,54 @@ function Kpis() {
   const dash = "—";
 
   return (
-    <section aria-label="Key numbers" data-tour="kpis" className="mb-5 grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-      <Kpi label="Blankets available" value={free.BLANKET} sub="Checked stock at all centres" />
-      <Kpi label="Jackets available" value={free.JACKET} sub="Checked stock at all centres" />
-      <Kpi
-        label="Approved shelter demand"
-        value={ready ? approved : dash}
-        sub={ready ? `${pending} more awaiting review` : "Calculating"}
-      />
-      <Kpi
-        label="Additional shortage"
-        value={ready ? shortage : dash}
-        sub="Not covered by free stock, incl. pending"
-        tone={!ready ? "neutral" : shortage > 0 ? "short" : "ok"}
-      />
-      <Kpi
-        label="Reserved stock"
-        value={held}
-        sub={`${holds} hold${holds === 1 ? "" : "s"} awaiting pickup`}
-        tone={held ? "hold" : "neutral"}
-      />
-      <Kpi label="Active deliveries" value={active} sub="Loading or on the road" />
-      <Kpi
-        label="Pending intake checks"
-        value={waitingIntake.length}
-        sub={`${waitingIntake.reduce((n, b) => n + b.quantity, 0)} items not yet available`}
-        tone={waitingIntake.length ? "hold" : "neutral"}
-      />
-      <Kpi
-        label="Critical shelters"
-        value={`${critical} of ${shelters.length}`}
-        sub="Need stock before tonight"
-        tone={critical ? "short" : "ok"}
-      />
-      <Kpi
-        label="Active collection centres"
-        value={centres.length}
-        sub={lowStockCentres ? `${lowStockCentres} low on stock` : "All stocked"}
-        tone={lowStockCentres ? "hold" : "neutral"}
-      />
-      <Kpi label="Active shelters" value={shelters.length} sub={`${people} people tonight`} />
-      <Kpi label="Completed deliveries" value={completed} sub="Handed over this session" />
-      <Kpi label="Pending volunteer approvals" value={dash} sub="Available once accounts are connected" />
+    <section aria-label="Key numbers" data-tour="kpis" className="mb-6">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Kpi lead label="Blankets available" value={free.BLANKET} sub="Checked stock at all centres" />
+        <Kpi lead label="Jackets available" value={free.JACKET} sub="Checked stock at all centres" />
+        <Kpi
+          lead
+          label="Additional shortage"
+          value={ready ? shortage : dash}
+          sub="Not covered by free stock, incl. pending"
+          tone={ready && shortage > 0 ? "short" : "neutral"}
+        />
+        <Kpi
+          lead
+          label="Critical shelters"
+          value={`${critical} of ${shelters.length}`}
+          sub="Need stock before tonight"
+          tone={critical ? "short" : "neutral"}
+        />
+      </div>
+      <div className="mt-3 grid grid-cols-2 overflow-hidden rounded-lg border border-line bg-surface sm:grid-cols-4 [&>*]:border-line max-sm:[&>*:nth-child(odd)]:border-r max-sm:[&>*:nth-child(-n+6)]:border-b sm:[&>*:not(:nth-child(4n))]:border-r sm:[&>*:nth-child(-n+4)]:border-b">
+        <Kpi
+          label="Approved shelter demand"
+          value={ready ? approved : dash}
+          sub={ready ? `${pending} more awaiting review` : "Calculating"}
+        />
+        <Kpi
+          label="Reserved stock"
+          value={held}
+          sub={`${holds} hold${holds === 1 ? "" : "s"} awaiting pickup`}
+          tone={held ? "hold" : "neutral"}
+        />
+        <Kpi label="Active deliveries" value={active} sub="Loading or on the road" />
+        <Kpi
+          label="Pending intake checks"
+          value={waitingIntake.length}
+          sub={`${waitingIntake.reduce((n, b) => n + b.quantity, 0)} items not yet available`}
+          tone={waitingIntake.length ? "hold" : "neutral"}
+        />
+        <Kpi
+          label="Active collection centres"
+          value={centres.length}
+          sub={lowStockCentres ? `${lowStockCentres} low on stock` : "All stocked"}
+          tone={lowStockCentres ? "hold" : "neutral"}
+        />
+        <Kpi label="Active shelters" value={shelters.length} sub={`${people} people tonight`} />
+        <Kpi label="Completed deliveries" value={completed} sub="Handed over this session" />
+        <Kpi label="Pending volunteer approvals" value={dash} sub="Available once accounts are connected" />
+      </div>
     </section>
   );
 }
@@ -338,6 +353,7 @@ function DemandSupplyChart() {
       tour="chart-demand"
       title="Tonight's demand against supply, by shelter"
       unit={`Number of ${noun}. The pale track is the full requirement; the gap is what is still needed.`}
+      height={200}
       filters={<Segmented label="Item" options={ITEM_OPTIONS} value={item} onChange={setItem} />}
       legend={<Legend series={series} extra={<LegendTrack />} />}
       state={state === "ready" && rows.length === 0 ? "empty" : state}
@@ -352,6 +368,8 @@ function DemandSupplyChart() {
         unit={noun}
         series={series}
         targetLabel="Required tonight"
+        rowHeight={56}
+        barHeight={20}
         rows={rows.map((r) => ({ key: r.shelterId, label: r.name, values: [r.onHand, r.inbound], target: r.required }))}
         valueText={(r) => {
           const covered = r.values[0] + r.values[1];
@@ -455,9 +473,9 @@ function StockStageChart() {
   const rows = useMemo(() => stockByStage(centres), [centres]);
   const series: Series[] = [
     { key: "available", label: "Available", color: S1 },
-    { key: "held", label: "Held for pickup", color: S2 },
-    { key: "collected", label: "On vans", color: S3 },
-    { key: "delivered", label: "Delivered", color: S4 },
+    { key: "held", label: "Held for pickup", color: S4 },
+    { key: "collected", label: "On vans", color: S2 },
+    { key: "delivered", label: "Delivered", color: S3 },
   ];
   return (
     <ChartFrame
@@ -486,62 +504,32 @@ function StockStageChart() {
   );
 }
 
-function PipelineChart() {
+/** Four stage counts. Small whole numbers read better as figures than as bars. */
+function DeliveryCounts() {
   const reservations = useVillageStore((s) => s.reservations);
   const deliveries = useVillageStore((s) => s.deliveries);
   const rows = useMemo(() => deliveryPipeline(reservations, deliveries), [reservations, deliveries]);
   const total = rows.reduce((n, r) => n + r.count, 0);
-  const series: Series[] = [{ key: "count", label: "Deliveries", color: S1 }];
   return (
-    <ChartFrame
-      title="Delivery status"
-      unit="Number of deliveries by stage, this session"
-      state={total === 0 ? "empty" : "ready"}
-      emptyText="No deliveries yet. Reserve stock for a run to start one."
-      height={150}
-      table={{
-        caption: "Deliveries by stage",
-        columns: ["Stage", "Deliveries"],
-        rows: rows.map((r) => [r.label, r.count]),
-      }}
-    >
-      <BarChart
-        unit="deliveries"
-        series={series}
-        rows={rows.map((r) => ({ key: r.key, label: r.label, values: [r.count] }))}
-      />
-    </ChartFrame>
-  );
-}
-
-function DistrictChart() {
-  const shelters = useVillageStore((s) => s.shelters);
-  const needs = useVillageStore((s) => s.needs);
-  const state = useChartState();
-  const rows = useMemo(() => demandByDistrict(shelters, needs), [shelters, needs]);
-  const series: Series[] = [
-    { key: "blankets", label: "Blankets", color: S1 },
-    { key: "jackets", label: "Jackets", color: S2 },
-  ];
-  return (
-    <ChartFrame
-      title="Shelter demand by location"
-      unit="Tonight's requirement, items per district"
-      legend={<Legend series={series} />}
-      state={state === "ready" && rows.length === 0 ? "empty" : state}
-      height={150}
-      table={{
-        caption: "Tonight's requirement by district",
-        columns: ["District", "People", "Blankets", "Jackets"],
-        rows: rows.map((r) => [r.district, r.people, r.blankets, r.jackets]),
-      }}
-    >
-      <BarChart
-        unit="items"
-        series={series}
-        rows={rows.map((r) => ({ key: r.district, label: r.district, values: [r.blankets, r.jackets] }))}
-      />
-    </ChartFrame>
+    <Panel id="delivery-status" title="Delivery status" meta={<span>This session</span>}>
+      {total === 0 ? (
+        <p className="py-6 text-center text-[14px] text-ink-3">
+          No deliveries yet. Reserve stock for a run to start one.
+        </p>
+      ) : (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-4 py-1">
+          {rows.map((r) => (
+            <div key={r.key} className="min-w-0">
+              <dt className="flex items-center gap-2 truncate text-[13px] text-ink-3">
+                {r.key === "held" && r.count > 0 && <Lit />}
+                {r.label}
+              </dt>
+              <dd className="num mt-1 text-[24px] font-semibold leading-none text-ink">{r.count}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Panel>
   );
 }
 
@@ -554,7 +542,7 @@ function MovementChart() {
   const m = useMemo(() => inventoryMovement(intake, reservations, Number(days)), [intake, reservations, days]);
   const series = [
     { key: "in", label: "Received (passed checks)", color: S1, values: m.received },
-    { key: "out", label: "Delivered to shelters", color: S4, values: m.delivered },
+    { key: "out", label: "Delivered to shelters", color: S2, values: m.delivered },
   ];
   return (
     <ChartFrame
@@ -612,7 +600,7 @@ function Priorities() {
         items.push({
           tone: "short",
           text: `Low ${item === "BLANKET" ? "blanket" : "jacket"} stock`,
-          detail: `${Math.abs(bal)} short across centres against approved and pending demand.`,
+          detail: `${Math.abs(bal)} short across centres against approved and pending demand`,
           to: "/inventory",
           tag: "Stock",
         });
@@ -624,7 +612,7 @@ function Priorities() {
     items.push({
       tone: "hold",
       text: `${pendingShelters} demand suggestion${pendingShelters > 1 ? "s" : ""} to review`,
-      detail: "Shelters accept, edit or reject tonight's suggestion.",
+      detail: "Shelters accept, edit or reject tonight's suggestion",
       to: "/shelters",
       hash: "pending",
       tag: "Review",
@@ -634,7 +622,7 @@ function Priorities() {
     items.push({
       tone: "hold",
       text: `${waiting} donation batch${waiting > 1 ? "es" : ""} awaiting intake`,
-      detail: "Checked items become available to claim.",
+      detail: "Checked items become available to claim",
       to: "/inventory",
       hash: "intake",
       tag: "Intake",
@@ -644,35 +632,27 @@ function Priorities() {
     items.push({
       tone: "route",
       text: `${moving} load${moving > 1 ? "s" : ""} on the way`,
-      detail: "Awaiting PIN handover at the shelter.",
+      detail: "Awaiting PIN handover at the shelter",
       to: "/volunteer",
       hash: "runs",
       tag: "Delivery",
     });
 
   return (
-    <Panel
-      id="priorities"
-      title="Needs attention"
-      meta={<span>Sorted by urgency</span>}
-      className="shadow-[var(--shadow-card)]"
-    >
+    <Panel id="priorities" title="Needs attention" meta={<span>Sorted by urgency</span>}>
       <div data-tour="priorities">
         {items.length === 0 ? (
-          <p className="py-6 text-center text-[14px] text-ok">Nothing needs attention right now.</p>
+          <p className="py-6 text-center text-[14px] text-ink-3">Nothing needs attention right now</p>
         ) : (
           <ul className="-my-1 divide-y divide-line">
             {items.slice(0, 7).map((i) => (
               <li key={i.text}>
                 <Link to={i.to} hash={i.hash} className="tap group flex items-start gap-3 py-2.5 hover:bg-sunken/60">
-                  <StatusText
-                    tone={i.tone}
-                    className="mono mt-0.5 w-[4.6rem] shrink-0 text-[11.5px] uppercase tracking-[0.06em]"
-                  >
+                  <StatusText tone={i.tone} className="mt-0.5 w-20 shrink-0 text-[13px]">
                     {i.tag}
                   </StatusText>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[14px] font-semibold text-ink">{i.text}</span>
+                    <span className="block text-[14px] font-medium text-ink">{i.text}</span>
                     <span className="block text-[13px] leading-snug text-ink-3">{i.detail}</span>
                   </span>
                   <ArrowRight
@@ -698,7 +678,7 @@ function DashboardPage() {
       <TopException />
       <QuickActions />
       <Kpis />
-      <div className="mb-5">
+      <div className="mb-6">
         <ColdWaveAlert />
       </div>
       <div className="grid gap-4 lg:grid-cols-12">
@@ -711,17 +691,11 @@ function DashboardPage() {
         <div className="min-w-0 lg:col-span-12">
           <ForecastCharts />
         </div>
-        <div className="min-w-0 lg:col-span-6">
+        <div className="min-w-0 lg:col-span-8">
           <StockStageChart />
         </div>
-        <div className="min-w-0 lg:col-span-6">
-          <PipelineChart />
-        </div>
-        <div className="min-w-0 lg:col-span-6">
-          <DistrictChart />
-        </div>
-        <div className="min-w-0 lg:col-span-6">
-          <MovementChart />
+        <div className="min-w-0 lg:col-span-4">
+          <DeliveryCounts />
         </div>
         <div className="min-w-0 lg:col-span-8">
           <DemandSupplyPanel />
@@ -730,9 +704,8 @@ function DashboardPage() {
           <Panel
             id="recent"
             title="Recent activity"
-            className="shadow-[var(--shadow-card)]"
             meta={
-              <Link to="/activity" className="font-semibold text-route hover:underline">
+              <Link to="/activity" className="font-medium text-route hover:underline">
                 All activity
               </Link>
             }
@@ -740,9 +713,11 @@ function DashboardPage() {
             <ActivityList limit={6} />
           </Panel>
         </div>
+        <div className="min-w-0 lg:col-span-12">
+          <MovementChart />
+        </div>
       </div>
-      <p className="mt-6 flex items-center gap-2 text-[13px] text-ink-3">
-        <HandHeart className="size-4" aria-hidden />
+      <p className="mt-6 text-[13px] text-ink-3">
         Sample data and a scripted sample forecast, calculated by the same demand engine the planned backend will use.
         Nothing here is live.
       </p>

@@ -52,7 +52,7 @@ function StatusChip({ status }: { status?: 200 | 201 | 409 }) {
   return (
     <span
       className={cn(
-        "num rounded-md px-1.5 py-0.5 text-[12px] font-bold",
+        "num rounded-md px-1.5 py-0.5 text-[12px] font-semibold",
         status === 409 ? "bg-short-soft text-short" : "bg-ok-soft text-ok",
       )}
     >
@@ -75,7 +75,7 @@ function ClaimLane({ scenario, actor, upTo }: { scenario: Scenario; actor: "A" |
       )}
     >
       <p className="eyebrow">Volunteer {actor}</p>
-      <p className="mt-1 text-[16px] font-bold text-ink">{claim.claimant}</p>
+      <p className="mt-1 text-[16px] font-semibold text-ink">{claim.claimant}</p>
       <p className="num text-xs text-ink-3">
         wants {claim.qty} blankets · id {claim.requestId}
       </p>
@@ -112,8 +112,8 @@ function ItemCard({ step, active }: { step: Step; active: boolean }) {
           ] as const
         ).map(([label, value, tone]) => (
           <div key={label} className="rounded-lg bg-sunken py-1.5">
-            <p className={cn("num text-lg font-extrabold transition-all duration-300", tone)}>{value}</p>
-            <p className="text-[11px] text-ink-3">{label}</p>
+            <p className={cn("num text-lg font-semibold transition-colors duration-300", tone)}>{value}</p>
+            <p className="text-[12px] text-ink-3">{label}</p>
           </div>
         ))}
       </div>
@@ -166,7 +166,7 @@ function ConcurrencyPage() {
       <div className="mb-4 flex items-start gap-2.5 rounded-md border border-line bg-sunken px-4 py-2.5 text-xs text-ink-3">
         <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden />
         <p>
-          <span className="font-semibold text-ink">Planned backend, modelled here.</span> This view runs a deterministic
+          <span className="font-medium text-ink">Planned backend, modelled here.</span> This view runs a deterministic
           model of the conditional write in your browser. No AWS resources are called.
         </p>
       </div>
@@ -187,7 +187,7 @@ function ConcurrencyPage() {
                 aria-selected={s.id === scenarioId}
                 onClick={() => choose(s.id)}
                 className={cn(
-                  "cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
+                  "cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
                   s.id === scenarioId ? "bg-sunken text-ink" : "text-ink-3 hover:bg-sunken hover:text-ink",
                 )}
               >
@@ -207,7 +207,7 @@ function ConcurrencyPage() {
             <button
               type="button"
               onClick={() => (atEnd ? (setIndex(0), setPlaying(true)) : setPlaying((p) => !p))}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-route-soft px-3 text-xs font-semibold text-route hover:bg-route-soft"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-route-soft px-3 text-xs font-medium text-route hover:bg-route-soft"
             >
               {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
               {playing ? "Pause" : atEnd ? "Replay" : "Play"}
@@ -216,7 +216,7 @@ function ConcurrencyPage() {
               type="button"
               disabled={atEnd}
               onClick={() => setIndex((i) => Math.min(i + 1, scenario.steps.length - 1))}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-ink-2 hover:bg-sunken disabled:cursor-default disabled:opacity-40"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink-2 hover:bg-sunken disabled:cursor-default disabled:opacity-40"
             >
               <SkipForward className="size-3.5" /> Step
             </button>
@@ -226,7 +226,7 @@ function ConcurrencyPage() {
                 setIndex(0);
                 setPlaying(false);
               }}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-ink-2 hover:bg-sunken"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-ink-2 hover:bg-sunken"
             >
               <RotateCcw className="size-3.5" /> Restart
             </button>
@@ -251,7 +251,7 @@ function ConcurrencyPage() {
                           : "text-ink-3 hover:bg-sunken",
                     )}
                   >
-                    <span className="num w-4 shrink-0 text-[11px] text-ink-3">{i + 1}</span>
+                    <span className="num w-4 shrink-0 text-[12px] text-ink-3">{i + 1}</span>
                     <ActorTag actor={s.actor} />
                     <span className="min-w-0 flex-1 truncate">{s.title}</span>
                     <StatusChip status={s.status} />
@@ -276,7 +276,7 @@ function ConcurrencyPage() {
                     stageActive(st.id) ? "border-route bg-route-soft" : "border-line",
                   )}
                 >
-                  <p className={cn("text-xs font-semibold", stageActive(st.id) ? "text-ink" : "text-ink-2")}>
+                  <p className={cn("text-xs font-medium", stageActive(st.id) ? "text-ink" : "text-ink-2")}>
                     {st.title}
                   </p>
                   <p className="text-[12px] leading-snug text-ink-3">{st.body}</p>
@@ -312,7 +312,7 @@ function ActorTag({ actor }: { actor: Actor }) {
   return (
     <span
       className={cn(
-        "w-7 shrink-0 rounded px-1 text-center text-[11px] font-bold",
+        "w-7 shrink-0 rounded px-1 text-center text-[12px] font-semibold",
         actor === "DB" ? "bg-hold-soft text-hold" : "bg-route-soft text-route",
       )}
     >

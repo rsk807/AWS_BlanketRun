@@ -56,7 +56,7 @@ function ThemeToggle({ className, withLabel = false }: { className?: string; wit
       onClick={() => setTheme(next)}
       className={cn(
         "tap inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-md text-ink-2 hover:bg-sunken hover:text-ink",
-        withLabel ? "px-2.5 text-[14px] font-semibold" : "w-9",
+        withLabel ? "px-2.5 text-[14px] font-medium" : "w-9",
         className,
       )}
       aria-label={withLabel ? undefined : label}
@@ -75,8 +75,8 @@ function OpenVillageButton({ compact = false }: { compact?: boolean }) {
       to="/village"
       data-tour="open-3d"
       className={cn(
-        "tap inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent font-semibold text-accent-ink shadow-[var(--shadow-card)] transition-opacity hover:opacity-90",
-        compact ? "px-3 text-[13.5px]" : "px-3.5 text-[14px]",
+        "tap inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent font-medium text-accent-ink transition-opacity hover:opacity-90",
+        compact ? "px-3 text-[14px]" : "px-3.5 text-[14px]",
       )}
     >
       <Mountain className="size-4" aria-hidden />
@@ -102,7 +102,7 @@ function OpenNoticeCount({ rail = false }: { rail?: boolean }) {
       </span>
     );
   return (
-    <span className="num ml-auto rounded bg-hold-soft px-1.5 text-[12px] font-bold text-hold">
+    <span className="num ml-auto rounded bg-hold-soft px-1.5 text-[12px] font-semibold text-hold">
       {open}
       <span className="sr-only"> unread notices</span>
     </span>
@@ -134,7 +134,7 @@ function NavLinks({
                 "tap relative flex items-center gap-2.5 rounded-md py-2 text-[14px] font-medium transition-colors",
                 rail ? "justify-center px-0" : "px-2.5",
                 active
-                  ? "bg-surface font-semibold text-ink shadow-[inset_2px_0_0_var(--accent),0_0_0_1px_var(--line)]"
+                  ? "bg-surface font-medium text-ink shadow-[0_0_0_1px_var(--line)]"
                   : "text-ink-2 hover:bg-sunken hover:text-ink",
               )}
             >
@@ -151,9 +151,9 @@ function NavLinks({
 
 function DataSourceNote({ className }: { className?: string }) {
   return (
-    <p className={cn("text-[12.5px] leading-snug text-ink-3", className)}>
-      <span className="mb-0.5 flex items-center gap-1.5 font-semibold text-ink-2">
-        <span className="size-1.5 rounded-full bg-hold" aria-hidden />
+    <p className={cn("text-[13px] leading-snug text-ink-3", className)}>
+      <span className="mb-0.5 flex items-center gap-1.5 font-medium text-ink-2">
+        <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
         {DATA_SOURCE.label}
       </span>
       {DATA_SOURCE.detail}
@@ -165,10 +165,10 @@ function DataSourcePill() {
   return (
     <span
       data-tour="data-source"
-      className="mono inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-[12px] uppercase tracking-[0.08em] text-ink-2"
+      className="inline-flex items-center gap-2 rounded-md border border-line px-2.5 py-1 text-[13px] text-ink-2"
       title={DATA_SOURCE.detail}
     >
-      <span className="size-1.5 rounded-full bg-hold" aria-hidden />
+      <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
       {DATA_SOURCE.label} · not live
     </span>
   );
@@ -228,7 +228,7 @@ function MobileDrawer({ pathname, onClose }: { pathname: string; onClose: () => 
         <div className="mb-4 flex items-center justify-between px-1">
           <Link to="/" onClick={onClose} className="flex items-center gap-2 text-ink">
             <BrandIcon className="size-7" />
-            <BrandWordmark className="text-[15px]" />
+            <BrandWordmark className="text-[16px]" />
           </Link>
           <button
             type="button"
@@ -316,7 +316,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     >
       <a
         href="#main"
-        className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm font-semibold text-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
+        className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm font-medium text-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
       >
         Skip to content
       </a>
@@ -347,7 +347,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <DataSourceNote className="px-1.5" />
           ) : (
             <span
-              className="mx-auto block size-2 rounded-full bg-hold"
+              className="mx-auto block size-2 rounded-full bg-ink-3"
               title={`${DATA_SOURCE.label}. ${DATA_SOURCE.detail}`}
             >
               <span className="sr-only">{DATA_SOURCE.label}</span>
@@ -387,7 +387,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="flex h-14 items-center justify-between gap-2 px-3">
             <Link to="/" className="flex min-w-0 items-center gap-2 text-ink">
               <BrandIcon className="size-7" />
-              <BrandWordmark className="text-[15px]" />
+              <BrandWordmark className="text-[16px]" />
             </Link>
             <div className="flex items-center gap-1.5">
               <OpenVillageButton compact />

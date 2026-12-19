@@ -46,7 +46,7 @@ function ActivityPage() {
                 aria-pressed={filter === f.id}
                 onClick={() => setFilter(f.id)}
                 className={cn(
-                  "tap h-7 cursor-pointer rounded px-2 text-[13px] font-semibold",
+                  "tap h-7 cursor-pointer rounded px-2 text-[13px] font-medium",
                   filter === f.id ? "bg-route-soft text-route" : "text-ink-2 hover:bg-sunken",
                 )}
               >

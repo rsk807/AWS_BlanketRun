@@ -90,30 +90,6 @@ export function stockByStage(centres: DonationCentre[]): StageRow[] {
   }).filter((r) => r.available + r.held + r.collected + r.delivered > 0);
 }
 
-export interface DistrictRow {
-  district: string;
-  blankets: number;
-  jackets: number;
-  people: number;
-}
-
-/** Tonight's total requirement grouped by district. */
-export function demandByDistrict(shelters: Shelter[], needs: Record<string, NeedRecord>): DistrictRow[] {
-  const nearest = nearestNeeds(needs);
-  const by = new Map<string, DistrictRow>();
-  for (const s of shelters) {
-    const n = nearest[s.id];
-    const row = by.get(s.district) ?? { district: s.district, blankets: 0, jackets: 0, people: 0 };
-    row.people += s.occupancy;
-    if (n) {
-      row.blankets += n.items.BLANKET.required;
-      row.jackets += n.items.JACKET.required;
-    }
-    by.set(s.district, row);
-  }
-  return [...by.values()].toSorted((a, b) => b.blankets + b.jackets - (a.blankets + a.jackets));
-}
-
 export interface NightDemand {
   periodKey: string;
   label: string;

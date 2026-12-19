@@ -94,7 +94,7 @@ export function Legend({ series, extra }: { series: Series[]; extra?: ReactNode 
 
 export function SampleBadge({ children = "Sample" }: { children?: ReactNode }) {
   return (
-    <span className="mono inline-flex items-center rounded-full border border-[color-mix(in_oklab,var(--hold)_35%,var(--line))] bg-hold-soft px-2 py-0.5 text-[11px] uppercase tracking-[0.08em] text-hold">
+    <span className="inline-flex items-center rounded border border-line px-1.5 py-px text-[12px] font-normal text-ink-3">
       {children}
     </span>
   );
@@ -134,14 +134,11 @@ export function ChartFrame({
     <section
       aria-labelledby={titleId}
       data-tour={tour}
-      className={cn(
-        "flex min-w-0 flex-col rounded-lg border border-line bg-surface shadow-[var(--shadow-card)]",
-        className,
-      )}
+      className={cn("flex min-w-0 flex-col rounded-lg border border-line bg-surface", className)}
     >
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-4 pb-2 pt-3">
         <div className="min-w-0">
-          <h2 id={titleId} className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink">
+          <h2 id={titleId} className="flex flex-wrap items-center gap-2 text-[16px] font-medium text-ink">
             {title}
             {sample && <SampleBadge>{sample}</SampleBadge>}
           </h2>
@@ -179,10 +176,10 @@ export function ChartFrame({
           </div>
         ) : showTable ? (
           <div className="relative overflow-x-auto">
-            <table className="w-full min-w-[320px] text-[13.5px]">
+            <table className="w-full min-w-[320px] text-[14px]">
               <caption className="sr-only">{table.caption}</caption>
               <thead>
-                <tr className="text-left text-[12.5px] text-ink-3">
+                <tr className="text-left text-[13px] text-ink-3">
                   {table.columns.map((c, i) => (
                     <th key={c} scope="col" className={cn("py-1.5 font-medium", i > 0 && "text-right")}>
                       {c}
@@ -223,7 +220,7 @@ function Tooltip({ x, y, width, children }: { x: number; y: number; width: numbe
   return (
     <div
       role="status"
-      className="pointer-events-none absolute z-10 rounded-md border border-line bg-surface px-2.5 py-2 text-[12.5px] text-ink shadow-[var(--shadow-pop)]"
+      className="pointer-events-none absolute z-10 rounded-md border border-line bg-surface px-2.5 py-2 text-[13px] text-ink shadow-[var(--shadow-pop)]"
       style={{ left, top: y, width: w }}
     >
       {children}
@@ -238,7 +235,7 @@ function TooltipRow({ color, label, value }: { color?: string; label: string; va
         {color && <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />}
         <span className="truncate">{label}</span>
       </span>
-      <span className="num font-semibold">{value}</span>
+      <span className="num font-medium">{value}</span>
     </div>
   );
 }
@@ -262,16 +259,21 @@ export function BarChart({
   targetLabel,
   unit,
   valueText,
+  rowHeight = 34,
+  barHeight = 14,
 }: {
   rows: BarRow[];
   series: Series[];
   targetLabel?: string;
   unit: string;
   valueText?: (row: BarRow) => string;
+  /** Taller rows for the one main chart on a page. */
+  rowHeight?: number;
+  barHeight?: number;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const labelW = Math.min(150, Math.max(90, width * 0.3));
+  const labelW = Math.min(184, Math.max(96, width * 0.3));
   const valueW = 70;
   const plotW = Math.max(40, width - labelW - valueW - 12);
   const max = Math.max(
@@ -285,8 +287,8 @@ export function BarChart({
   );
   const ticks = niceTicks(0, max, width < 420 ? 2 : 4);
   const x = linear(0, ticks.at(-1)!, 0, plotW);
-  const rowH = 34;
-  const barH = 14;
+  const rowH = rowHeight;
+  const barH = barHeight;
   const h = rows.length * rowH + 22;
 
   return (
@@ -307,7 +309,7 @@ export function BarChart({
                   stroke="var(--line)"
                   strokeDasharray={t === 0 ? undefined : "2 3"}
                 />
-                <text y={rows.length * rowH + 16} textAnchor="middle" className="fill-[var(--ink-3)] text-[11.5px]">
+                <text y={rows.length * rowH + 16} textAnchor="middle" className="fill-[var(--ink-3)] text-[12px]">
                   {fmt(t)}
                 </text>
               </g>
@@ -337,7 +339,7 @@ export function BarChart({
                   strokeWidth={2}
                   rx={6}
                 />
-                <text x={0} y={y + barH / 2 + 4.5} className="fill-[var(--ink)] text-[13px]">
+                <text x={0} y={y + barH / 2 + 4.5} className="fill-[var(--ink)] text-[14px]">
                   {r.label.length > 22 && width < 520 ? `${r.label.slice(0, 20)}…` : r.label}
                 </text>
                 <g transform={`translate(${labelW + 8},${y})`}>
@@ -366,7 +368,7 @@ export function BarChart({
                   x={width - 2}
                   y={y + barH / 2 + 4.5}
                   textAnchor="end"
-                  className="num fill-[var(--ink-2)] text-[12.5px] font-medium"
+                  className="num fill-[var(--ink-2)] text-[14px] font-medium"
                 >
                   {valueText ? valueText(r) : fmt(r.values.reduce((a, b) => a + b, 0))}
                 </text>
@@ -377,7 +379,7 @@ export function BarChart({
       )}
       {hover !== null && rows[hover] && (
         <Tooltip x={labelW + plotW / 2} y={hover * rowH + rowH} width={width}>
-          <p className="mb-1 font-semibold">{rows[hover].label}</p>
+          <p className="mb-1 font-medium">{rows[hover].label}</p>
           {rows[hover].target !== undefined && targetLabel && (
             <TooltipRow color="var(--series-muted)" label={targetLabel} value={fmt(rows[hover].target)} />
           )}
@@ -425,7 +427,8 @@ export function LineChart({
   const ticks = niceTicks(lo, hi, 4);
   const padL = 36;
   const padB = 22;
-  const plotW = Math.max(40, width - padL - 8);
+  // Room on the right so the last centred x label ("Yesterday") is not clipped.
+  const plotW = Math.max(40, width - padL - 32);
   const plotH = height - padB - 6;
   const n = xLabels.length;
   const x = linear(0, Math.max(1, n - 1), 0, plotW);
@@ -474,7 +477,7 @@ export function LineChart({
             {ticks.map((t) => (
               <g key={t} transform={`translate(0,${y(t)})`}>
                 <line x2={plotW} stroke="var(--line)" strokeDasharray={t === 0 ? undefined : "2 3"} />
-                <text x={-6} y={4} textAnchor="end" className="num fill-[var(--ink-3)] text-[11.5px]">
+                <text x={-6} y={4} textAnchor="end" className="num fill-[var(--ink-3)] text-[12px]">
                   {yFormat(t)}
                 </text>
               </g>
@@ -482,7 +485,7 @@ export function LineChart({
             {references.map((r) => (
               <g key={r.label} transform={`translate(0,${y(r.y)})`}>
                 <line x2={plotW} stroke="var(--ink-3)" strokeDasharray="5 4" />
-                <text x={plotW} y={-4} textAnchor="end" className="fill-[var(--ink-3)] text-[11.5px]">
+                <text x={plotW} y={-4} textAnchor="end" className="fill-[var(--ink-3)] text-[12px]">
                   {r.label}
                 </text>
               </g>
@@ -494,7 +497,7 @@ export function LineChart({
                   x={x(i)}
                   y={plotH + 16}
                   textAnchor="middle"
-                  className="fill-[var(--ink-3)] text-[11.5px]"
+                  className="fill-[var(--ink-3)] text-[12px]"
                 >
                   {l}
                 </text>
@@ -533,7 +536,7 @@ export function LineChart({
       )}
       {hover !== null && (
         <Tooltip x={padL + x(hover)} y={8} width={width}>
-          <p className="mb-1 font-semibold">{xLabels[hover]}</p>
+          <p className="mb-1 font-medium">{xLabels[hover]}</p>
           {series.map((s) => (
             <TooltipRow
               key={s.key}
@@ -587,7 +590,7 @@ export function ColumnChart({
             {ticks.map((t) => (
               <g key={t} transform={`translate(0,${y(t)})`}>
                 <line x2={plotW} stroke="var(--line)" strokeDasharray={t === 0 ? undefined : "2 3"} />
-                <text x={-6} y={4} textAnchor="end" className="num fill-[var(--ink-3)] text-[11.5px]">
+                <text x={-6} y={4} textAnchor="end" className="num fill-[var(--ink-3)] text-[12px]">
                   {fmt(t)}
                 </text>
               </g>
@@ -631,7 +634,7 @@ export function ColumnChart({
                     x={i * band + band / 2}
                     y={plotH + 16}
                     textAnchor="middle"
-                    className="fill-[var(--ink-3)] text-[11.5px]"
+                    className="fill-[var(--ink-3)] text-[12px]"
                   >
                     {c}
                   </text>
@@ -643,7 +646,7 @@ export function ColumnChart({
       )}
       {hover !== null && (
         <Tooltip x={padL + hover * band + band / 2} y={8} width={width}>
-          <p className="mb-1 font-semibold">{categories[hover]}</p>
+          <p className="mb-1 font-medium">{categories[hover]}</p>
           {series.map((s, k) => (
             <TooltipRow key={s.key} color={s.color} label={s.label} value={fmt(values[k]?.[hover] ?? 0)} />
           ))}

@@ -209,7 +209,7 @@ export function PanelEdgeToggle({
     >
       <Icon className="size-4 shrink-0" aria-hidden />
       {!straddle && (
-        <span aria-hidden className="text-[12px] font-semibold tracking-[0.02em] [writing-mode:vertical-rl]">
+        <span aria-hidden className="text-[12px] font-medium tracking-[0.02em] [writing-mode:vertical-rl]">
           {capitalise(label)}
         </span>
       )}
@@ -285,7 +285,7 @@ function PanelDrawer({
             scene ? "border-white/10" : "border-line",
           )}
         >
-          <p className="text-[15px] font-semibold">{capitalise(label)}</p>
+          <p className="text-[16px] font-medium">{capitalise(label)}</p>
           <button
             ref={closeRef}
             type="button"
@@ -322,7 +322,7 @@ export function PanelOpenButton({
       aria-expanded={open}
       onClick={() => setOpen(true)}
       className={cn(
-        "tap inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[13.5px] font-semibold text-ink hover:bg-sunken",
+        "tap inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[14px] font-medium text-ink hover:bg-sunken",
         className,
       )}
     >

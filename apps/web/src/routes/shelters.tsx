@@ -71,7 +71,7 @@ function useFeedback() {
   const node = msg ? (
     <p
       role={msg.ok ? "status" : "alert"}
-      className={cn("mt-2 text-[13px] font-semibold", msg.ok ? "text-ok" : "text-short")}
+      className={cn("mt-2 text-[13px] font-medium", msg.ok ? "text-ok" : "text-short")}
     >
       {msg.text}
     </p>
@@ -133,7 +133,7 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
             inputMode="numeric"
             value={qty}
             onChange={(e) => setQty(e.target.value)}
-            className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink"
+            className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[14px] text-ink"
           />
           <Button type="submit" variant="primary">
             Save
@@ -178,7 +178,7 @@ function RequirementTable({ shelter, need }: { shelter: Shelter; need: NeedRecor
   const band = DEFAULT_DEMAND_POLICY.bands.find((b) => b.id === need.band);
   return (
     <div className="relative -mx-4 overflow-x-auto px-4">
-      <table className="w-full min-w-[720px] text-[13.5px]">
+      <table className="w-full min-w-[720px] text-[14px]">
         <caption className="sr-only">Tonight&apos;s requirement at {shelter.name}</caption>
         <thead>
           <tr className="text-left text-[12px] text-ink-3">
@@ -216,27 +216,27 @@ function RequirementTable({ shelter, need }: { shelter: Shelter; need: NeedRecor
             const changed = suggestionChangedSinceDecision(row);
             return (
               <tr key={item} className="border-t border-line align-top">
-                <th scope="row" className="py-2 pr-3 text-left font-semibold text-ink">
+                <th scope="row" className="py-2 pr-3 text-left font-medium text-ink">
                   {itemName(item)}
                 </th>
                 <td className="num py-2 pr-3 text-right text-ink-2">{band?.perPerson[item] ?? "—"}</td>
                 <td className="num py-2 pr-3 text-right text-ink">{row.required}</td>
                 <td className="num py-2 pr-3 text-right text-ink">{row.existing}</td>
-                <td className="num py-2 pr-3 text-right font-bold text-ink">{row.suggested}</td>
+                <td className="num py-2 pr-3 text-right font-semibold text-ink">{row.suggested}</td>
                 <td className="py-2 pr-3">
                   <StatusText tone={st.tone}>{st.label}</StatusText>
                   {row.approved !== null && row.status !== "REJECTED" && (
-                    <span className="num block text-[12.5px] text-ink-3">
+                    <span className="num block text-[13px] text-ink-3">
                       {row.approved} approved, {row.deliveredAgainstApproval} delivered
                     </span>
                   )}
                   {changed && (
-                    <span className="block text-[12.5px] text-hold">
+                    <span className="block text-[13px] text-hold">
                       Suggestion is now {row.suggested} (was {row.suggestedAtDecision} when decided)
                     </span>
                   )}
                 </td>
-                <td className="num py-2 pr-3 text-right font-semibold text-ink">
+                <td className="num py-2 pr-3 text-right font-medium text-ink">
                   {out.approved}
                   {out.pending > 0 && (
                     <span className="block text-[12px] font-normal text-hold">{out.pending} pending</span>
@@ -270,14 +270,14 @@ function CountField({
   onChange: (v: string) => void;
 }) {
   return (
-    <label htmlFor={id} className="flex flex-col gap-1 text-[12.5px] text-ink-3">
+    <label htmlFor={id} className="flex flex-col gap-1 text-[13px] text-ink-3">
       {label}
       <input
         id={id}
         inputMode="numeric"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="tap num h-8 w-24 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink"
+        className="tap num h-8 w-24 rounded-md border border-line-strong bg-surface px-2 text-[14px] text-ink"
       />
     </label>
   );
@@ -328,7 +328,7 @@ function ChangeReview({ change }: { change: RouteChange }) {
   const vanOf = (id: string) => reservations.find((r) => r.id === id)?.vehicleId ?? id;
   return (
     <div className="rounded-md border border-[color-mix(in_oklab,var(--change)_40%,var(--line))] bg-change-soft px-3 py-2.5">
-      <p className="text-[14px] font-bold text-ink">
+      <p className="text-[14px] font-semibold text-ink">
         Proposed change: {label} approval {change.fromApproved} → {change.toApproved}
       </p>
       <p className="mt-0.5 text-[13px] text-ink-2">
@@ -355,7 +355,7 @@ function ChangeReview({ change }: { change: RouteChange }) {
         ))}
       </ul>
       {p.notifyVolunteers.length > 0 && (
-        <p className="mt-1 text-[12.5px] text-ink-3">The affected volunteers are notified and must acknowledge.</p>
+        <p className="mt-1 text-[13px] text-ink-3">The affected volunteers are notified and must acknowledge.</p>
       )}
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Button
@@ -388,7 +388,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
     <section aria-labelledby={titleId} className="min-w-0 rounded-lg border border-line bg-surface">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          <h2 id={titleId} className="text-[16px] font-bold text-ink">
+          <h2 id={titleId} className="text-[16px] font-medium text-ink">
             {shelter.name}
           </h2>
           <p className="text-[13px] text-ink-3">
@@ -401,7 +401,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
         </div>
       </header>
       <div className="space-y-3 px-4 py-3">
-        <p className="text-[13.5px] text-ink-2">{urgencyReason(shelter)}</p>
+        <p className="text-[14px] text-ink-2">{urgencyReason(shelter)}</p>
         {night && (
           <p className="text-[13px] text-ink-3">
             Night {fmtLocalWallClock(night.startLocal)} to {fmtLocalWallClock(night.endLocal)} (shelter time):{" "}
@@ -409,7 +409,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
               <span className="text-hold">not enough forecast data</span>
             ) : (
               <>
-                forecast low <span className="num font-semibold text-ink">{fmtTemp(night.minTemperatureC)}</span>
+                forecast low <span className="num font-medium text-ink">{fmtTemp(night.minTemperatureC)}</span>
                 {night.minAtLocal && <> around {night.minAtLocal.slice(11, 16)}</>}, {night.hoursWithData} of{" "}
                 {night.expectedHours} hours with data.
               </>
@@ -419,7 +419,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
         {need ? (
           <RequirementTable shelter={shelter} need={need} />
         ) : (
-          <p className="rounded-md bg-sunken px-3 py-2 text-[13.5px] text-ink-2">
+          <p className="rounded-md bg-sunken px-3 py-2 text-[14px] text-ink-2">
             No suggestion tonight: the forecast is missing or too old. Approved requests stay as they are.
           </p>
         )}
@@ -429,7 +429,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
         <CountsForm key={`${shelter.occupancy}:${shelter.stock.BLANKET}:${shelter.stock.JACKET}`} shelter={shelter} />
         {need && (
           <details>
-            <summary className="tap inline-flex cursor-pointer items-center text-[13.5px] font-semibold text-ink-2">
+            <summary className="tap inline-flex cursor-pointer items-center text-[14px] font-medium text-ink-2">
               History ({need.history.length})
             </summary>
             <ol className="mt-1.5 space-y-1 text-[13px]">
@@ -439,7 +439,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
                     {formatLocalTime(Date.parse(h.at))}
                   </time>
                   <span className="text-ink-2">
-                    <span className="font-semibold text-ink">{ACTION_LABEL[h.action] ?? h.action}</span>
+                    <span className="font-medium text-ink">{ACTION_LABEL[h.action] ?? h.action}</span>
                     {h.item && <> · {itemName(h.item)}</>}
                     {h.from !== undefined && h.to !== undefined && (
                       <>
@@ -483,7 +483,7 @@ function SheltersPage() {
         <div id="pending" className="min-w-0 flex-1 scroll-mt-20 space-y-5" data-tour="shelters-list">
           {status !== "ready" ? (
             <Panel title="Shelters">
-              <p className="py-6 text-center text-[13.5px] text-ink-3">
+              <p className="py-6 text-center text-[14px] text-ink-3">
                 {status === "error" ? "Demand data could not be loaded." : "Loading tonight's demand…"}
               </p>
             </Panel>

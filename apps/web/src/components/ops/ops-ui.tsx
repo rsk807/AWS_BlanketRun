@@ -36,8 +36,8 @@ export function ForecastProvenance({ className }: { className?: string }) {
   if (!tonight) return null;
   const freshness: Record<string, Tone> = { FRESH: "ok", STALE: "hold", EXPIRED: "short" };
   return (
-    <p className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3", className)}>
-      <span className="font-semibold text-ink-2">
+    <p className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-3", className)}>
+      <span className="font-medium text-ink-2">
         {tonight.source === "sample" ? "Sample forecast (not live weather)" : "Open-Meteo forecast"}
       </span>
       <span>
@@ -68,14 +68,14 @@ function LedgerRow({
     <div
       className={cn("grid grid-cols-[1fr_auto] items-baseline gap-x-3 py-1.5", strong && "border-t border-line pt-2")}
     >
-      <dt className={cn("text-[13.5px]", strong ? "font-semibold text-ink" : "text-ink-2")}>
+      <dt className={cn("text-[14px]", strong ? "font-medium text-ink" : "text-ink-2")}>
         {label}
         {hint && <span className="block text-[12px] font-normal text-ink-3">{hint}</span>}
       </dt>
       <dd
         className={cn(
           "num text-right text-[14px]",
-          strong ? "text-[16px] font-extrabold" : "font-semibold text-ink",
+          strong ? "text-[16px] font-semibold" : "font-medium text-ink",
           tone === "short" && "text-short",
           tone === "ok" && "text-ok",
           tone === "hold" && "text-hold",
@@ -101,7 +101,7 @@ function ItemLedger({ item, gap }: { item: SupplyItem; gap: ItemGap }) {
   const scale = Math.max(need, supply, 1);
   return (
     <div className="min-w-0">
-      <h3 className="mb-1 flex items-baseline justify-between text-[14px] font-bold text-ink">
+      <h3 className="mb-1 flex items-baseline justify-between text-[14px] font-medium text-ink">
         {ITEM_NAME[item]}
         <StatusText tone={withPending.tone}>{withPending.text}</StatusText>
       </h3>
@@ -109,11 +109,14 @@ function ItemLedger({ item, gap }: { item: SupplyItem; gap: ItemGap }) {
       <div className="mb-2 space-y-1" aria-hidden>
         <div className="flex items-center gap-2">
           <span className="w-16 text-[12px] text-ink-3">Needed</span>
-          <span className="h-2 rounded-sm bg-short" style={{ width: `${(need / scale) * 100}%` }} />
+          <span
+            className={cn("h-2 rounded-sm", need > supply ? "bg-short" : "bg-series-2")}
+            style={{ width: `${(need / scale) * 100}%` }}
+          />
         </div>
         <div className="flex items-center gap-2">
           <span className="w-16 text-[12px] text-ink-3">Free</span>
-          <span className="h-2 rounded-sm bg-ok" style={{ width: `${(supply / scale) * 100}%` }} />
+          <span className="h-2 rounded-sm bg-series-1" style={{ width: `${(supply / scale) * 100}%` }} />
         </div>
       </div>
       <dl>
@@ -168,7 +171,7 @@ export function DemandSupplyPanel({ className }: { className?: string }) {
       className={className}
     >
       {!gap ? (
-        <p className="py-6 text-center text-[13.5px] text-ink-3">
+        <p className="py-6 text-center text-[14px] text-ink-3">
           {status === "error" ? "Demand data could not be loaded." : "Loading tonight's demand…"}
         </p>
       ) : (
@@ -177,8 +180,8 @@ export function DemandSupplyPanel({ className }: { className?: string }) {
             <ItemLedger item="BLANKET" gap={gap.BLANKET} />
             <ItemLedger item="JACKET" gap={gap.JACKET} />
           </div>
-          <details className="mt-3 text-[12.5px] text-ink-3">
-            <summary className="tap inline-flex cursor-pointer items-center gap-1 font-semibold text-ink-2">
+          <details className="mt-3 text-[13px] text-ink-3">
+            <summary className="tap inline-flex cursor-pointer items-center gap-1 font-medium text-ink-2">
               <Info className="size-3.5" aria-hidden /> How the balance is calculated
             </summary>
             <p className="mt-1.5 leading-relaxed">
@@ -203,19 +206,16 @@ export function ColdWaveAlert({ compact = false }: { compact?: boolean }) {
   const names = wave.affected.map((a) => shelters.find((s) => s.id === a.shelterId)?.name ?? a.shelterId);
   const shortage = wave.projectedShortage;
   return (
-    <section
-      aria-labelledby="cold-wave-title"
-      className="rounded-lg border border-[color-mix(in_oklab,var(--route)_35%,var(--line))] bg-route-soft px-4 py-3"
-    >
+    <section aria-labelledby="cold-wave-title" className="rounded-lg border border-line bg-surface px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
           <CloudSnow className="mt-0.5 size-5 shrink-0 text-route" aria-hidden />
           <div className="min-w-0">
-            <h2 id="cold-wave-title" className="text-[15px] font-bold text-ink">
+            <h2 id="cold-wave-title" className="text-[16px] font-medium text-ink">
               Cold wave expected in about {wave.hoursAhead} hours
             </h2>
-            <p className="mt-0.5 text-[13.5px] text-ink-2">
-              Forecast low <span className="num font-semibold text-ink">{fmtTemp(wave.expectedMinC)}</span> on the night
+            <p className="mt-0.5 text-[14px] text-ink-2">
+              Forecast low <span className="num font-medium text-ink">{fmtTemp(wave.expectedMinC)}</span> on the night
               starting {fmtLocalWallClock(wave.expectedNightStartLocal)} (shelter local time). Affects{" "}
               {names.join(", ")}.
             </p>
@@ -224,33 +224,33 @@ export function ColdWaveAlert({ compact = false }: { compact?: boolean }) {
         {!compact && (
           <Link
             to="/shelters"
-            className="tap inline-flex items-center text-[13.5px] font-semibold text-route hover:underline"
+            className="tap inline-flex items-center text-[14px] font-medium text-route hover:underline"
           >
             Review shelter demand
           </Link>
         )}
       </div>
-      <dl className="mt-2.5 grid grid-cols-2 gap-x-6 gap-y-1 text-[13.5px] sm:grid-cols-4">
+      <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-2 text-[14px] sm:grid-cols-4">
         <div>
           <dt className="text-ink-3">Extra blankets that night</dt>
-          <dd className="num font-bold text-ink">{wave.projectedAdditional.BLANKET}</dd>
+          <dd className="num font-semibold text-ink">{wave.projectedAdditional.BLANKET}</dd>
         </div>
         <div>
           <dt className="text-ink-3">Extra jackets that night</dt>
-          <dd className="num font-bold text-ink">{wave.projectedAdditional.JACKET}</dd>
+          <dd className="num font-semibold text-ink">{wave.projectedAdditional.JACKET}</dd>
         </div>
         <div>
           <dt className="text-ink-3">Projected blanket shortage</dt>
-          <dd className={cn("num font-bold", shortage.BLANKET ? "text-short" : "text-ok")}>{shortage.BLANKET}</dd>
+          <dd className={cn("num font-semibold", shortage.BLANKET ? "text-short" : "text-ink")}>{shortage.BLANKET}</dd>
         </div>
         <div>
           <dt className="text-ink-3">Projected jacket shortage</dt>
-          <dd className={cn("num font-bold", shortage.JACKET ? "text-short" : "text-ok")}>{shortage.JACKET}</dd>
+          <dd className={cn("num font-semibold", shortage.JACKET ? "text-short" : "text-ink")}>{shortage.JACKET}</dd>
         </div>
       </dl>
       {(shortage.BLANKET > 0 || shortage.JACKET > 0) && (
-        <p className="mt-2 text-[13.5px] text-ink">
-          <span className="font-semibold">Suggested collection drive:</span>{" "}
+        <p className="mt-2 text-[14px] text-ink">
+          <span className="font-medium">Suggested collection drive:</span>{" "}
           {[
             shortage.BLANKET ? `${shortage.BLANKET} blankets` : null,
             shortage.JACKET ? `${shortage.JACKET} jackets` : null,

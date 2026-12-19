@@ -20,14 +20,14 @@ export function ViewHeader({ title, purpose, actions }: { title: string; purpose
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
       <div className="min-w-0">
-        <h1 className="text-[1.6rem] font-extrabold leading-tight tracking-[-0.02em] text-ink">{title}</h1>
-        <p className="mt-1 max-w-2xl text-sm text-ink-2">{purpose}</p>
+        <h1 className="text-[28px] font-medium leading-tight text-ink">{title}</h1>
+        <p className="mt-1 max-w-2xl text-[14px] text-ink-2">{purpose}</p>
       </div>
       <div className="flex items-center gap-3">
         {actions}
         <span className="flex flex-col items-end leading-none">
-          <LiveClock className="num text-[14px] font-bold text-ink" />
-          <span className="mt-1 text-[11.5px] text-ink-3">Your local time</span>
+          <LiveClock className="num text-[14px] font-medium text-ink" />
+          <span className="mt-1 text-[12px] text-ink-3">Your local time</span>
         </span>
       </div>
     </header>
@@ -61,7 +61,7 @@ export function Panel({
       className={cn("flex min-w-0 scroll-mt-20 flex-col rounded-lg border border-line bg-surface", className)}
     >
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line px-4 py-2">
-        <h2 id={id ? `${id}-title` : undefined} className="text-[14.5px] font-bold text-ink">
+        <h2 id={id ? `${id}-title` : undefined} className="text-[16px] font-medium text-ink">
           {title}
         </h2>
         {meta && <div className="text-[13px] text-ink-3">{meta}</div>}
@@ -100,6 +100,19 @@ export const TONE_SOFT: Record<Tone, string> = {
   neutral: "bg-sunken text-ink-2",
 };
 
+/**
+ * Figures stay in ink. Only a shortage turns red; "waiting for someone"
+ * (the hold tone) is marked with the lit-window square beside the label,
+ * so a number never changes colour just to look busy.
+ */
+export function figureClass(tone: Tone) {
+  return tone === "short" ? "text-short" : "text-ink";
+}
+
+export function Lit({ className }: { className?: string }) {
+  return <span aria-hidden className={cn("lit", className)} />;
+}
+
 export function Metric({
   label,
   value,
@@ -113,9 +126,12 @@ export function Metric({
 }) {
   return (
     <div className="min-w-0 px-4 py-3">
-      <p className="truncate text-[13px] font-medium text-ink-3">{label}</p>
-      <p className={cn("num mt-0.5 text-[1.4rem] font-extrabold leading-tight", TONE_TEXT[tone])}>{value}</p>
-      {sub && <p className="truncate text-[12.5px] text-ink-3">{sub}</p>}
+      <p className="flex items-center gap-2 truncate text-[13px] text-ink-3">
+        {tone === "hold" && <Lit />}
+        {label}
+      </p>
+      <p className={cn("num mt-1 text-[24px] font-semibold leading-tight", figureClass(tone))}>{value}</p>
+      {sub && <p className="truncate text-[13px] text-ink-3">{sub}</p>}
     </div>
   );
 }
@@ -145,7 +161,7 @@ export function StatusText({ tone, children, className }: { tone: Tone; children
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold",
+        "inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-medium",
         TONE_TEXT[tone],
         className,
       )}
@@ -232,7 +248,7 @@ export function ShowInVillage({
         type="button"
         onClick={() => show(entity)}
         aria-label={label}
-        className="tap inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[13px] font-semibold text-ink hover:bg-sunken"
+        className="tap inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[13px] font-medium text-ink hover:bg-sunken"
       >
         <Box className="size-3.5" aria-hidden />
         Show in 3D
@@ -261,7 +277,7 @@ export function Avatar({ name, color, size = "md" }: { name: string; color: stri
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-full bg-sunken font-bold text-ink ring-2",
+        "flex shrink-0 items-center justify-center rounded-full bg-sunken font-medium text-ink ring-2",
         size === "lg" ? "size-11 text-sm" : "size-8 text-[12px]",
       )}
       style={{ ["--tw-ring-color" as string]: color }}
@@ -283,8 +299,8 @@ export function Button({
       type="button"
       {...props}
       className={cn(
-        "tap inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        variant === "primary" && "bg-route text-white hover:opacity-90 dark:text-[#0d1520]",
+        "tap inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[14px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        variant === "primary" && "bg-accent text-accent-ink hover:opacity-90",
         variant === "secondary" && "border border-line-strong bg-surface text-ink hover:bg-sunken",
         variant === "ghost" && "text-ink-2 hover:bg-sunken hover:text-ink",
         variant === "danger" && "border border-line-strong bg-surface text-short hover:bg-short-soft",
@@ -300,7 +316,7 @@ export function Button({
 export function SourceNotice({ children }: { children: ReactNode }) {
   return (
     <p className="mb-5 flex items-start gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-[13px] leading-relaxed text-ink-2">
-      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-hold" aria-hidden />
+      <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden />
       <span>{children}</span>
     </p>
   );
