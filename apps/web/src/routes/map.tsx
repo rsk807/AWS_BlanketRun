@@ -8,7 +8,7 @@ import { PanelOpenButton, WorkspacePanel } from "@/components/layout/WorkspacePa
 import { EntitySearch } from "@/components/navigation/EntitySearch";
 import { sameEntity, useEntityOptions, type EntityOption } from "@/lib/entities";
 import { setPanelOpen } from "@/lib/panel-state";
-import { shelterUrgency, urgencyReason } from "@/lib/shelter-status";
+import { bedsText, shelterUrgency, urgencyReason } from "@/lib/shelter-status";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { getRoute, type RouteResult } from "@/services/routing";
@@ -254,9 +254,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     title = s.name;
     body = (
       <>
-        <p className="text-[13px] text-ink-3">
-          Shelter · {s.district} · {s.occupancy} of {s.capacity} beds
-        </p>
+        <p className="text-[13px] text-ink-3">{["Shelter", s.district, bedsText(s)].filter(Boolean).join(" · ")}</p>
         <p className="mt-1.5">
           <StatusText tone={u.tone}>{u.label}</StatusText>
         </p>

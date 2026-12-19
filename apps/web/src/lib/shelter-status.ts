@@ -47,7 +47,7 @@ const FROM_ENGINE: Record<NonNullable<Shelter["demandSignal"]>["urgency"], Shelt
  */
 export function shelterUrgency(shelter: Shelter): ShelterUrgency {
   if (shelter.demandSignal) return FROM_ENGINE[shelter.demandSignal.urgency];
-  const occupancy = shelter.capacity > 0 ? shelter.occupancy / shelter.capacity : 0;
+  const occupancy = shelter.capacity ? shelter.occupancy / shelter.capacity : 0;
   const blankets = shelter.demands.find((d) => d.itemType === "THERMAL_BLANKET");
   if (
     occupancy >= URGENCY_RULES.criticalOccupancy &&
@@ -62,15 +62,23 @@ export function shelterUrgency(shelter: Shelter): ShelterUrgency {
   return "LOW";
 }
 
+/** "38 of 40 beds", or "38 people tonight" when the shelter's capacity isn't recorded. */
+export function bedsText(shelter: Pick<Shelter, "occupancy" | "capacity">): string {
+  return shelter.capacity === null
+    ? `${shelter.occupancy} people tonight`
+    : `${shelter.occupancy} of ${shelter.capacity} beds`;
+}
+
 /** Plain-language reason for the current status, shown next to warnings. */
 export function urgencyReason(shelter: Shelter): string {
   const signal = shelter.demandSignal;
   if (signal) {
+    const night = `Tonight ${signal.nightMinC.toFixed(1)}°C (${signal.bandLabel})`;
+    if (!signal.uncovered) return night;
     const gaps = [
       signal.uncovered.BLANKET > 0 ? `${signal.uncovered.BLANKET} blankets` : null,
       signal.uncovered.JACKET > 0 ? `${signal.uncovered.JACKET} jackets` : null,
     ].filter(Boolean);
-    const night = `Tonight ${signal.nightMinC.toFixed(1)}°C (${signal.bandLabel})`;
     return gaps.length
       ? `${night}: ${gaps.join(" and ")} not yet covered`
       : `${night}: stock and deliveries cover the need`;
@@ -78,7 +86,7 @@ export function urgencyReason(shelter: Shelter): string {
   const level = shelterUrgency(shelter);
   const blankets = shelter.demands.find((d) => d.itemType === "THERMAL_BLANKET");
   if (level === "CRITICAL" && blankets) {
-    return `${shelter.occupancy}/${shelter.capacity} beds filled and ${shortfall(blankets)} thermal blankets short`;
+    return `${bedsText(shelter)} and ${shortfall(blankets)} thermal blankets short`;
   }
   const open = shelter.demands.filter((d) => shortfall(d) > 0);
   if (open.length === 0) return "All requested supplies received";

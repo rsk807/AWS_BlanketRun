@@ -211,7 +211,11 @@ export function SceneLabelOverlay() {
       ambient: !active("shelter", s.id),
       id: `shelter:${s.id}`,
       title: s.name,
-      meta: critical ? "Critical" : `${s.occupancy}/${s.capacity} beds`,
+      meta: critical
+        ? "Critical"
+        : s.capacity === null
+          ? `${s.occupancy} tonight`
+          : `${s.occupancy}/${s.capacity} beds`,
       tone: critical ? "critical" : urgency === "HIGH" ? "amber" : "ice",
     });
   }

@@ -26,7 +26,13 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      # Sign-in stays off until both repository variables are set (Settings →
+      # Secrets and variables → Actions → Variables). They are public build
+      # settings, not secrets. See docs/infra-backend.md, "Deployment order".
       - run: bun run build --filter=@blanketrun/web
+        env:
+          VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::466578118722:role/blanketrun-gha-apply

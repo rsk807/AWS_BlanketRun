@@ -191,5 +191,26 @@ Reservation lifecycle, mapped to the product terms:
    `USER#<sub>/PROFILE` with `role = PLATFORM_ADMIN` and `status = INVITED`, and
    gsi1pk `USERS`. The admin enrols TOTP at first sign-in.
 3. Register centres and shelters through the API.
-4. Turn on the API custom domain (see the infra PR), then build the web app
-   with `VITE_AUTH_MODE=cognito` and `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech`.
+4. Turn on the API custom domain (see the infra PR), then set the GitHub
+   repository variables `VITE_AUTH_MODE=cognito` and
+   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech` and re-run the
+   `deploy-web` workflow.
+
+## Village entities
+
+Signed in and active, the web app reads `GET /v1/centres` and
+`GET /v1/shelters` every minute while the tab is visible (and at once when it
+becomes visible) and draws them in the 3D village
+(`apps/web/src/services/live-sync.ts`, `src/lib/live-entities.ts`). What the
+API does not provide yet, and therefore isn't shown:
+
+- **Volunteers and vans.** There is no volunteer or vehicle feed. `GET
+  /v1/users` is admin-only, carries emails rather than display names, and has
+  no availability, assignment or location. A `GET /v1/volunteers` returning
+  `{ id, displayName, status, availability, assignedReservationId? }` for
+  roles allowed to see them (and no contact details) would let the village
+  draw them. No route creates `VEHICLE#` items either.
+- **Shelter capacity and district.** `ShelterProfile` has occupancy but no
+  capacity, and `district` is stored but not returned.
+- **Live updates.** The AppSync Events API is deployed but nothing publishes
+  to it, so the village polls instead.

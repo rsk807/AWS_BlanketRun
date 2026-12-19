@@ -24,8 +24,9 @@ import {
   SAMPLE_HANDOVER_PINS,
   SAMPLE_PRIOR_DECISIONS,
 } from "@/data/initial-village";
+import { reconcile } from "@/lib/live-entities";
 import { forecastService } from "@/services/demand-service";
-import { findPerson, findVehicle } from "@/simulation/registry";
+import { findPerson, findVehicle, trafficRegistry } from "@/simulation/registry";
 
 import {
   ITEM_TYPE_LABEL,
@@ -65,17 +66,32 @@ import type {
   Volunteer,
 } from "@/types/domain";
 
-export type LayerId = "centres" | "shelters" | "volunteers" | "deliveries" | "routes" | "weather";
+export type LayerId = "centres" | "shelters" | "volunteers" | "deliveries" | "routes";
 
 export type OpsResult = { ok: true; message: string } | { ok: false; message: string };
 
 /**
- * "forecast" follows forecast snowfall (none in the sample forecast). The
- * others are decorative overrides and are labelled as such in the controls.
+ * What the village shows. "sample" is the in-browser demonstration dataset and
+ * workflow. "live" holds centres and shelters read from the API for a
+ * signed-in user; nothing sample-only (deliveries, people, the simulation,
+ * in-browser writes) runs alongside it.
  */
-export type SnowIntensity = "forecast" | "off" | "subtle" | "steady";
-/** "auto" follows the visitor's local time; the others are manual overrides. */
-export type LightingMode = "auto" | "day" | "sunset" | "night";
+export type DataMode = "sample" | "live";
+
+export interface LiveSyncState {
+  state: "loading" | "ready" | "error";
+  /** Epoch ms of the last successful read. */
+  updatedAt: number | null;
+  message: string | null;
+  /** Records that exist but have no plot left in the village view. */
+  unplaced: string[];
+}
+
+/** In live mode the in-browser workflow is off; changes go through the API, which this build doesn't call yet. */
+const LIVE_WRITE: OpsResult = {
+  ok: false,
+  message: "This change isn't connected to the Blanket Run API yet, so nothing was saved.",
+};
 
 /**
  * Camera requests are commands with a nonce, so re-issuing the same preset (or
@@ -96,6 +112,8 @@ export interface SimStatus {
 }
 
 interface VillageState {
+  dataMode: DataMode;
+  liveSync: LiveSyncState | null;
   centres: DonationCentre[];
   shelters: Shelter[];
   volunteers: Volunteer[];
@@ -105,8 +123,6 @@ interface VillageState {
   hoveredEntity: SelectedEntity;
   cameraPreset: CameraPreset | null;
   cameraCommand: CameraCommand;
-  snowIntensity: SnowIntensity;
-  lightingMode: LightingMode;
   isHudOpen: boolean;
   /** True once the 3D village has drawn its first frame (used by the opening reveal). */
   sceneReady: boolean;
@@ -142,8 +158,6 @@ interface VillageState {
   zoomCamera: (factor: number) => void;
   /** Selects and frames the next or previous centre or shelter. */
   focusAdjacent: (direction: 1 | -1) => void;
-  setSnowIntensity: (intensity: SnowIntensity) => void;
-  setLightingMode: (mode: LightingMode) => void;
   setHudOpen: (open: boolean) => void;
   setSceneReady: (ready: boolean) => void;
 
@@ -170,6 +184,15 @@ interface VillageState {
   acknowledgeNotice: (id: string) => void;
   toggleLayer: (layer: LayerId) => void;
   announce: (text: string) => void;
+
+  /** Switches to API data: clears every sample entity and stops the demonstration. */
+  enterLiveMode: () => void;
+  /** Applies one API read. Unchanged entities keep their objects, so only what changed re-renders. */
+  applyLiveSnapshot: (snapshot: { centres: DonationCentre[]; shelters: Shelter[]; unplaced: string[] }) => void;
+  /** A failed read keeps what is already shown, marked as stale. */
+  setLiveSyncError: (message: string) => void;
+  /** Back to the sample dataset (signed out). */
+  leaveLiveMode: () => void;
 }
 
 /** Ground-level anchor used to frame an entity with the camera. */
@@ -213,7 +236,6 @@ const DEFAULT_LAYERS: Record<LayerId, boolean> = {
   volunteers: true,
   deliveries: true,
   routes: true,
-  weather: true,
 };
 
 /** Units of an item, in words: "12 thermal blankets". */
@@ -292,6 +314,8 @@ function viewCommandFor(
 }
 
 export const useVillageStore = create<VillageState>((set, get) => ({
+  dataMode: "sample",
+  liveSync: null,
   centres: INITIAL_DONATION_CENTRES,
   shelters: INITIAL_SHELTERS,
   volunteers: INITIAL_VOLUNTEERS,
@@ -301,8 +325,6 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   hoveredEntity: null,
   cameraPreset: "overview",
   cameraCommand: { kind: "preset", preset: "overview", nonce: 0 },
-  snowIntensity: "forecast",
-  lightingMode: "auto",
   isHudOpen: true,
   sceneReady: false,
 
@@ -367,8 +389,6 @@ export const useVillageStore = create<VillageState>((set, get) => ({
     const next = order[(current + direction + order.length) % order.length] ?? order[0]!;
     get().focusEntity(next);
   },
-  setSnowIntensity: (intensity) => set({ snowIntensity: intensity }),
-  setLightingMode: (lightingMode) => set({ lightingMode }),
   setHudOpen: (open) => set({ isHudOpen: open }),
   setSceneReady: (sceneReady) => set({ sceneReady }),
 
@@ -495,6 +515,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
       }
     }),
   initOperations: async () => {
+    if (get().dataMode === "live") return;
     if (get().opsStatus === "loading") return;
     set({ opsStatus: "loading" });
     const now = Date.now();
@@ -542,6 +563,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   recalculateShelter: (shelterId) => set((state) => withRecalculated(state, [shelterId])),
 
   decideNeed: (shelterId, item, decision) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const need = state.needs[shelterId];
     if (!need) return { ok: false, message: "There is no suggestion for this shelter yet." };
@@ -568,6 +590,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   updateShelterCounts: (shelterId, occupancy, stock) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const valid = (n: number) => Number.isInteger(n) && n >= 0 && n <= 5000;
     if (!valid(occupancy) || !valid(stock.BLANKET) || !valid(stock.JACKET)) {
       return { ok: false, message: "Counts must be whole numbers between 0 and 5000." };
@@ -588,6 +611,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   claimStock: (req) => {
+    if (get().dataMode === "live") return { kind: "invalid", status: 400, reason: LIVE_WRITE.message };
     const state = get();
     const out = claimOp(state.centres, state.reservations, req, Date.now());
     if (out.result.kind === "reserved") {
@@ -605,6 +629,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   collect: (reservationId) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const r = state.reservations.find((x) => x.id === reservationId);
     const line = r && findLine(state.centres, r.centreId, r.item);
@@ -624,6 +649,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   deliver: (reservationId, pin) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const r = state.reservations.find((x) => x.id === reservationId);
     const line = r && findLine(state.centres, r.centreId, r.item);
@@ -659,6 +685,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   cancelReservation: (reservationId) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const r = state.reservations.find((x) => x.id === reservationId);
     const line = r && findLine(state.centres, r.centreId, r.item);
@@ -684,6 +711,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   sweepHolds: () => {
+    if (get().dataMode === "live") return;
     const state = get();
     const now = Date.now();
     const out = sweep(state.centres, state.reservations, now);
@@ -716,6 +744,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   addDonation: (centreId, itemType, quantity, donorRef) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const centre = state.centres.find((c) => c.id === centreId);
     if (!centre) return { ok: false, message: "Choose a collection centre." };
@@ -738,6 +767,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   processIntake: (batchId, accepted, size, reasons) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const batch = state.intake.find((b) => b.id === batchId);
     if (!batch || batch.status !== "PENDING") return { ok: false, message: "This batch was already processed." };
@@ -788,6 +818,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   proposeDemandChange: (shelterId, item, newApproved) => {
+    if (get().dataMode === "live") return null;
     const state = get();
     const need = state.needs[shelterId];
     const shelter = state.shelters.find((s) => s.id === shelterId);
@@ -843,6 +874,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   },
 
   confirmRouteChange: (id) => {
+    if (get().dataMode === "live") return LIVE_WRITE;
     const state = get();
     const change = state.routeChanges.find((c) => c.id === id);
     if (!change || change.status !== "PROPOSED") return { ok: false, message: "This change is no longer open." };
@@ -1019,5 +1051,81 @@ export const useVillageStore = create<VillageState>((set, get) => ({
     }),
 
   toggleLayer: (layer) => set((state) => ({ layers: { ...state.layers, [layer]: !state.layers[layer] } })),
+  enterLiveMode: () => {
+    if (get().dataMode === "live") return;
+    trafficRegistry.world = null;
+    trafficRegistry.people = null;
+    set((state) => ({
+      dataMode: "live",
+      liveSync: { state: "loading", updatedAt: null, message: null, unplaced: [] },
+      centres: [],
+      shelters: [],
+      volunteers: [],
+      deliveries: [],
+      events: [],
+      reservations: [],
+      intake: [],
+      needs: {},
+      forecasts: {},
+      routeChanges: [],
+      notices: [],
+      simStatus: {},
+      peopleStatus: {},
+      selectedEntity: null,
+      hoveredEntity: null,
+      opsStatus: "ready",
+      simNonce: state.simNonce + 1,
+    }));
+  },
+  applyLiveSnapshot: (snapshot) =>
+    set((state) => {
+      if (state.dataMode !== "live") return state;
+      const centres = reconcile(state.centres, snapshot.centres);
+      const shelters = reconcile(state.shelters, snapshot.shelters);
+      // A selection whose record is gone clears instead of pointing at nothing.
+      const sel = state.selectedEntity;
+      const gone =
+        sel &&
+        ((sel.kind === "centre" && !centres.some((c) => c.id === sel.id)) ||
+          (sel.kind === "shelter" && !shelters.some((s) => s.id === sel.id)));
+      return {
+        centres,
+        shelters,
+        liveSync: { state: "ready", updatedAt: Date.now(), message: null, unplaced: snapshot.unplaced },
+        ...(gone ? { selectedEntity: null } : {}),
+      };
+    }),
+  setLiveSyncError: (message) =>
+    set((state) =>
+      state.dataMode === "live"
+        ? {
+            liveSync: {
+              state: "error",
+              updatedAt: state.liveSync?.updatedAt ?? null,
+              message,
+              unplaced: state.liveSync?.unplaced ?? [],
+            },
+          }
+        : state,
+    ),
+  leaveLiveMode: () => {
+    if (get().dataMode !== "live") return;
+    set((state) => ({
+      dataMode: "sample",
+      liveSync: null,
+      centres: INITIAL_DONATION_CENTRES,
+      shelters: INITIAL_SHELTERS,
+      volunteers: INITIAL_VOLUNTEERS,
+      deliveries: INITIAL_DELIVERIES,
+      events: INITIAL_EVENTS,
+      intake: INITIAL_INTAKE,
+      selectedEntity: null,
+      hoveredEntity: null,
+      simStatus: initialSimStatus(),
+      opsStatus: "idle",
+      simNonce: state.simNonce + 1,
+    }));
+    void get().initOperations();
+  },
   announce: (text) => set({ announcement: { id: ++announceCounter, text } }),
 }));

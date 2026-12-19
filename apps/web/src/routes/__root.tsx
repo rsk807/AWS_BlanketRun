@@ -11,6 +11,7 @@ import { useLocalClockDriver } from "@/lib/local-clock";
 import { NOT_FOUND_GATE_SCRIPT, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import { THEME_SCRIPT } from "@/lib/theme";
 import { VIEW_GATE_SCRIPT } from "@/lib/view-preference";
+import { LiveEntitySync } from "@/services/live-sync";
 import { SimulationRunner } from "@/simulation/SimulationRunner";
 import appCss from "@/styles/app.css?url";
 
@@ -63,6 +64,7 @@ function RootComponent() {
   useLocalClockDriver();
   return (
     <RootDocument>
+      <LiveEntitySync />
       <SimulationRunner />
       <OperationsRunner />
       <LiveAnnouncer />

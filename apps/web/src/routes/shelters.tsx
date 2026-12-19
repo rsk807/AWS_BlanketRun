@@ -392,7 +392,13 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
             {shelter.name}
           </h2>
           <p className="text-[13px] text-ink-3">
-            {shelter.district} · {shelter.occupancy} people tonight · {shelter.capacity} beds
+            {[
+              shelter.district,
+              `${shelter.occupancy} people tonight`,
+              shelter.capacity === null ? null : `${shelter.capacity} beds`,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </p>
         </div>
         <div className="flex items-center gap-2">

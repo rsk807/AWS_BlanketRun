@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import * as THREE from "three";
 
 import { useLocalHours } from "@/lib/local-clock";
-import { useVillageStore, type LightingMode } from "@/store/village-store";
 
 export interface LightingPreset {
   sky: string;
@@ -30,9 +29,12 @@ export interface LightingPreset {
   flakeOpacity: number;
 }
 
-export type EnvironmentState = "day" | "sunset" | "dusk" | "night";
+/** The four hand-tuned looks. Morning and afternoon are blends of these (below). */
+type BaseState = "day" | "sunset" | "dusk" | "night";
 
-export const LIGHTING: Record<EnvironmentState, LightingPreset> = {
+export type EnvironmentState = BaseState | "morning" | "afternoon";
+
+const BASE: Record<BaseState, LightingPreset> = {
   // Overcast winter daylight: cool, soft and bright. Interior lights stay subtle.
   day: {
     sky: "#a9bcd2",
@@ -123,15 +125,18 @@ export const LIGHTING: Record<EnvironmentState, LightingPreset> = {
 
 /**
  * A winter day in local hours. Between keyframes the environment blends
- * smoothly, so dawn and dusk unfold over roughly an hour instead of switching.
+ * smoothly, so dawn and dusk unfold over roughly an hour instead of switching,
+ * and morning and afternoon warm the daylight gradually.
  */
 const DAY_CYCLE: [number, EnvironmentState][] = [
   [0, "night"],
   [6.25, "night"],
   [7.0, "dusk"],
   [7.6, "sunset"],
-  [8.6, "day"],
-  [15.6, "day"],
+  [8.4, "morning"],
+  [10.0, "day"],
+  [14.0, "day"],
+  [15.4, "afternoon"],
   [16.4, "sunset"],
   [17.3, "sunset"],
   [18.0, "dusk"],
@@ -154,10 +159,30 @@ export function environmentAt(hours: number): { from: EnvironmentState; to: Envi
   return { from: "night", to: "night", t: 0 };
 }
 
-/** The dominant state, for labels such as "Auto · Sunset". */
+/** The dominant state at a local hour. */
 export function dominantState(hours: number): EnvironmentState {
   const { from, to, t } = environmentAt(hours);
   return t < 0.5 ? from : to;
+}
+
+/** A plain label for the time of day: dawn and sunrise before noon, sunset and dusk after. */
+export function stageLabel(hours: number): string {
+  const state = dominantState(hours);
+  const am = ((hours % 24) + 24) % 24 < 12;
+  switch (state) {
+    case "night":
+      return "Night";
+    case "dusk":
+      return am ? "Dawn" : "Dusk";
+    case "sunset":
+      return am ? "Sunrise" : "Sunset";
+    case "morning":
+      return "Morning";
+    case "day":
+      return "Daytime";
+    case "afternoon":
+      return "Afternoon";
+  }
 }
 
 const ca = new THREE.Color();
@@ -196,18 +221,25 @@ export function blendPresets(a: LightingPreset, b: LightingPreset, t: number): L
   };
 }
 
-/** Before the first client clock tick (server render) automatic mode shows dusk. */
+export const LIGHTING: Record<EnvironmentState, LightingPreset> = {
+  ...BASE,
+  // Low winter sun after sunrise: daylight with a little of the warmth left.
+  morning: blendPresets(BASE.day, BASE.sunset, 0.22),
+  // Late afternoon: daylight starting to warm before sunset.
+  afternoon: blendPresets(BASE.day, BASE.sunset, 0.32),
+};
+
+/** Before the first client clock tick (server render) the village shows dusk. */
 const FALLBACK_HOURS = 18;
 
-export function presetFor(mode: LightingMode, hours: number | null): LightingPreset {
-  if (mode !== "auto") return LIGHTING[mode];
+/** The lighting for a local hour. There is no manual override: it always follows the clock. */
+export function presetFor(hours: number | null): LightingPreset {
   const { from, to, t } = environmentAt(hours ?? FALLBACK_HOURS);
   return blendPresets(LIGHTING[from], LIGHTING[to], t);
 }
 
-/** Current lighting: the visitor's local time in automatic mode, or the manual choice. */
+/** Current lighting, from the visitor's local time. */
 export function useLighting(): LightingPreset {
-  const mode = useVillageStore((s) => s.lightingMode);
   const hours = useLocalHours();
-  return useMemo(() => presetFor(mode, hours), [mode, hours]);
+  return useMemo(() => presetFor(hours), [hours]);
 }

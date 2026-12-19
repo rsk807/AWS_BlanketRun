@@ -129,9 +129,15 @@ check them on the AWS pricing pages before relying on these figures.
    validation record in Cloudflare (DNS only).
 5. When the certificate is ISSUED, set `api_domain_phase = "on"` in a PR,
    merge it, and add the `api` CNAME in Cloudflare.
-6. Configure the Amplify build with `VITE_AUTH_MODE=cognito` and
-   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech`, which switches
-   on real sign-in.
+6. Set two GitHub repository **variables** (Settings → Secrets and variables
+   → Actions → Variables; they are public build settings, not secrets):
+   `VITE_AUTH_MODE=cognito` and
+   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech`. The
+   `deploy-web` workflow passes them to the build (Amplify only hosts the
+   uploaded files; it does not build), so re-run `deploy-web` or merge any web
+   change to switch on real sign-in. Leave them unset until step 5 is done:
+   the session cookie is `SameSite=Strict` and only works on the API's own
+   subdomain, not the `execute-api` address.
 7. Later, in its own PR: `ci_apply_least_privilege = true`.
 
 Manual steps outside Terraform: the Cloudflare DNS records, the first admin,

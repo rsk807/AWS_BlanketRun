@@ -2,8 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, Crosshair, Map as MapIcon, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import React from "react";
 
-import { DATA_SOURCE } from "@/data/data-source";
 import { shelterUrgency, urgencyReason } from "@/lib/shelter-status";
+import { useDataSource } from "@/lib/use-data-source";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
@@ -137,7 +137,8 @@ function ShelterDetail({ shelter }: { shelter: Shelter }) {
   const urgency = shelterUrgency(shelter);
   const tone = urgencyTone(urgency);
   const inbound = deliveries.filter((d) => d.shelterId === shelter.id);
-  const occ = pct(shelter.occupancy, shelter.capacity);
+  const occ = shelter.capacity === null ? null : pct(shelter.occupancy, shelter.capacity);
+  const live = useVillageStore((s) => s.dataMode === "live");
   const centreName = (id: string) => centres.find((c) => c.id === id)?.name ?? id;
 
   return (
@@ -157,40 +158,59 @@ function ShelterDetail({ shelter }: { shelter: Shelter }) {
             <span className="text-slate-400">Occupancy</span>
             <span className="num text-slate-200">
               <span className="font-semibold text-white">{shelter.occupancy}</span>
-              <span className="text-slate-400"> / {shelter.capacity} beds</span>
+              <span className="text-slate-400">
+                {shelter.capacity === null ? " people tonight" : ` / ${shelter.capacity} beds`}
+              </span>
             </span>
           </div>
-          <Meter value={occ} tone={occ >= 90 ? "bg-amber-400" : "bg-sky-400"} label="Occupancy" />
+          {occ !== null && <Meter value={occ} tone={occ >= 90 ? "bg-amber-400" : "bg-sky-400"} label="Occupancy" />}
         </div>
       </Section>
 
-      <Section title="Open needs" aside="received / requested">
-        <ul className="space-y-3">
-          {shelter.demands.map((demand) => {
-            const remaining = Math.max(0, demand.requestedQty - demand.fulfilledQty);
-            return (
-              <li key={demand.id} className="space-y-1.5">
-                <div className="flex items-baseline justify-between gap-2 text-xs">
-                  <span className="text-slate-200">{demand.label}</span>
-                  <span className="num shrink-0">
-                    <span className="text-slate-300">
-                      {demand.fulfilledQty}/{demand.requestedQty}
+      {live && shelter.demands.length === 0 ? (
+        // API data: tonight's approved needs come from a separate endpoint the village doesn't read yet.
+        <Section title="Stock on hand">
+          <dl className="grid grid-cols-2 gap-2 text-xs">
+            {(["BLANKET", "JACKET"] as const).map((item) => (
+              <div key={item} className="rounded-md bg-white/[0.04] px-3 py-2">
+                <dt className="text-slate-400">{item === "BLANKET" ? "Blankets" : "Jackets"}</dt>
+                <dd className="num mt-0.5 text-[15px] font-semibold text-white">{shelter.stock[item]}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-[12px] leading-relaxed text-slate-400">
+            Tonight&apos;s approved needs aren&apos;t shown in the village yet. See Shelters &amp; Demand.
+          </p>
+        </Section>
+      ) : (
+        <Section title="Open needs" aside="received / requested">
+          <ul className="space-y-3">
+            {shelter.demands.map((demand) => {
+              const remaining = Math.max(0, demand.requestedQty - demand.fulfilledQty);
+              return (
+                <li key={demand.id} className="space-y-1.5">
+                  <div className="flex items-baseline justify-between gap-2 text-xs">
+                    <span className="text-slate-200">{demand.label}</span>
+                    <span className="num shrink-0">
+                      <span className="text-slate-300">
+                        {demand.fulfilledQty}/{demand.requestedQty}
+                      </span>
+                      <span className={cn("ml-2 font-medium", remaining > 0 ? tone.text : "text-emerald-300")}>
+                        {remaining > 0 ? `${remaining} short` : "Met"}
+                      </span>
                     </span>
-                    <span className={cn("ml-2 font-medium", remaining > 0 ? tone.text : "text-emerald-300")}>
-                      {remaining > 0 ? `${remaining} short` : "Met"}
-                    </span>
-                  </span>
-                </div>
-                <Meter
-                  value={pct(demand.fulfilledQty, demand.requestedQty)}
-                  tone={remaining > 0 ? tone.bar : "bg-emerald-400"}
-                  label={`${demand.label} received`}
-                />
-              </li>
-            );
-          })}
-        </ul>
-      </Section>
+                  </div>
+                  <Meter
+                    value={pct(demand.fulfilledQty, demand.requestedQty)}
+                    tone={remaining > 0 ? tone.bar : "bg-emerald-400"}
+                    label={`${demand.label} received`}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </Section>
+      )}
 
       {inbound.length > 0 && (
         <Section title="Inbound vans" aside={`${inbound.length} assigned`}>
@@ -421,10 +441,14 @@ function Directory() {
   const volunteers = useVillageStore((s) => s.volunteers);
   const selected = useVillageStore((s) => s.selectedEntity);
   const simStatus = useVillageStore((s) => s.simStatus);
+  const live = useVillageStore((s) => s.dataMode === "live");
+  const sync = useVillageStore((s) => s.liveSync);
   const isActive = (kind: EntityKind, id: string) => selected?.kind === kind && selected.id === id;
+  const note = (text: string) => <p className="px-4 pb-2 text-[12px] leading-relaxed text-slate-400">{text}</p>;
 
   return (
     <nav aria-label="Village directory">
+      {live && sync?.state === "loading" && note("Reading centres and shelters from Blanket Run…")}
       <SectionLabel>Shelters</SectionLabel>
       <ul>
         {shelters.map((s) => {
@@ -442,6 +466,7 @@ function Directory() {
           );
         })}
       </ul>
+      {live && sync?.state === "ready" && shelters.length === 0 && note("No shelters are registered yet.")}
       <SectionLabel>Collection centres</SectionLabel>
       <ul>
         {centres.map((c) => {
@@ -458,36 +483,51 @@ function Directory() {
           );
         })}
       </ul>
-      <SectionLabel>Fleet</SectionLabel>
-      <ul>
-        {deliveries.map((d) => {
-          const phase = PHASE_META[simStatus[d.id]?.phase ?? "waiting"];
-          return (
-            <DirectoryRow
-              key={d.id}
-              entity={{ kind: "delivery", id: d.id }}
-              active={isActive("delivery", d.id)}
-              dot={phase.dot}
-              title={d.vehicleLabel}
-              meta={phase.label}
-              metaClass={phase.tone}
-            />
-          );
-        })}
-      </ul>
-      <SectionLabel>Volunteers</SectionLabel>
-      <ul className="pb-2">
-        {volunteers.map((v) => (
-          <DirectoryRow
-            key={v.id}
-            entity={{ kind: "volunteer", id: v.id }}
-            active={isActive("volunteer", v.id)}
-            dot="bg-slate-300"
-            title={v.name}
-            meta={VOLUNTEER_STATUS_LABEL[v.status]}
-          />
-        ))}
-      </ul>
+      {live && sync?.state === "ready" && centres.length === 0 && note("No active collection centres yet.")}
+      {live &&
+        (sync?.unplaced.length ?? 0) > 0 &&
+        note(`Registered but not drawn (the village has no free plot): ${sync?.unplaced.join(", ")}.`)}
+      {live ? (
+        <>
+          <SectionLabel>Volunteers and fleet</SectionLabel>
+          {note(
+            "Volunteers and vans appear here once the API shares them. It has no volunteer or vehicle feed yet, so none are shown.",
+          )}
+        </>
+      ) : (
+        <>
+          <SectionLabel>Fleet</SectionLabel>
+          <ul>
+            {deliveries.map((d) => {
+              const phase = PHASE_META[simStatus[d.id]?.phase ?? "waiting"];
+              return (
+                <DirectoryRow
+                  key={d.id}
+                  entity={{ kind: "delivery", id: d.id }}
+                  active={isActive("delivery", d.id)}
+                  dot={phase.dot}
+                  title={d.vehicleLabel}
+                  meta={phase.label}
+                  metaClass={phase.tone}
+                />
+              );
+            })}
+          </ul>
+          <SectionLabel>Volunteers</SectionLabel>
+          <ul className="pb-2">
+            {volunteers.map((v) => (
+              <DirectoryRow
+                key={v.id}
+                entity={{ kind: "volunteer", id: v.id }}
+                active={isActive("volunteer", v.id)}
+                dot="bg-slate-300"
+                title={v.name}
+                meta={VOLUNTEER_STATUS_LABEL[v.status]}
+              />
+            ))}
+          </ul>
+        </>
+      )}
     </nav>
   );
 }
@@ -679,6 +719,7 @@ function TabButton({
 
 /** `docked`: always open beside the scene (desktop); otherwise a collapsible sheet. */
 export function Inspector({ docked = false }: { docked?: boolean }) {
+  const DATA_SOURCE = useDataSource();
   const isHudOpen = useVillageStore((s) => s.isHudOpen) || docked;
   const setHudOpen = useVillageStore((s) => s.setHudOpen);
   const selectedEntity = useVillageStore((s) => s.selectedEntity);
