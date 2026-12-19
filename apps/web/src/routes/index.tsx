@@ -256,6 +256,12 @@ function Kpis() {
     reservations.filter((r) => r.status === "COLLECTED").length;
   const waitingIntake = intake.filter((b) => b.status === "PENDING");
   const critical = shelters.filter((s) => shelterUrgency(s) === "CRITICAL").length;
+  const lowStockCentres = centres.filter((c) => c.status === "LOW_STOCK").length;
+  const people = shelters.reduce((n, s) => n + s.occupancy, 0);
+  // Scheduled village runs and dispatch reservations are separate records, so adding them never double counts.
+  const completed =
+    deliveries.filter((d) => d.status === "DELIVERED").length +
+    reservations.filter((r) => r.status === "DELIVERED").length;
   const dash = "—";
 
   return (
@@ -292,6 +298,15 @@ function Kpis() {
         sub="Need stock before tonight"
         tone={critical ? "short" : "ok"}
       />
+      <Kpi
+        label="Active collection centres"
+        value={centres.length}
+        sub={lowStockCentres ? `${lowStockCentres} low on stock` : "All stocked"}
+        tone={lowStockCentres ? "hold" : "neutral"}
+      />
+      <Kpi label="Active shelters" value={shelters.length} sub={`${people} people tonight`} />
+      <Kpi label="Completed deliveries" value={completed} sub="Handed over this session" />
+      <Kpi label="Pending volunteer approvals" value={dash} sub="Available once accounts are connected" />
     </section>
   );
 }

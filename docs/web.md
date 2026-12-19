@@ -16,7 +16,7 @@ bun run --filter @blanketrun/web test    # store and routing tests
 
 | Path | Page | What it is for |
 |---|---|---|
-| `/` | Dashboard | The one thing to act on, quick actions, eight key numbers, charts (demand against supply, forecast, stock, deliveries, districts, movement), priorities, activity |
+| `/` | Dashboard | The one thing to act on, quick actions, twelve key numbers, charts (demand against supply, forecast, stock, deliveries, districts, movement), priorities, activity |
 | `/map` | Live map | Centres and shelters on OpenStreetMap: layers, urgency filters, clustering, legend, planned routes, list view as the accessible alternative |
 | `/village` | 3D village | Full screen, outside the dashboard layout. The same places as a navigable winter village, with search, camera views, zoom, layers and graphics quality |
 | `/inventory` | Inventory | Stock by centre and lifecycle stage; intake quality checks before stock becomes available |
@@ -24,7 +24,7 @@ bun run --filter @blanketrun/web test    # store and routing tests
 | `/volunteer` | Volunteers & dispatch | Reserve stock, collect, hand over with the shelter PIN, notices, printable manifest |
 | `/concurrency` | Concurrency lab | Step-by-step model of two volunteers claiming the same stock |
 | `/activity` | Activity | Session log with filters |
-| `/login` | Sign-in preview | Design preview only. Sign-in is **off**: nothing is sent, nothing redirects here, it is not in the navigation or the sitemap, and it is `noindex` |
+| `/login` | Sign-in preview | Design preview only. Sign-in is **off**: nothing is sent, nothing redirects here, it is not in the navigation or the sitemap, and it is `noindex`. See [Sign-in preview](#sign-in-preview) |
 
 The map and the 3D village share one selection. Pick a shelter in either and
 use **Show in 3D village** or **Geographic map**: the other view opens on the
@@ -40,6 +40,58 @@ phones the sidebar becomes a drawer. The 3D village is full screen with
 The last view is remembered (`localStorage` `br-view`, `{"v":1,"view":"dashboard"|"village"}`).
 If it was the village, opening `/` goes straight to `/village`; an inline
 script does this before the dashboard paints (`src/lib/view-preference.ts`).
+
+### Key numbers
+
+Twelve tiles, each counted once from a single source:
+
+| Tile | Source |
+|---|---|
+| Blankets / jackets available | Checked stock at all centres (held, collected and delivered stock excluded) |
+| Approved demand, additional shortage, reserved stock, active deliveries, pending intake checks, critical shelters | Unchanged from before |
+| Active collection centres | Centres in the dataset; the sub-line counts those low on stock |
+| Active shelters | Shelters in the dataset; the sub-line sums tonight's occupancy |
+| Completed deliveries | Delivered village runs plus delivered dispatch reservations. They are separate records, so the sum never counts a delivery twice |
+| Pending volunteer approvals | Shown as "—", "Available once accounts are connected". There are no accounts in this build, so no number is invented |
+
+## Collapsible panels
+
+Side panels collapse so the main content (the village, the map, a table) can
+take the full width. One component does this everywhere:
+`WorkspacePanel` in `src/components/layout/WorkspacePanel.tsx`, with state in
+`src/lib/panel-state.ts`.
+
+| Panel id | Where | Side | Collapses from | Below that |
+|---|---|---|---|---|
+| `app-sidebar` | Dashboard layout | Left | `lg` (1024px), to a 68px icon rail | Phone drawer (unchanged) |
+| `village-inspector` | 3D village inspector | Right | `md` (768px) | Bottom sheet (unchanged) |
+| `map-list` | Map layers, filters and places | Left | `md` | Drawer, opened by **Layers and places** |
+| `map-details` | Map details | Right | `md` | Stacked under the map |
+| `inventory-intake` | Inventory intake checks | Right | `xl` (1280px) | Stacked |
+| `shelters-supply` | Shelters supply summary and register | Right | `xl` | Stacked |
+| `volunteer-coordination` | Volunteer notices and coordination | Right | `xl` | Stacked |
+
+- **Toggle.** A chevron tab on the panel's edge. Its accessible name and
+  tooltip say what it does ("Collapse inspector", "Show inspector"), and it
+  has `aria-expanded` and `aria-controls`. Collapsed, a labelled tab stays on
+  the edge as the way back. The sidebar rail keeps every link's name (as a
+  tooltip and for screen readers).
+- **Stays mounted.** Collapsing only animates the width (200ms, none with
+  reduced motion) and marks the content `inert`. Nothing remounts: the R3F
+  canvas keeps its WebGL context, camera and selection, and Leaflet keeps its
+  map. The map watches its container with a `ResizeObserver` and calls
+  `invalidateSize`; R3F resizes the canvas itself.
+- **Remembered.** Desktop state is stored per panel in `localStorage`
+  `br-panel:<id>` (`"open"` or `"closed"`). Phone drawers start closed and
+  aren't stored.
+- **Drawers.** On phones the map list is a slide-over: it focuses its close
+  button, Esc or the scrim closes it, the page doesn't scroll behind it, and
+  focus returns to the button that opened it. Picking a place closes it.
+- **Never stuck hidden.** A link to a section inside a collapsed panel (such as
+  **Process intake** → `/inventory#intake`) opens the panel, and so does a
+  tour step whose target is inside one.
+- The map legend starts collapsed when the map is narrower than 900px, so it
+  doesn't hide markers.
 
 ## Themes and fonts
 
@@ -70,7 +122,9 @@ A welcome tour plus one tour per page and a nine-step 3D tutorial
 skipped with Esc, move with the arrow keys, and highlight elements marked
 `data-tour="..."`. Completion is stored per tour and version
 (`br-tour:<id>:v<n>`); **Help → Reset tour progress** clears it. A test checks
-that every route has a tour.
+that every route has a tour and that no tour runs past nine steps. The welcome,
+map, village and shelters tours include a step on collapsing panels (bumped to
+version 2, so people who finished them see the new step).
 
 ## 3D graphics quality
 
@@ -85,6 +139,15 @@ The **Graphics quality** menu in the village toolbar offers Auto, Low, Balanced 
 
 Trees near the village centre are always drawn, so buildings, roads and
 people look the same at every level. The thinning is deterministic.
+
+**Forecast snow is data, not decoration.** In Forecast mode the village shows
+snow only if the forecast snapshot reports snowfall for tonight (the largest
+`snowfallCm` across shelters; under 2cm is light, more is heavy). It is never
+inferred from temperature. The sample forecast has no snowfall, so Forecast
+shows none, and the button's tooltip says so. Light and Heavy are labelled
+decorative. `frameloop="demand"` was not adopted: camera damping, glides and
+idle figures need continuous frames, and rendering already stops while the tab
+is hidden.
 
 Auto picks a level from the device (memory, cores, touch, reduced motion) and
 steps down once if the frame rate stays low. It never steps back up, to avoid
@@ -106,6 +169,26 @@ HTTP range requests). Not adopted here: it needs a Leaflet vector plugin, a
 style, and a hosted extract, which is a separate decision. No new tile or
 routing service has been added; the app still uses OpenStreetMap standard
 tiles and the public OSRM demo server.
+
+## Sign-in preview
+
+Sign-in is **off** (`AUTH_ENABLED = false` in `src/lib/auth-mode.ts`). `/login`
+previews every screen of the intended Cognito flow, chosen with the preview
+**Screen** select: sign in, forgotten password, reset code, invitation, set
+password, MFA code, MFA setup, pending approval, **Session expired** and
+**Access denied**. `/login?reason=expired` and `/login?reason=denied` open the
+last two directly (where an app would redirect).
+
+The screens talk only to an `AuthAdapter` (`src/lib/auth-adapter.ts`), which
+`authAdapter()` in `auth-mode.ts` returns. This build returns
+`previewAuthAdapter`: every call resolves to "Preview only: sign-in is not
+connected yet, so nothing was sent." and makes no network request (a test
+checks this). Results map to screens: a `NEW_PASSWORD_REQUIRED` challenge to
+set password, `SOFTWARE_TOKEN_MFA` to the MFA code, `MFA_SETUP` to TOTP setup
+showing the `secretCode`, `code-sent` to the reset screen, `error` to an alert,
+and a signed-in user awaiting approval to the pending screen. The Cognito
+adapter comes with the backend; tokens will never be stored in `localStorage`
+(see [`docs/security/auth-design.md`](security/auth-design.md)).
 
 ## Data: what is sample, simulated or real
 

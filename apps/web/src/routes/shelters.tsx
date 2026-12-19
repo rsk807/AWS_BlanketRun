@@ -20,6 +20,7 @@ import {
   ViewHeader,
   type Tone,
 } from "@/components/dashboard/dashboard-ui";
+import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
 import {
   ColdWaveAlert,
   DemandSupplyPanel,
@@ -478,8 +479,8 @@ function SheltersPage() {
         <ForecastProvenance />
         <ColdWaveAlert compact />
       </div>
-      <div className="grid gap-5 xl:grid-cols-12">
-        <div id="pending" className="min-w-0 scroll-mt-20 space-y-5 xl:col-span-8" data-tour="shelters-list">
+      <div className="flex flex-col gap-5 xl:flex-row xl:gap-0">
+        <div id="pending" className="min-w-0 flex-1 scroll-mt-20 space-y-5" data-tour="shelters-list">
           {status !== "ready" ? (
             <Panel title="Shelters">
               <p className="py-6 text-center text-[13.5px] text-ink-3">
@@ -490,18 +491,29 @@ function SheltersPage() {
             [...shelters].toSorted(byUrgency).map((s) => <ShelterSection key={s.id} shelter={s} />)
           )}
         </div>
-        <div className="min-w-0 space-y-5 xl:col-span-4">
-          <DemandSupplyPanel />
-          <Panel id="register" title="Register a shelter">
-            <p className="text-[14px] leading-relaxed text-ink-2">
-              New shelters are registered by a platform administrator once accounts are connected. Each one needs a
-              name, an address with a map location, its bed capacity, and the manager who will confirm deliveries.
-            </p>
-            <p className="mt-2 text-[13px] text-ink-3">
-              Not available in this sample build: there is no backend to store a new shelter yet.
-            </p>
-          </Panel>
-        </div>
+        <WorkspacePanel
+          id="shelters-supply"
+          side="right"
+          label="supply summary"
+          width={400}
+          breakpoint="xl"
+          togglePosition="top"
+          toggleTour="shelters-panel"
+          className="pl-6"
+        >
+          <div className="space-y-5">
+            <DemandSupplyPanel />
+            <Panel id="register" title="Register a shelter">
+              <p className="text-[14px] leading-relaxed text-ink-2">
+                New shelters are registered by a platform administrator once accounts are connected. Each one needs a
+                name, an address with a map location, its bed capacity, and the manager who will confirm deliveries.
+              </p>
+              <p className="mt-2 text-[13px] text-ink-3">
+                Not available in this sample build: there is no backend to store a new shelter yet.
+              </p>
+            </Panel>
+          </div>
+        </WorkspacePanel>
       </div>
     </div>
   );

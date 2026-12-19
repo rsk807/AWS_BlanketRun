@@ -1,3 +1,5 @@
+import { previewAuthAdapter, type AuthAdapter } from "./auth-adapter";
+
 /**
  * Authentication is OFF in this build. The sign-in screens at /login are a
  * design preview only: they validate input locally and never send it
@@ -10,3 +12,8 @@
  * build-time switch, so it cannot be enabled by accident.
  */
 export const AUTH_ENABLED = false as const;
+
+/** The adapter the sign-in screens use. Preview only in this build. */
+export function authAdapter(): AuthAdapter {
+  return previewAuthAdapter;
+}

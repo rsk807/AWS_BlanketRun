@@ -3,6 +3,7 @@ import { Clock3, Moon, Pause, Play, RotateCcw, Snowflake, Sun, Sunset } from "lu
 import { dominantState } from "@/components/scene/lighting-presets";
 import { LiveClock } from "@/components/ui/local-time";
 import { useLocalHours } from "@/lib/local-clock";
+import { useTonight } from "@/lib/ops-selectors";
 import { cn } from "@/lib/utils";
 import { useVillageStore, type LightingMode, type SnowIntensity } from "@/store/village-store";
 
@@ -15,6 +16,8 @@ interface Option<T extends string> {
   label: string;
   /** Visible text on phones, where the full label doesn't fit. The full label stays the accessible name. */
   short?: string;
+  /** Fuller description for the tooltip and accessible name. */
+  hint?: string;
   icon?: Icon;
 }
 
@@ -70,7 +73,7 @@ function Segment<T extends string>({
   return (
     <div role="group" aria-label={label} className="flex shrink-0 items-center gap-0.5">
       {leading}
-      {options.map(({ id, label: optionLabel, short, icon: OptionIcon }) => {
+      {options.map(({ id, label: optionLabel, short, hint, icon: OptionIcon }) => {
         const active = value === id;
         const mode: LabelMode = OptionIcon ? labels : "always";
         return (
@@ -78,8 +81,8 @@ function Segment<T extends string>({
             key={id}
             type="button"
             aria-pressed={active}
-            title={optionLabel}
-            aria-label={short ? optionLabel : undefined}
+            title={hint ?? optionLabel}
+            aria-label={hint ?? (short ? optionLabel : undefined)}
             onClick={() => onChange(id)}
             className={cn(
               buttonBase,
@@ -166,6 +169,15 @@ export function SceneControls({ className }: { className?: string }) {
   const lightingMode = useVillageStore((s) => s.lightingMode);
   const setSnowIntensity = useVillageStore((s) => s.setSnowIntensity);
   const setLightingMode = useVillageStore((s) => s.setLightingMode);
+  // Forecast mode shows only snowfall the forecast data reports; say what that is.
+  const tonight = useTonight();
+  const cm = tonight?.snowfallCm ?? 0;
+  const forecastHint = !tonight
+    ? "Forecast: no forecast loaded, so no snow is shown"
+    : cm > 0
+      ? `Forecast: ${cm.toFixed(1)} cm of snow expected tonight`
+      : "Forecast: no snowfall in tonight's forecast, so no snow is shown";
+  const snowOptions = SNOW_OPTIONS.map((o) => (o.id === "forecast" ? { ...o, hint: forecastHint } : o));
 
   return (
     <div className={cn("flex max-w-full flex-wrap items-center gap-2", className)}>
@@ -175,7 +187,7 @@ export function SceneControls({ className }: { className?: string }) {
           leading={
             <Snowflake className="mx-1.5 hidden size-[15px] shrink-0 text-sky-200/80 min-[380px]:block" aria-hidden />
           }
-          options={SNOW_OPTIONS}
+          options={snowOptions}
           value={snowIntensity}
           onChange={setSnowIntensity}
         />
