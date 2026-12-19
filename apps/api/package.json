@@ -5,7 +5,7 @@
   "description": "Lambda handlers: hourly cold-wave demand engine, hold expiry sweeper and the HTTP API.",
   "type": "module",
   "scripts": {
-    "build": "bun build src/handlers/cold-wave-scheduled.ts src/handlers/release-expired-holds.ts src/handlers/http-api.ts src/handlers/auth-api.ts --target node --format cjs --outdir dist --entry-naming '[name].cjs' --minify-syntax && node scripts/package-lambdas.cjs",
+    "build": "bun build src/handlers/cold-wave-scheduled.ts src/handlers/release-expired-holds.ts src/handlers/http-api.ts src/handlers/auth-api.ts src/handlers/events-publisher.ts --target node --format cjs --outdir dist --entry-naming '[name].cjs' --minify-syntax && node scripts/package-lambdas.cjs",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "forecast:preview": "bun scripts/forecast-preview.ts",
@@ -17,6 +17,7 @@
     "@aws-sdk/client-sns": "^3.940.0",
     "@aws-sdk/credential-provider-node": "^3.972.102",
     "@aws-sdk/lib-dynamodb": "^3.940.0",
+    "@aws-sdk/util-dynamodb": "^3.996.10",
     "@blanketrun/domain": "workspace:*",
     "@smithy/hash-node": "^4.5.2",
     "@smithy/signature-v4": "^5.7.6"

@@ -21,6 +21,7 @@
         "@aws-sdk/client-sns": "^3.940.0",
         "@aws-sdk/credential-provider-node": "^3.972.102",
         "@aws-sdk/lib-dynamodb": "^3.940.0",
+        "@aws-sdk/util-dynamodb": "^3.996.10",
         "@blanketrun/domain": "workspace:*",
         "@smithy/hash-node": "^4.5.2",
         "@smithy/signature-v4": "^5.7.6",
