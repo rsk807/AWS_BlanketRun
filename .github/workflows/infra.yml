@@ -1,11 +1,13 @@
 name: infra
 
+# The Lambda code is deployed by tofu (infra/api.tf), so API and domain
+# changes plan on pull requests and deploy on main like infra changes.
 on:
   pull_request:
-    paths: ["infra/**", ".github/workflows/infra.yml"]
+    paths: ["infra/**", ".github/workflows/infra.yml", "apps/api/**", "packages/domain/**", "bun.lock"]
   push:
     branches: [main]
-    paths: ["infra/**", ".github/workflows/infra.yml"]
+    paths: ["infra/**", ".github/workflows/infra.yml", "apps/api/**", "packages/domain/**", "bun.lock"]
 
 permissions:
   id-token: write # OIDC sign-in to AWS
@@ -19,6 +21,7 @@ env:
   AWS_REGION: ap-south-1
   TF_VAR_aws_profile: "" # CI uses OIDC credentials, not the local BlanketRun profile
   TF_IN_AUTOMATION: "true"
+  LEFTHOOK: "0" # don't install git hooks in CI
 
 defaults:
   run:
@@ -34,6 +37,16 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::466578118722:role/blanketrun-gha-plan
           aws-region: ap-south-1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      # Builds apps/api/dist/lambda/*, which infra/api.tf zips and deploys.
+      - name: Build API bundles
+        working-directory: .
+        run: |
+          bun install --frozen-lockfile
+          bun run --cwd apps/api build
+          bun run --cwd apps/api smoke
       - uses: opentofu/setup-opentofu@v1
         with:
           tofu_version: 1.11.14
@@ -50,6 +63,16 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::466578118722:role/blanketrun-gha-apply
           aws-region: ap-south-1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      # Builds apps/api/dist/lambda/*, which infra/api.tf zips and deploys.
+      - name: Build API bundles
+        working-directory: .
+        run: |
+          bun install --frozen-lockfile
+          bun run --cwd apps/api build
+          bun run --cwd apps/api smoke
       - uses: opentofu/setup-opentofu@v1
         with:
           tofu_version: 1.11.14

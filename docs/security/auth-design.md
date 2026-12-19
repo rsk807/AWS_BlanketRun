@@ -1,225 +1,183 @@
-# Authentication and authorization design
+# Authentication and authorization
 
-**Status: design only. Nothing in this document is implemented.** The web app
-has no sign-in: `/login` is a design preview with sign-in switched off
-(`AUTH_ENABLED = false` in `apps/web/src/lib/auth-mode.ts`), it sends nothing
-anywhere, and every page stays open on sample data. Building this needs its own
-reviewed backend PR and infrastructure PR. Merging an `infra/` PR runs
-`tofu apply` in CI, so that PR is the provisioning step.
+**Status: implemented in `apps/api`, tested against an in-memory DynamoDB and
+a fake Cognito, and not deployed.** Nothing runs in AWS until the
+infrastructure PR is merged (merging an `infra/` PR runs `tofu apply` in CI).
+The web app keeps sign-in switched off until `VITE_AUTH_MODE=cognito` and
+`VITE_API_BASE_URL` are set at build time. Without them, `/login` remains a
+preview and every page uses labelled sample data.
 
 ## Decisions
 
 | Decision | Choice |
 |---|---|
-| Identity provider | The existing Cognito user pool `blanketrun` (`infra/cognito.tf`). It is the only user directory |
-| Sign-in UI | Our own branded screens (`/login`), calling Cognito through our auth service. Cognito managed login (the pool domain) stays as a fallback for recovery |
-| Better Auth | Not used. It needs its own server and user/session database: a second identity system next to Cognito |
-| Token handling | A small auth service (backend-for-frontend) on the API's domain. The browser never holds a refresh token |
-| Token storage in the browser | **No access or refresh token is ever written to localStorage or sessionStorage.** The access token lives in memory only |
+| Identity provider | The existing Cognito user pool `blanketrun` (`infra/cognito.tf`), the only user directory |
+| Sign-in UI | Our own branded screens (`/login`), calling Cognito through our auth service |
+| Better Auth | Not used: it needs its own server and user/session database, a second identity system next to Cognito |
+| Token handling | An auth service (backend-for-frontend, `apps/api/src/auth`) on the API's domain |
+| Sessions | **Server-side.** The browser holds an opaque random session id in an HttpOnly cookie. The Cognito refresh token stays in DynamoDB |
+| Token storage in the browser | **No access or refresh token in localStorage or sessionStorage.** The access token is kept in memory only |
+| Roles | Read from the user's DynamoDB record, never from the token or the request |
 
 ## Components
 
 ```
 Browser (blanket-run.antiroot.tech, static)
-   │  credentials, MFA codes                ▲ access token (memory only)
-   ▼                                        │ refresh token as HttpOnly cookie
-Auth service  (api.blanket-run.antiroot.tech/auth/*, Lambda)
-   │  InitiateAuth, RespondToAuthChallenge, GetTokensFromRefreshToken,
-   │  RevokeToken, ForgotPassword, ConfirmForgotPassword
+   │  credentials, codes  (POST, JSON, X-BR-CSRF: 1)
+   │                                 ▲ access token in the body (memory only)
+   ▼                                 │ __Host-br_session cookie (opaque id)
+Auth service  api.…/auth/*   Lambda "auth-api"  (no JWT authorizer)
+   │  InitiateAuth (USER_PASSWORD_AUTH + SECRET_HASH), RespondToAuthChallenge,
+   │  AssociateSoftwareToken, VerifySoftwareToken, SetUserMFAPreference,
+   │  GetTokensFromRefreshToken, RevokeToken, ForgotPassword, ConfirmForgotPassword
    ▼
-Cognito user pool "blanketrun" (existing)
+Cognito user pool "blanketrun", confidential app client "bff"
 
-Browser ── Authorization: Bearer <access token> ──▶ HTTP API /v1 (JWT authorizer)
-                                                      └─▶ handlers: role + ownership checks in DynamoDB
+Browser ── Authorization: Bearer <access token> ──▶ HTTP API /v1  (JWT authorizer)
+                                                      └─▶ Lambda "http-api":
+                                                          USER#<sub> from DynamoDB → role, status, scopes
 ```
 
 The app and the API share the registrable domain `antiroot.tech`, so the
-refresh cookie is same-site and `SameSite=Strict` works.
+session cookie is same-site and `SameSite=Strict` works. The API custom domain
+is switched off by default in infra. Until it is on, the auth service is only
+reachable on the `execute-api` hostname, which is cross-site, and sign-in from
+the deployed app will not work. This is a deliberate gate, not a bug (see
+`docs/backend.md`).
 
-## Sign-in flow
+## Sign-in flow (`src/auth/routes.ts`)
 
-1. `POST /auth/login {email, password}`. The auth service runs SRP
-   (`USER_SRP_AUTH`) against the existing public app client. If the pool later
-   gets a confidential client for the service, `USER_PASSWORD_AUTH` over TLS
-   from the service is acceptable too, because the password never leaves our
-   own server-side code path.
+1. `POST /auth/login {email, password}` → `InitiateAuth` `USER_PASSWORD_AUTH`
+   with `SECRET_HASH`, called from the Lambda over TLS.
 2. Cognito returns one of:
    - tokens: go to step 3;
-   - `NEW_PASSWORD_REQUIRED` (invited user): the UI shows **Choose your
-     password**, then `POST /auth/challenge`;
-   - `SOFTWARE_TOKEN_MFA` / `EMAIL_OTP`: the UI shows **Two-step
-     verification**, then `POST /auth/challenge`;
-   - `MFA_SETUP` (an admin without TOTP): the UI shows enrolment
-     (`AssociateSoftwareToken` → `VerifySoftwareToken`).
-   The challenge `Session` string is returned to the page and posted back as is
-   (it is short-lived and single-use; it is not a credential on its own).
-3. The service sets the refresh cookie (see below) and returns
-   `{accessToken, expiresAt, user: {sub, email, role, scopes}}`. The page keeps
-   the access token in a module variable, never in web storage.
-4. On reload, or a minute before `expiresAt`, the page calls
-   `POST /auth/refresh`. No valid cookie means signed out.
+   - `NEW_PASSWORD_REQUIRED` (an invited user): **Choose your password**, then
+     `POST /auth/challenge`;
+   - `SOFTWARE_TOKEN_MFA`: **Two-step verification**, then `POST /auth/challenge`;
+   - `MFA_SETUP`: `AssociateSoftwareToken` returns the secret, and the user
+     confirms a code (`VerifySoftwareToken`).
+   The challenge handle returned to the page wraps Cognito's short-lived
+   session and username; on its own it grants nothing.
+3. The service loads `USER#<sub>`. `PENDING`, `SUSPENDED` or a missing user
+   gets 403, and **the new refresh token is revoked straight away**. `INVITED`
+   becomes `ACTIVE` at first sign-in.
+4. **Platform admins must have TOTP.** If an admin has none, no session is
+   created. The tokens are parked for 10 minutes under `MFASETUP#<hash>`, the
+   page gets the TOTP secret, and the session is issued only after
+   `VerifySoftwareToken` succeeds and TOTP is set as preferred. The handle is
+   single-use.
+5. A session is written to `SESSION#<sha256(id)>` with `{sub, refreshToken,
+   expiresAt, ttl}`. The response sets
+   `__Host-br_session=<id>; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=…`
+   and returns `{accessToken, expiresAt, user}` in the body.
 
-Errors are generic: "Email or password is incorrect" for every credential
-failure. The pool already has `prevent_user_existence_errors = ENABLED`, and
-**Forgot password** always answers "If the address has an account, a code is on
-its way".
+Errors are generic: "Email or password is incorrect." for every credential
+failure, and the same reply for a known or unknown email. **Forgot password**
+always returns `code-sent`.
 
-## Refresh tokens: storage and rotation
+## Sessions, refresh and rotation (`src/auth/sessions.ts`)
 
-- Stored only in a cookie:
-  `__Host-br_rt=<token>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=<= 30 days`.
-  `__Host-` forbids a `Domain` attribute, so the cookie is bound to the API
-  host. (If the cookie must be scoped to `Path=/auth`, use the `__Secure-`
-  prefix instead; `__Host-` requires `Path=/`.)
-- **Rotation:** enable refresh-token rotation on the app client
-  (`refresh_token_rotation { feature = "ENABLED", retry_grace_period_seconds = 10 }`,
-  check the argument exists in the locked aws provider version before relying
-  on it) and use
-  `GetTokensFromRefreshToken`. Each refresh returns a new refresh token, and the
-  service replaces the cookie. A reused old token outside the grace period
-  fails, and the user signs in again.
-- Lifetimes stay as today: access and ID tokens 60 minutes, refresh 30 days.
-  Consider 7 days for admins.
-- The ID token is not sent to the browser. The service reads the claims it needs
-  and returns a minimal `user` object.
+- Only the SHA-256 of the session id is stored, so a leaked table row cannot
+  be replayed as a cookie, and a leaked cookie never exposes a Cognito token.
+- Session lifetime is `SESSION_DAYS` (default 7, at most 30, the refresh
+  token's validity). Expiry is checked on every read, not left to DynamoDB TTL,
+  which deletes lazily.
+- `POST /auth/refresh` re-checks the user's status, then calls
+  `GetTokensFromRefreshToken`. If Cognito returns a new refresh token
+  (rotation on), the stored one is replaced. A revoked or rotated-away token
+  deletes the session and returns 401.
+- Cookie values that are not 43 base64url characters are rejected before any
+  lookup.
 
 ## CSRF protection
 
-The refresh cookie is sent automatically, so only `/auth/*` endpoints can be
-CSRF targets. The data API uses a bearer token from memory, which a cross-site
-page cannot attach.
-
-- `SameSite=Strict` on the cookie.
+- `SameSite=Strict`, with the `__Host-` prefix (no `Domain`, `Path=/`, `Secure`).
 - Every `/auth/*` request must be `POST` with `Content-Type: application/json`
-  and a custom header (`X-BR-CSRF: 1`). That forces a CORS preflight, which only
-  the app origin passes.
-- The service checks that `Origin` (or `Referer` if `Origin` is absent) is
-  exactly `https://blanket-run.antiroot.tech` (plus the local dev origin in dev
-  stages only), and rejects anything else with 403.
-- CORS on the API: an allow-list of that origin, `credentials: true`, and no
-  wildcard.
+  and the header `X-BR-CSRF: 1` (which forces a CORS preflight), and its
+  `Origin` must exactly match one of `ALLOWED_ORIGINS`. Anything else gets
+  403, 405 or 415.
+- CORS on the API: the exact app origin, `allow_credentials = true`, no wildcard.
+- The data API uses a bearer token from memory, which a cross-site page cannot
+  attach.
 
 ## Logout and revocation
 
-- `POST /auth/logout`: calls Cognito `RevokeToken` with the refresh token from
-  the cookie, which also invalidates the access tokens issued from it. It then
-  clears the cookie (`Max-Age=0`) and returns 204. The page drops its in-memory
-  token and goes to `/login`.
-- **Sign out everywhere** (user setting) and **suspend user** (admin):
-  `AdminUserGlobalSignOut`, and the user's DynamoDB status is set to
-  `SUSPENDED`. The API checks that status on every request (see below), so a
-  still-valid access token stops working immediately, not after 60 minutes.
-- Password reset by an admin is also followed by a global sign-out.
+- `POST /auth/logout` revokes the refresh token (`RevokeToken`, which also
+  invalidates the access tokens issued from it), deletes the session, clears
+  the cookie and returns 204.
+- **Suspend user** (admin, `PATCH /v1/users/{sub}`) sets `SUSPENDED` and calls
+  `AdminUserGlobalSignOut`. The data API checks status on **every request**, so
+  a still-valid access token stops working at once.
 
-## API authorization
+## API authorization (`src/http/auth.ts`, `src/http/permissions.ts`)
 
-Two layers, both server-side. Route guards in the UI only decide what to show.
+1. **JWT authorizer** on every `/v1` route: issuer, audience (the web and bff
+   clients), signature and expiry.
+2. **In the handler**: `token_use` must be `access`. Then `USER#<sub>` is
+   loaded: it must exist and be `ACTIVE`, and the Cognito group in the token
+   must match the stored role ("Your access changed. Sign in again.").
+   The caller's role and scopes come from that record only.
+3. Every route calls `can(caller, action, {shelterId | centreId})`, where ids
+   come **from the path or the stored record** (for example a reservation's
+   `centreId`), never from the caller. Claims are always written under the
+   caller's own `sub`.
 
-1. **API Gateway HTTP API JWT authorizer** on every `/v1` route except the
-   public access-request form. It checks the issuer (the pool), the `client_id`,
-   the signature and expiry, and that `token_use = access`.
-2. **In the handler**, for every request:
-   - load `USER#<sub>`, and require `status = ACTIVE`;
-   - map the Cognito group to a role (`admin` → platform admin,
-     `centre_manager`, `shelter_manager`, `volunteer`; a new
-     `operations_viewer` group gives read-only access);
-   - check that the role may call the route;
-   - check ownership for every shelter or centre id in the path **and** in the
-     body (below);
-   - validate the body with the shared schemas from `@blanketrun/domain`.
-
-Denials return 403 with a generic message and are written to the audit log
-(actor, route, target id, reason; no personal data).
-
-## Shelter and centre ownership checks
-
-Scopes are stored as items `USER#<sub> / SCOPE#SHELTER#<id>` and
-`SCOPE#CENTRE#<id>`, and only an admin can write them.
-
-| Action | Who may do it |
-|---|---|
-| Accept, edit or reject a shelter's demand | Admin, or a shelter manager with a scope for that shelter |
-| Update a shelter's occupancy or stock count | Same |
-| Confirm a delivery (PIN) | The volunteer who holds the reservation, at the shelter on the reservation |
-| Log a donation, process intake, adjust stock | Admin, or a centre manager with a scope for that centre |
-| Reserve stock | An active volunteer. The centre and shelter must exist and be active; the reservation is written under the volunteer's own `sub`, never one from the body |
-| Approve a route change | Admin, or a manager scoped to an affected shelter or centre |
-| Read the dashboard and map | Any active user; `operations_viewer` is read-only |
-
-The check is "the id in the request is in the caller's scope set". It is never
-"the caller says which shelter they manage". A request that names two
-resources (for example a delivery from centre A to shelter B) must pass the
-check for each one the caller acts on.
-
-## MFA
-
-- Pool MFA: `OPTIONAL`, with TOTP (software token) enabled. Email OTP is
-  possible on the Essentials tier once email is sent through SES.
-- **Admins must use TOTP.** The auth service refuses to finish an `admin`
-  sign-in until TOTP is enrolled, and sends the user to enrolment
-  (`MFA_SETUP`).
-- Managers: TOTP recommended and offered at first sign-in. Volunteers: optional.
-- Recovery: an admin resets a user's MFA (`AdminSetUserMFAPreference`), and the
-  action is audited. No self-service MFA removal.
+| Action | Platform admin | Centre manager | Shelter manager | Volunteer | Operations viewer |
+|---|---|---|---|---|---|
+| Read dashboards, map, shelters, centres, summary | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Update shelter counts, set handover PIN, decide demand, plan/confirm a route change | ✓ | | own shelters | | |
+| Record donations, process intake, see intake batches (they hold donor references) | ✓ | own centres | | | |
+| Confirm pickup or cancel a reservation | ✓ | own centres | | own reservation | |
+| Claim stock | ✓ | | | ✓ | |
+| Confirm handover (shelter PIN) | ✓ | | | own reservation | |
+| Users, invitations, access requests, audit log, demand policy, register shelters/centres | ✓ | | | | |
 
 ## Invitations and volunteer approval
 
-No privileged role can be self-registered.
+- **No self sign-up.** The pool is set to `allow_admin_create_user_only` in
+  the infra PR.
+- **First admin:** created once by hand (runbook in `docs/backend.md`).
+- **Invitation** (`POST /v1/users`, admin): `AdminCreateUser` (Cognito emails
+  a temporary password), add to the role's group, and write `USER#sub` with
+  status `INVITED` and its scope items in one transaction. Scopes must name
+  existing shelters or centres.
+- **Volunteers:** the public `POST /auth/access-request` writes `REQUEST#id`
+  (`PENDING`, 30-day TTL) and always replies 202. **No Cognito user is created.**
+  An admin approves (which runs the invitation flow as a volunteer) or rejects.
+  The decision is conditional on `PENDING`, so two admins clicking at once
+  invite once.
 
-1. **First admin:** created once by hand with `AdminCreateUser` and added to
-   the `admin` group. Documented in the runbook.
-2. **Managers:** an admin invites them (`POST /v1/users/invite`). The service
-   calls `AdminCreateUser` (temporary password, emailed by Cognito), adds the
-   group, and writes `USER#sub` (status `INVITED`) plus its scope items in the
-   same request. At first sign-in, `NEW_PASSWORD_REQUIRED` leads to
-   **Choose your password**, and the status becomes `ACTIVE`. Invitations
-   expire after 7 days (`temporary_password_validity_days`); an admin can
-   resend.
-3. **Volunteers:** the public **Request access** form (`POST /v1/requests`,
-   rate-limited, with a CAPTCHA or proof-of-work) writes `REQUEST#id` with
-   status `PENDING` and a 30-day TTL. **No Cognito user exists yet.** The UI
-   shows "Thanks, your request is in". An admin approves the request, which
-   runs the invitation flow with the `volunteer` group, or rejects it, which
-   deletes the request.
-4. **Suspension and offboarding:** status `SUSPENDED` plus a global sign-out.
-   Deletion removes the Cognito user and anonymises `USER#` (keeping the audit
-   trail).
+## Logging and audit
 
-This requires public self sign-up to be **switched off** on the pool
-(`admin_create_user_config { allow_admin_create_user_only = true }`). See
-[the infrastructure findings](../infra-findings.md).
+- Structured JSON logs. Request bodies, passwords, tokens, codes, PINs and
+  cookies are never logged.
+- Audit records (`AUDIT#<day>`) hold the actor `sub`, the action, the target
+  id and counts, with no names, emails, phone numbers or free text. They are
+  written in the same transaction as each stock change. Retention is 400 days.
 
-## Abuse protection
+## Not implemented yet (known gaps)
 
-- Cognito's built-in lockout after repeated failed sign-ins.
-- API Gateway stage and route throttling, with a tighter limit on `/auth/*` and
-  `/v1/requests`.
-- WAF cannot attach to HTTP APIs. If needed, put CloudFront and WAF in front of
-  the API later. Cognito threat protection needs the Plus tier, which is a cost
-  decision.
+- Denied requests are not written to the audit log (only successful changes are).
+- No CAPTCHA or proof-of-work on `/auth/access-request`. It relies on API
+  Gateway throttling only.
+- No admin MFA reset, user deletion or anonymisation, or invitation resend
+  endpoint.
+- Email is sent by Cognito's default sender (50 a day). Production needs SES.
+- No integration test against a real Cognito pool. Cognito is replaced by a
+  fake in tests (`test/helpers.ts`).
 
-## Logging
+## Tests
 
-- Structured JSON logs with a request id.
-- Never log passwords, tokens, MFA codes, shelter PINs, cookies or the
-  `Authorization` header.
-- The audit log records actor `sub`, action, target id and outcome, with no
-  personal data.
+`apps/api/test/auth.test.ts` and `http.test.ts` cover:
 
-## Frontend changes when sign-in is switched on (later PR)
-
-- `AUTH_ENABLED` becomes true in a reviewed change, together with the backend.
-- An in-memory token holder with a single-flight refresh, and a `fetch` wrapper
-  that adds the bearer token and retries once after a refresh on 401.
-- Route guards and role-aware navigation (cosmetic; the API enforces).
-- The sample-data mode stays available as a public demo, clearly labelled.
-
-## Test plan for the implementation PR
-
-- Unit tests: the role → route matrix, scope checks for every write route
-  (including body ids), and CSRF origin and header checks.
-- Integration tests against a test pool: sign-in, new password, MFA setup and
-  sign-in, refresh rotation (an old token is rejected after the grace period),
-  logout revokes, a suspended user is rejected with a still-valid token.
-- Checks that no token appears in `localStorage`, `sessionStorage`,
-  `document.cookie` or logs.
+- CSRF and origin checks, and the cookie attributes;
+- that the refresh token is kept server-side and the hash is used as the key;
+- that a wrong password and an unknown email get the same reply;
+- that pending users are refused and their token revoked;
+- invited users setting a password;
+- admin MFA enrolment (single-use, 10-minute expiry);
+- refresh rotation, logout revocation, expiry and suspension;
+- that forgot-password replies identically for known and unknown emails;
+- that access requests create no Cognito user;
+- the permission matrix, and ownership on every write route;
+- that a forged group claim is refused.

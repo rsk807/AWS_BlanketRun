@@ -3,7 +3,7 @@ import { ArrowLeft, Clock3, Eye, EyeOff, Info, KeyRound, Loader2, Lock, MailChec
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
-import { authAdapter } from "@/lib/auth-mode";
+import { AUTH_ENABLED, authAdapter } from "@/lib/auth-mode";
 import { passwordProblems } from "@/lib/password-policy";
 import { SITE_NAME } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -23,8 +23,13 @@ import type { AuthResult, ChallengeName } from "@/lib/auth-adapter";
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
-      { title: `Sign in (preview) | ${SITE_NAME}` },
-      { name: "description", content: "Preview of the Blanket Run sign-in screen. Sign-in is not connected yet." },
+      { title: AUTH_ENABLED ? `Sign in | ${SITE_NAME}` : `Sign in (preview) | ${SITE_NAME}` },
+      {
+        name: "description",
+        content: AUTH_ENABLED
+          ? "Sign in to Blanket Run."
+          : "Preview of the Blanket Run sign-in screen. Sign-in is not connected yet.",
+      },
       { name: "robots", content: "noindex" },
     ],
   }),
@@ -743,42 +748,44 @@ function LoginPage() {
         </div>
       </main>
 
-      {/* Reviewers can step through every screen and state; sign-in itself is off. */}
-      <aside
-        aria-label="Design preview controls"
-        className="fixed inset-x-3 bottom-3 z-20 mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface/92 px-3 py-2 text-[13px] shadow-[var(--shadow-pop)] backdrop-blur"
-      >
-        <span className="mono inline-flex items-center gap-1.5 text-[11.5px] uppercase tracking-[0.08em] text-hold">
-          <span className="size-1.5 rounded-full bg-hold" aria-hidden />
-          Design preview · sign-in off
-        </span>
-        <label className="flex items-center gap-1.5 text-ink-2">
-          Screen
-          <select
-            value={screen}
-            onChange={(e) => setScreen(e.target.value as Screen)}
-            className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13px] text-ink"
-          >
-            {SCREENS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1.5 text-ink-2">
-          State
-          <select
-            value={forced}
-            onChange={(e) => setForced(e.target.value as typeof forced)}
-            className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13px] text-ink"
-          >
-            <option value="none">Normal</option>
-            <option value="loading">Loading</option>
-            <option value="error">Error</option>
-          </select>
-        </label>
-      </aside>
+      {/* Reviewers can step through every screen and state; only when sign-in is off. */}
+      {!AUTH_ENABLED && (
+        <aside
+          aria-label="Design preview controls"
+          className="fixed inset-x-3 bottom-3 z-20 mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface/92 px-3 py-2 text-[13px] shadow-[var(--shadow-pop)] backdrop-blur"
+        >
+          <span className="mono inline-flex items-center gap-1.5 text-[11.5px] uppercase tracking-[0.08em] text-hold">
+            <span className="size-1.5 rounded-full bg-hold" aria-hidden />
+            Design preview · sign-in off
+          </span>
+          <label className="flex items-center gap-1.5 text-ink-2">
+            Screen
+            <select
+              value={screen}
+              onChange={(e) => setScreen(e.target.value as Screen)}
+              className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13px] text-ink"
+            >
+              {SCREENS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-ink-2">
+            State
+            <select
+              value={forced}
+              onChange={(e) => setForced(e.target.value as typeof forced)}
+              className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13px] text-ink"
+            >
+              <option value="none">Normal</option>
+              <option value="loading">Loading</option>
+              <option value="error">Error</option>
+            </select>
+          </label>
+        </aside>
+      )}
     </div>
   );
 }
