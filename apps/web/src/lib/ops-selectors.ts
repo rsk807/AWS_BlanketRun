@@ -43,7 +43,7 @@ function subscribeClock(cb: () => void) {
     }
   };
 }
-function useMinuteClock() {
+export function useMinuteClock() {
   return useSyncExternalStore(
     subscribeClock,
     () => minuteNow || (minuteNow = Date.now()),

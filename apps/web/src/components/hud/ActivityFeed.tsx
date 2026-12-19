@@ -45,7 +45,7 @@ export function ActivityList({
         const tone = EVENT_TONE[evt.type];
         return (
           <li key={evt.id} className="grid grid-cols-[3.9rem_1fr] gap-x-2 text-xs leading-snug">
-            <EventTime event={evt} className={cn("mono pt-px text-[11px]", scene ? "text-slate-400" : "text-ink-3")} />
+            <EventTime event={evt} className={cn("mono pt-px text-[12px]", scene ? "text-slate-400" : "text-ink-3")} />
             <p className={scene ? "text-slate-300" : "text-ink-2"}>
               <span
                 className={cn(
@@ -87,11 +87,11 @@ export function ActivityFeed() {
         <span className="shrink-0 font-medium text-slate-200">Activity</span>
         {!open && latest ? (
           <span className="flex min-w-0 flex-1 items-center gap-2 text-slate-400">
-            <EventTime event={latest} className="num shrink-0 text-[11px] text-slate-400" />
+            <EventTime event={latest} className="num shrink-0 text-[12px] text-slate-400" />
             <span className="truncate">{latest.message}</span>
           </span>
         ) : (
-          <span className="flex-1 text-[10px] text-slate-400">{DATA_SOURCE.label}</span>
+          <span className="flex-1 text-[11px] text-slate-400">{DATA_SOURCE.label}</span>
         )}
         {open ? (
           <ChevronDown className="size-3.5 shrink-0 text-slate-400" />

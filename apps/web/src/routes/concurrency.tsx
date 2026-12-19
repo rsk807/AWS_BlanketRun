@@ -52,7 +52,7 @@ function StatusChip({ status }: { status?: 200 | 201 | 409 }) {
   return (
     <span
       className={cn(
-        "num rounded-md px-1.5 py-0.5 text-[11px] font-bold",
+        "num rounded-md px-1.5 py-0.5 text-[12px] font-bold",
         status === 409 ? "bg-short-soft text-short" : "bg-ok-soft text-ok",
       )}
     >
@@ -75,7 +75,7 @@ function ClaimLane({ scenario, actor, upTo }: { scenario: Scenario; actor: "A" |
       )}
     >
       <p className="eyebrow">Volunteer {actor}</p>
-      <p className="mt-1 text-[15px] font-bold text-ink">{claim.claimant}</p>
+      <p className="mt-1 text-[16px] font-bold text-ink">{claim.claimant}</p>
       <p className="num text-xs text-ink-3">
         wants {claim.qty} blankets · id {claim.requestId}
       </p>
@@ -102,7 +102,7 @@ function ItemCard({ step, active }: { step: Step; active: boolean }) {
       )}
     >
       <p className="eyebrow">DynamoDB item</p>
-      <p className="num mt-1 truncate text-[11px] text-ink-3">CENTRE#harbor · ITEM#THERMAL_BLANKET</p>
+      <p className="num mt-1 truncate text-[12px] text-ink-3">CENTRE#harbor · ITEM#THERMAL_BLANKET</p>
       <div className="mt-2 grid grid-cols-3 gap-2 text-center">
         {(
           [
@@ -113,11 +113,11 @@ function ItemCard({ step, active }: { step: Step; active: boolean }) {
         ).map(([label, value, tone]) => (
           <div key={label} className="rounded-lg bg-sunken py-1.5">
             <p className={cn("num text-lg font-extrabold transition-all duration-300", tone)}>{value}</p>
-            <p className="text-[10px] text-ink-3">{label}</p>
+            <p className="text-[11px] text-ink-3">{label}</p>
           </div>
         ))}
       </div>
-      <p className="mt-2 text-[11px] text-ink-3">
+      <p className="mt-2 text-[12px] text-ink-3">
         Reservations:{" "}
         <span className="num text-ink">
           {step.reservations.length === 0
@@ -173,6 +173,7 @@ function ConcurrencyPage() {
 
       <div className="grid gap-4 lg:grid-cols-12">
         <Panel
+          tour="concurrency-scenarios"
           title="Claim scenarios"
           meta={`Step ${index + 1} of ${scenario.steps.length}`}
           className="min-w-0 lg:col-span-8"
@@ -250,7 +251,7 @@ function ConcurrencyPage() {
                           : "text-ink-3 hover:bg-sunken",
                     )}
                   >
-                    <span className="num w-4 shrink-0 text-[10px] text-ink-3">{i + 1}</span>
+                    <span className="num w-4 shrink-0 text-[11px] text-ink-3">{i + 1}</span>
                     <ActorTag actor={s.actor} />
                     <span className="min-w-0 flex-1 truncate">{s.title}</span>
                     <StatusChip status={s.status} />
@@ -258,7 +259,7 @@ function ConcurrencyPage() {
                 </li>
               ))}
             </ol>
-            <pre className="num max-h-64 overflow-auto rounded-lg border border-line bg-sunken p-3 text-[11px] leading-relaxed text-ink-2">
+            <pre className="num max-h-64 overflow-auto rounded-lg border border-line bg-sunken p-3 text-[12px] leading-relaxed text-ink-2">
               {step.code ?? step.title}
             </pre>
           </div>
@@ -278,7 +279,7 @@ function ConcurrencyPage() {
                   <p className={cn("text-xs font-semibold", stageActive(st.id) ? "text-ink" : "text-ink-2")}>
                     {st.title}
                   </p>
-                  <p className="text-[11px] leading-snug text-ink-3">{st.body}</p>
+                  <p className="text-[12px] leading-snug text-ink-3">{st.body}</p>
                 </li>
               ))}
             </ol>
@@ -295,7 +296,7 @@ function ConcurrencyPage() {
                   )}
                   <div>
                     <p className="text-ink">{c.label}</p>
-                    <p className="num text-[11px] text-ink-3">{c.detail}</p>
+                    <p className="num text-[12px] text-ink-3">{c.detail}</p>
                   </div>
                 </li>
               ))}
@@ -311,7 +312,7 @@ function ActorTag({ actor }: { actor: Actor }) {
   return (
     <span
       className={cn(
-        "w-7 shrink-0 rounded px-1 text-center text-[10px] font-bold",
+        "w-7 shrink-0 rounded px-1 text-center text-[11px] font-bold",
         actor === "DB" ? "bg-hold-soft text-hold" : "bg-route-soft text-route",
       )}
     >

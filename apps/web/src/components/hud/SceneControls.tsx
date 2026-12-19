@@ -35,7 +35,7 @@ const LIGHTING_OPTIONS: Option<LightingMode>[] = [
 const STATE_LABEL = { day: "Day", sunset: "Sunset", dusk: "Dusk", night: "Night" } as const;
 
 const buttonBase =
-  "tap inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[12.5px] font-semibold transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60";
+  "tap inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[13.5px] font-semibold transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60";
 
 /** Where an icon option shows its text label (text-only options always do). */
 type LabelMode = "always" | "from-sm" | "never";
@@ -118,10 +118,10 @@ function TimeReadout() {
   return (
     // Gives way on the narrowest phones so the lighting and playback buttons fit.
     <span className="ml-1 hidden flex-col pr-1.5 leading-none min-[400px]:flex" title="Your local time">
-      <LiveClock className="num text-[12.5px] font-bold text-white" />
+      <LiveClock className="num text-[13.5px] font-bold text-white" />
       <span
         className={cn(
-          "mt-0.5 whitespace-nowrap text-[9.5px] font-semibold uppercase tracking-[0.08em]",
+          "mt-0.5 whitespace-nowrap text-[10.5px] font-semibold uppercase tracking-[0.08em]",
           auto ? "text-slate-400" : "text-amber-300",
         )}
       >

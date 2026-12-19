@@ -35,6 +35,7 @@ function ActivityPage() {
       <SourceNotice>Session log for the sample scenario. It resets when the scenario restarts.</SourceNotice>
       <Panel
         id="activity"
+        tour="activity-filters"
         title={`${shown.length} event${shown.length === 1 ? "" : "s"}`}
         meta={
           <div role="group" aria-label="Filter events" className="flex flex-wrap gap-1">
@@ -45,7 +46,7 @@ function ActivityPage() {
                 aria-pressed={filter === f.id}
                 onClick={() => setFilter(f.id)}
                 className={cn(
-                  "tap h-7 cursor-pointer rounded px-2 text-[12px] font-semibold",
+                  "tap h-7 cursor-pointer rounded px-2 text-[13px] font-semibold",
                   filter === f.id ? "bg-route-soft text-route" : "text-ink-2 hover:bg-sunken",
                 )}
               >

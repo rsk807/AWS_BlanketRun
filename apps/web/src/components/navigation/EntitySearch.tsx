@@ -89,7 +89,7 @@ export function EntitySearch({
           }
         }}
         className={cn(
-          "tap h-8 w-full rounded-md border pl-8 pr-2 text-[12.5px] outline-none",
+          "tap h-8 w-full rounded-md border pl-8 pr-2 text-[13.5px] outline-none",
           scene
             ? "border-white/10 bg-white/[0.06] text-white placeholder:text-slate-400 focus:border-sky-300/60"
             : "border-line-strong bg-surface text-ink placeholder:text-ink-3 focus:border-route",
@@ -106,7 +106,7 @@ export function EntitySearch({
           )}
         >
           {results.length === 0 ? (
-            <li className={cn("px-3 py-2 text-[12px]", scene ? "text-slate-400" : "text-ink-3")}>No matches.</li>
+            <li className={cn("px-3 py-2 text-[13px]", scene ? "text-slate-400" : "text-ink-3")}>No matches.</li>
           ) : (
             results.map((o, i) => (
               <li
@@ -120,17 +120,17 @@ export function EntitySearch({
                 }}
                 onMouseEnter={() => setActive(i)}
                 className={cn(
-                  "tap flex cursor-pointer items-baseline justify-between gap-3 px-3 py-1.5 text-[12.5px]",
+                  "tap flex cursor-pointer items-baseline justify-between gap-3 px-3 py-1.5 text-[13.5px]",
                   i === active && (scene ? "bg-white/[0.08]" : "bg-sunken"),
                 )}
               >
                 <span className="min-w-0">
                   <span className="block truncate font-semibold">{o.label}</span>
-                  <span className={cn("block truncate text-[11px]", scene ? "text-slate-400" : "text-ink-3")}>
+                  <span className={cn("block truncate text-[12px]", scene ? "text-slate-400" : "text-ink-3")}>
                     {o.detail}
                   </span>
                 </span>
-                <span className={cn("shrink-0 text-[10.5px]", scene ? "text-slate-400" : "text-ink-3")}>{o.group}</span>
+                <span className={cn("shrink-0 text-[11.5px]", scene ? "text-slate-400" : "text-ink-3")}>{o.group}</span>
               </li>
             ))
           )}

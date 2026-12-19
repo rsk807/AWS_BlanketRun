@@ -1,11 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { LocateFixed, MapPinOff, Route as RouteIcon } from "lucide-react";
+import { Info, LocateFixed, MapPinOff, Route as RouteIcon } from "lucide-react";
 import { Suspense, lazy, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { ShowInVillage, StatusText, URGENCY_TONE } from "@/components/dashboard/dashboard-ui";
 import { ITEM_LABEL, PHASE_META } from "@/components/hud/hud-utils";
 import { EntitySearch } from "@/components/navigation/EntitySearch";
-import { ViewSwitch } from "@/components/navigation/ViewSwitch";
 import { sameEntity, useEntityOptions, type EntityOption } from "@/lib/entities";
 import { shelterUrgency, urgencyReason } from "@/lib/shelter-status";
 import { pageHead } from "@/lib/site";
@@ -13,7 +12,8 @@ import { cn } from "@/lib/utils";
 import { getRoute, type RouteResult } from "@/services/routing";
 import { useVillageStore } from "@/store/village-store";
 
-import type { SelectedEntity } from "@/types/domain";
+import type { MapLayer } from "@/components/map/GeoMap";
+import type { SelectedEntity, ShelterUrgency } from "@/types/domain";
 import type { LatLng } from "@blanketrun/domain";
 import type { ReactNode } from "react";
 
@@ -32,12 +32,85 @@ const useIsClient = () =>
     () => false,
   );
 
-type Filter = "centres" | "shelters" | "routes";
-const FILTER_LABEL: Record<Filter, string> = {
+const LAYER_LABEL: Record<MapLayer, string> = {
   centres: "Collection centres",
   shelters: "Shelters",
-  routes: "Selected route",
+  route: "Selected delivery route",
+  planned: "All planned trips",
+  rings: "Shortage rings",
 };
+const URGENCIES: ShelterUrgency[] = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
+
+/** Suggested additional need per shelter for the nearest night (blankets + jackets). */
+function useShortageByShelter(): Record<string, number> {
+  const needs = useVillageStore((s) => s.needs);
+  return useMemo(() => {
+    const nearest: Record<string, { period: string; total: number }> = {};
+    for (const n of Object.values(needs)) {
+      const total = n.items.BLANKET.suggested + n.items.JACKET.suggested;
+      const cur = nearest[n.shelterId];
+      if (!cur || n.periodKey < cur.period) nearest[n.shelterId] = { period: n.periodKey, total };
+    }
+    return Object.fromEntries(Object.entries(nearest).map(([id, v]) => [id, v.total]));
+  }, [needs]);
+}
+
+function LegendSwatch({
+  shape,
+  color,
+  label,
+}: {
+  shape: "circle" | "square" | "line" | "dots" | "ring";
+  color: string;
+  label: string;
+}) {
+  return (
+    <li className="flex items-center gap-2">
+      <span aria-hidden className="inline-flex w-5 justify-center">
+        {shape === "circle" && (
+          <span className="size-3.5 rounded-full border-2 border-white" style={{ background: color }} />
+        )}
+        {shape === "square" && (
+          <span className="size-3.5 rounded-[3px] border-2 border-white" style={{ background: color }} />
+        )}
+        {shape === "line" && <span className="h-1 w-5 rounded" style={{ background: color }} />}
+        {shape === "dots" && <span className="h-0 w-5 border-t-2 border-dotted" style={{ borderColor: color }} />}
+        {shape === "ring" && (
+          <span
+            className="size-3.5 rounded-full border"
+            style={{ borderColor: color, background: `color-mix(in oklab, ${color} 18%, transparent)` }}
+          />
+        )}
+      </span>
+      {label}
+    </li>
+  );
+}
+
+function MapLegend() {
+  return (
+    <details
+      open
+      data-tour="map-legend"
+      className="pointer-events-auto absolute bottom-7 left-3 z-[500] w-[min(232px,calc(100%-1.5rem))] rounded-lg border border-line bg-surface/95 text-[12.5px] text-ink-2 shadow-[var(--shadow-card)] backdrop-blur max-md:[&:not([open])]:w-auto"
+    >
+      <summary className="tap cursor-pointer list-none px-3 py-2 text-[13px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
+        Legend
+      </summary>
+      <ul className="space-y-1 px-3 pb-2.5">
+        <LegendSwatch shape="square" color="var(--marker-centre)" label="Collection centre" />
+        <LegendSwatch shape="circle" color="var(--marker-critical)" label="Shelter, critical" />
+        <LegendSwatch shape="circle" color="var(--marker-high)" label="Shelter, high need" />
+        <LegendSwatch shape="circle" color="var(--marker-medium)" label="Shelter, elevated" />
+        <LegendSwatch shape="circle" color="var(--marker-low)" label="Shelter, normal" />
+        <li className="pl-7 text-ink-3">Number = people tonight; bigger circle = more people</li>
+        <LegendSwatch shape="line" color="var(--route)" label="Selected route (road)" />
+        <LegendSwatch shape="dots" color="var(--ink-2)" label="Planned trip, not tracked" />
+        <LegendSwatch shape="ring" color="var(--short)" label="Suggested extra need" />
+      </ul>
+    </details>
+  );
+}
 
 /** The two ends of the trip that matters for the current selection, if any. */
 function useRouteEnds(selected: SelectedEntity): { from: LatLng | null; to: LatLng | null; label: string } | null {
@@ -66,22 +139,22 @@ function useRouteEnds(selected: SelectedEntity): { from: LatLng | null; to: LatL
 function RouteSummary({ route, loading, label }: { route: RouteResult | null; loading: boolean; label: string }) {
   return (
     <div className="mt-3 rounded-md border border-line bg-sunken px-3 py-2.5">
-      <p className="flex items-center gap-1.5 text-[12px] font-semibold text-ink">
+      <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
         <RouteIcon className="size-3.5 text-route" aria-hidden /> {label}
       </p>
       {loading ? (
-        <p className="mt-1 text-[12px] text-ink-3">Finding a road route…</p>
+        <p className="mt-1 text-[13px] text-ink-3">Finding a road route…</p>
       ) : !route ? (
-        <p className="mt-1 text-[12px] text-ink-3">No route: one end has no location on record.</p>
+        <p className="mt-1 text-[13px] text-ink-3">No route: one end has no location on record.</p>
       ) : (
         <>
-          <p className="num mt-1 text-[13px] text-ink">
+          <p className="num mt-1 text-[14px] text-ink">
             <span className="font-bold">{route.distanceKm.toFixed(1)} km</span>
             {route.durationMin !== null && (
               <span className="text-ink-2"> · about {Math.round(route.durationMin)} min by road</span>
             )}
           </p>
-          <p className="mt-0.5 text-[11px] text-ink-3">
+          <p className="mt-0.5 text-[12px] text-ink-3">
             {route.kind === "road"
               ? `Road route from ${route.provider}.`
               : (route.note ?? "Straight-line distance, not a road route.")}
@@ -126,7 +199,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
 
   if (!selected) {
     return (
-      <p className="text-[12.5px] leading-relaxed text-ink-3">
+      <p className="text-[13.5px] leading-relaxed text-ink-3">
         Select a marker, a row in the list, or search to see details here. Selecting a shelter or van shows its delivery
         route.
       </p>
@@ -141,11 +214,11 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     title = c.name;
     body = (
       <>
-        <p className="text-[12px] text-ink-3">Collection centre · {c.district}</p>
-        <table className="mt-2 w-full text-[12.5px]">
+        <p className="text-[13px] text-ink-3">Collection centre · {c.district}</p>
+        <table className="mt-2 w-full text-[13.5px]">
           <caption className="sr-only">Stock at {c.name}</caption>
           <thead>
-            <tr className="text-left text-[11px] text-ink-3">
+            <tr className="text-left text-[12px] text-ink-3">
               <th className="py-1 font-medium">Item</th>
               <th className="py-1 text-right font-medium">Free</th>
               <th className="py-1 text-right font-medium">Held</th>
@@ -171,18 +244,18 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     title = s.name;
     body = (
       <>
-        <p className="text-[12px] text-ink-3">
+        <p className="text-[13px] text-ink-3">
           Shelter · {s.district} · {s.occupancy} of {s.capacity} beds
         </p>
         <p className="mt-1.5">
           <StatusText tone={u.tone}>{u.label}</StatusText>
         </p>
-        <p className="mt-1 text-[12.5px] text-ink-2">{urgencyReason(s)}</p>
-        <p className="mt-1.5 text-[12px] text-ink-3">
+        <p className="mt-1 text-[13.5px] text-ink-2">{urgencyReason(s)}</p>
+        <p className="mt-1.5 text-[13px] text-ink-3">
           On hand: <span className="num text-ink">{s.stock.BLANKET}</span> blankets,{" "}
           <span className="num text-ink">{s.stock.JACKET}</span> jackets
         </p>
-        <Link to="/shelters" className="tap mt-2 inline-flex text-[12.5px] font-semibold text-route hover:underline">
+        <Link to="/shelters" className="tap mt-2 inline-flex text-[13.5px] font-semibold text-route hover:underline">
           Review demand
         </Link>
         {!s.geo && <NoLocation />}
@@ -194,11 +267,11 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     title = d.vehicleLabel;
     body = (
       <>
-        <p className="text-[12.5px] text-ink-2">
+        <p className="text-[13.5px] text-ink-2">
           {d.quantity} {ITEM_LABEL[d.itemType]}, driven by {d.volunteerName}
         </p>
-        <p className="mt-1 text-[12px] text-ink-3">{PHASE_META[simStatus[d.id]?.phase ?? "waiting"].label}</p>
-        <p className="mt-1.5 text-[11.5px] text-ink-3">
+        <p className="mt-1 text-[13px] text-ink-3">{PHASE_META[simStatus[d.id]?.phase ?? "waiting"].label}</p>
+        <p className="mt-1.5 text-[12.5px] text-ink-3">
           Vans have no live GPS in this build, so the map shows the planned route, not the van&apos;s position.
         </p>
       </>
@@ -209,8 +282,8 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     title = v.name;
     body = (
       <>
-        <p className="text-[12px] text-ink-3">{v.role}</p>
-        <p className="mt-1.5 flex items-start gap-1.5 text-[12px] text-ink-2">
+        <p className="text-[13px] text-ink-3">{v.role}</p>
+        <p className="mt-1.5 flex items-start gap-1.5 text-[13px] text-ink-2">
           <MapPinOff className="mt-0.5 size-3.5 shrink-0 text-ink-3" aria-hidden />
           Location not shared. A volunteer&apos;s position appears only while they are on a run and have agreed to share
           it.
@@ -222,8 +295,8 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
   return (
     <div>
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-[15px] font-bold text-ink">{title}</h2>
-        <ShowInVillage entity={selected} label={`Show ${title} in the 3D village`} />
+        <h2 className="text-[16px] font-bold text-ink">{title}</h2>
+        <ShowInVillage withText entity={selected} label={`Show ${title} in the 3D village`} />
       </div>
       <div className="mt-1">{body}</div>
       {ends && <RouteSummary route={route} loading={loading} label={ends.label} />}
@@ -233,7 +306,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
 
 function NoLocation() {
   return (
-    <p className="mt-2 flex items-center gap-1.5 text-[12px] text-hold">
+    <p className="mt-2 flex items-center gap-1.5 text-[13px] text-hold">
       <MapPinOff className="size-3.5" aria-hidden /> No location on record, so it is not on the map.
     </p>
   );
@@ -247,7 +320,21 @@ function MapPage() {
   const trip = useSelectedRoute(selected);
   const options = useEntityOptions();
   const client = useIsClient();
-  const [filters, setFilters] = useState<Record<Filter, boolean>>({ centres: true, shelters: true, routes: true });
+  const deliveries = useVillageStore((s) => s.deliveries);
+  const shortage = useShortageByShelter();
+  const [layers, setLayers] = useState<Record<MapLayer, boolean>>({
+    centres: true,
+    shelters: true,
+    route: true,
+    planned: true,
+    rings: false,
+  });
+  const [urgencies, setUrgencies] = useState<Record<ShelterUrgency, boolean>>({
+    CRITICAL: true,
+    HIGH: true,
+    MEDIUM: true,
+    LOW: true,
+  });
   const [fitNonce, setFitNonce] = useState(0);
   const [focus, setFocus] = useState<LatLng | null>(null);
 
@@ -268,20 +355,29 @@ function MapPage() {
     if (o.geo) setFocus({ ...o.geo });
   };
 
-  const located = options.filter((o) => o.geo && (o.kind === "centre" ? filters.centres : filters.shelters));
+  const located = options.filter((o) => {
+    if (!o.geo) return false;
+    if (o.kind === "centre") return layers.centres;
+    if (o.kind !== "shelter" || !layers.shelters) return false;
+    const s = shelters.find((x) => x.id === o.id);
+    return !!s && urgencies[shelterUrgency(s)];
+  });
   const missing = options.filter((o) => (o.kind === "centre" || o.kind === "shelter") && !o.geo);
   const noneLocated = centres.every((c) => !c.geo) && shelters.every((s) => !s.geo);
 
   return (
-    <div className="flex h-full flex-col bg-canvas">
+    <div className="flex flex-col bg-canvas md:h-full">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5">
-        <h1 className="text-[15px] font-extrabold text-ink">Live map</h1>
-        <ViewSwitch current="map" />
+        <h1 className="text-[18px] font-bold tracking-[-0.01em] text-ink">Live map</h1>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-[12.5px] text-ink-2">
+          <Info className="size-3.5 text-ink-3" aria-hidden />
+          Planned routes only, no live vehicle tracking
+        </span>
         <EntitySearch options={options} onSelect={select} className="order-last w-full sm:order-none sm:w-72" />
         <button
           type="button"
           onClick={() => setFitNonce((n) => n + 1)}
-          className="tap ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[12.5px] font-semibold text-ink hover:bg-sunken"
+          className="tap ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[13.5px] font-semibold text-ink hover:bg-sunken"
         >
           <LocateFixed className="size-3.5" aria-hidden /> Fit all locations
         </button>
@@ -291,27 +387,52 @@ function MapPage() {
         {/* List: the accessible alternative to the map, and its filter. */}
         <aside
           aria-label="Locations"
-          className="flex max-h-[38vh] shrink-0 flex-col border-line bg-surface md:max-h-none md:w-[280px] md:border-r max-md:border-b"
+          className="order-3 flex shrink-0 flex-col border-line bg-surface md:order-none md:w-[290px] md:border-r max-md:border-t"
         >
-          <fieldset className="border-b border-line px-4 py-2.5">
-            <legend className="sr-only">Show on the map</legend>
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-              {(Object.keys(FILTER_LABEL) as Filter[]).map((f) => (
-                <label key={f} className="tap inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-2">
-                  <input
-                    type="checkbox"
-                    checked={filters[f]}
-                    onChange={() => setFilters((v) => ({ ...v, [f]: !v[f] }))}
-                    className="size-3.5 accent-[var(--route)]"
-                  />
-                  {FILTER_LABEL[f]}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <ul className="min-h-0 flex-1 overflow-y-auto py-1">
+          <div data-tour="map-layers" className="space-y-2.5 border-b border-line px-4 py-3">
+            <fieldset>
+              <legend className="eyebrow mb-1.5">Layers</legend>
+              <div className="grid grid-cols-1 gap-y-0.5 min-[420px]:grid-cols-2 md:grid-cols-1">
+                {(Object.keys(LAYER_LABEL) as MapLayer[]).map((f) => (
+                  <label key={f} className="tap inline-flex cursor-pointer items-center gap-2 text-[14px] text-ink-2">
+                    <input
+                      type="checkbox"
+                      checked={layers[f]}
+                      onChange={() => setLayers((v) => ({ ...v, [f]: !v[f] }))}
+                      className="size-4 accent-[var(--accent)]"
+                    />
+                    {LAYER_LABEL[f]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend className="eyebrow mb-1.5">Shelter urgency</legend>
+              <div className="flex flex-wrap gap-1.5">
+                {URGENCIES.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    aria-pressed={urgencies[u]}
+                    onClick={() => setUrgencies((v) => ({ ...v, [u]: !v[u] }))}
+                    className={cn(
+                      "tap inline-flex h-8 cursor-pointer items-center rounded-full border px-2.5 text-[13px] font-medium",
+                      urgencies[u]
+                        ? "border-line-strong bg-surface text-ink"
+                        : "border-line bg-sunken text-ink-3 line-through",
+                    )}
+                  >
+                    <StatusText tone={URGENCY_TONE[u].tone} className={cn(!urgencies[u] && "opacity-50")}>
+                      {URGENCY_TONE[u].label}
+                    </StatusText>
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+          <ul data-tour="map-list" className="min-h-0 flex-1 overflow-y-auto py-1 max-md:max-h-[50vh]">
             {located.length === 0 && (
-              <li className="px-4 py-3 text-[12.5px] text-ink-3">Nothing to show with these filters.</li>
+              <li className="px-4 py-3 text-[13.5px] text-ink-3">Nothing to show with these filters.</li>
             )}
             {located.map((o) => {
               const active = sameEntity(selected, { kind: o.kind, id: o.id });
@@ -328,8 +449,8 @@ function MapPage() {
                     )}
                   >
                     <span className="min-w-0">
-                      <span className="block truncate text-[13px] font-semibold text-ink">{o.label}</span>
-                      <span className="block truncate text-[11.5px] text-ink-3">
+                      <span className="block truncate text-[14px] font-semibold text-ink">{o.label}</span>
+                      <span className="block truncate text-[12.5px] text-ink-3">
                         {o.group === "Shelters" ? "Shelter" : "Collection centre"} · {o.detail}
                       </span>
                     </span>
@@ -343,30 +464,37 @@ function MapPage() {
               );
             })}
             {missing.length > 0 && (
-              <li className="border-t border-line px-4 py-2 text-[11.5px] text-hold">
+              <li className="border-t border-line px-4 py-2 text-[12.5px] text-hold">
                 Not on the map (no location on record): {missing.map((m) => m.label).join(", ")}
               </li>
             )}
           </ul>
-          <p className="border-t border-line px-4 py-2 text-[11px] leading-snug text-ink-3">
+          <p className="border-t border-line px-4 py-2 text-[12px] leading-snug text-ink-3">
             Sample locations in Delhi for the demo dataset. Volunteers appear only with consent; none have shared a
             location.
           </p>
         </aside>
 
-        <div className="ops-map relative min-h-[320px] min-w-0 flex-1" data-app-chrome>
+        <div
+          className="ops-map relative order-1 h-[58vh] min-h-[320px] min-w-0 md:order-none md:h-auto md:flex-1"
+          data-app-chrome
+          data-tour="map-canvas"
+        >
           {noneLocated ? (
-            <div className="grid h-full place-items-center p-6 text-center text-[13px] text-ink-3">
+            <div className="grid h-full place-items-center p-6 text-center text-[14px] text-ink-3">
               No centre or shelter has a location on record yet.
             </div>
           ) : client ? (
             <Suspense
-              fallback={<div className="grid h-full place-items-center text-[12.5px] text-ink-3">Loading the map…</div>}
+              fallback={<div className="grid h-full place-items-center text-[13.5px] text-ink-3">Loading the map…</div>}
             >
               <GeoMap
                 centres={centres}
                 shelters={shelters}
-                show={filters}
+                deliveries={deliveries}
+                layers={layers}
+                urgencies={urgencies}
+                shortage={shortage}
                 selected={selected}
                 onSelect={(e) => select({ ...e, geo: null })}
                 route={trip.route}
@@ -375,14 +503,16 @@ function MapPage() {
               />
             </Suspense>
           ) : (
-            <div className="grid h-full place-items-center text-[12.5px] text-ink-3">Loading the map…</div>
+            <div className="grid h-full place-items-center text-[13.5px] text-ink-3">Loading the map…</div>
           )}
+          {!noneLocated && <MapLegend />}
         </div>
 
         <aside
           aria-label="Selection details"
           aria-live="polite"
-          className="shrink-0 overflow-y-auto border-line bg-surface px-4 py-3 md:w-[300px] md:border-l max-md:border-t"
+          data-tour="map-details"
+          className="order-2 shrink-0 overflow-y-auto border-line bg-surface px-4 py-3 md:order-none md:w-[310px] md:border-l max-md:border-t"
         >
           <Details selected={selected} trip={trip} />
         </aside>

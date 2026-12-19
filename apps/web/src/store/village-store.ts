@@ -162,6 +162,8 @@ interface VillageState {
   cancelReservation: (reservationId: string) => OpsResult;
   sweepHolds: () => void;
   processIntake: (batchId: string, accepted: number, size: GarmentSize, reasons: string[]) => OpsResult;
+  /** Logs a donation at a centre. It waits for an intake check before any of it becomes available. */
+  addDonation: (centreId: string, itemType: IntakeBatch["itemType"], quantity: number, donorRef: string) => OpsResult;
   proposeDemandChange: (shelterId: string, item: SupplyItem, newApproved: number) => RouteChange | null;
   confirmRouteChange: (id: string) => OpsResult;
   dismissRouteChange: (id: string) => void;
@@ -711,6 +713,28 @@ export const useVillageStore = create<VillageState>((set, get) => ({
       events: [...messages.map((m) => opsEvent("ALERT", m)).toReversed(), ...state.events],
       announcement: { id: ++announceCounter, text: messages.join(" ") },
     });
+  },
+
+  addDonation: (centreId, itemType, quantity, donorRef) => {
+    const state = get();
+    const centre = state.centres.find((c) => c.id === centreId);
+    if (!centre) return { ok: false, message: "Choose a collection centre." };
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 5000) {
+      return { ok: false, message: "Quantity must be a whole number from 1 to 5000." };
+    }
+    const donor = donorRef.trim().slice(0, 80) || "Walk-in donor";
+    const batch: IntakeBatch = {
+      id: `intake-${Date.now().toString(36)}-${state.intake.length + 1}`,
+      centreId,
+      donorRef: donor,
+      itemType,
+      quantity,
+      receivedMinutesAgo: 0,
+      status: "PENDING",
+    };
+    const message = `${centre.name} logged ${quantity} ${ITEM_TYPE_LABEL[itemType].toLowerCase()} from ${donor}. They become available after the intake check.`;
+    set({ intake: [batch, ...state.intake], events: [opsEvent("RESERVATION", message), ...state.events] });
+    return { ok: true, message };
   },
 
   processIntake: (batchId, accepted, size, reasons) => {

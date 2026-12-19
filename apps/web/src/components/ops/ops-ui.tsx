@@ -36,7 +36,7 @@ export function ForecastProvenance({ className }: { className?: string }) {
   if (!tonight) return null;
   const freshness: Record<string, Tone> = { FRESH: "ok", STALE: "hold", EXPIRED: "short" };
   return (
-    <p className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3", className)}>
+    <p className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-ink-3", className)}>
       <span className="font-semibold text-ink-2">
         {tonight.source === "sample" ? "Sample forecast (not live weather)" : "Open-Meteo forecast"}
       </span>
@@ -68,14 +68,14 @@ function LedgerRow({
     <div
       className={cn("grid grid-cols-[1fr_auto] items-baseline gap-x-3 py-1.5", strong && "border-t border-line pt-2")}
     >
-      <dt className={cn("text-[12.5px]", strong ? "font-semibold text-ink" : "text-ink-2")}>
+      <dt className={cn("text-[13.5px]", strong ? "font-semibold text-ink" : "text-ink-2")}>
         {label}
-        {hint && <span className="block text-[11px] font-normal text-ink-3">{hint}</span>}
+        {hint && <span className="block text-[12px] font-normal text-ink-3">{hint}</span>}
       </dt>
       <dd
         className={cn(
-          "num text-right text-[13px]",
-          strong ? "text-[15px] font-extrabold" : "font-semibold text-ink",
+          "num text-right text-[14px]",
+          strong ? "text-[16px] font-extrabold" : "font-semibold text-ink",
           tone === "short" && "text-short",
           tone === "ok" && "text-ok",
           tone === "hold" && "text-hold",
@@ -101,18 +101,18 @@ function ItemLedger({ item, gap }: { item: SupplyItem; gap: ItemGap }) {
   const scale = Math.max(need, supply, 1);
   return (
     <div className="min-w-0">
-      <h3 className="mb-1 flex items-baseline justify-between text-[13px] font-bold text-ink">
+      <h3 className="mb-1 flex items-baseline justify-between text-[14px] font-bold text-ink">
         {ITEM_NAME[item]}
         <StatusText tone={withPending.tone}>{withPending.text}</StatusText>
       </h3>
       {/* Uncovered demand against free stock, on one scale. */}
       <div className="mb-2 space-y-1" aria-hidden>
         <div className="flex items-center gap-2">
-          <span className="w-16 text-[11px] text-ink-3">Needed</span>
+          <span className="w-16 text-[12px] text-ink-3">Needed</span>
           <span className="h-2 rounded-sm bg-short" style={{ width: `${(need / scale) * 100}%` }} />
         </div>
         <div className="flex items-center gap-2">
-          <span className="w-16 text-[11px] text-ink-3">Free</span>
+          <span className="w-16 text-[12px] text-ink-3">Free</span>
           <span className="h-2 rounded-sm bg-ok" style={{ width: `${(supply / scale) * 100}%` }} />
         </div>
       </div>
@@ -168,7 +168,7 @@ export function DemandSupplyPanel({ className }: { className?: string }) {
       className={className}
     >
       {!gap ? (
-        <p className="py-6 text-center text-[12.5px] text-ink-3">
+        <p className="py-6 text-center text-[13.5px] text-ink-3">
           {status === "error" ? "Demand data could not be loaded." : "Loading tonight's demand…"}
         </p>
       ) : (
@@ -177,7 +177,7 @@ export function DemandSupplyPanel({ className }: { className?: string }) {
             <ItemLedger item="BLANKET" gap={gap.BLANKET} />
             <ItemLedger item="JACKET" gap={gap.JACKET} />
           </div>
-          <details className="mt-3 text-[11.5px] text-ink-3">
+          <details className="mt-3 text-[12.5px] text-ink-3">
             <summary className="tap inline-flex cursor-pointer items-center gap-1 font-semibold text-ink-2">
               <Info className="size-3.5" aria-hidden /> How the balance is calculated
             </summary>
@@ -211,10 +211,10 @@ export function ColdWaveAlert({ compact = false }: { compact?: boolean }) {
         <div className="flex min-w-0 items-start gap-2.5">
           <CloudSnow className="mt-0.5 size-5 shrink-0 text-route" aria-hidden />
           <div className="min-w-0">
-            <h2 id="cold-wave-title" className="text-[14px] font-bold text-ink">
+            <h2 id="cold-wave-title" className="text-[15px] font-bold text-ink">
               Cold wave expected in about {wave.hoursAhead} hours
             </h2>
-            <p className="mt-0.5 text-[12.5px] text-ink-2">
+            <p className="mt-0.5 text-[13.5px] text-ink-2">
               Forecast low <span className="num font-semibold text-ink">{fmtTemp(wave.expectedMinC)}</span> on the night
               starting {fmtLocalWallClock(wave.expectedNightStartLocal)} (shelter local time). Affects{" "}
               {names.join(", ")}.
@@ -224,13 +224,13 @@ export function ColdWaveAlert({ compact = false }: { compact?: boolean }) {
         {!compact && (
           <Link
             to="/shelters"
-            className="tap inline-flex items-center text-[12.5px] font-semibold text-route hover:underline"
+            className="tap inline-flex items-center text-[13.5px] font-semibold text-route hover:underline"
           >
             Review shelter demand
           </Link>
         )}
       </div>
-      <dl className="mt-2.5 grid grid-cols-2 gap-x-6 gap-y-1 text-[12.5px] sm:grid-cols-4">
+      <dl className="mt-2.5 grid grid-cols-2 gap-x-6 gap-y-1 text-[13.5px] sm:grid-cols-4">
         <div>
           <dt className="text-ink-3">Extra blankets that night</dt>
           <dd className="num font-bold text-ink">{wave.projectedAdditional.BLANKET}</dd>
@@ -249,7 +249,7 @@ export function ColdWaveAlert({ compact = false }: { compact?: boolean }) {
         </div>
       </dl>
       {(shortage.BLANKET > 0 || shortage.JACKET > 0) && (
-        <p className="mt-2 text-[12.5px] text-ink">
+        <p className="mt-2 text-[13.5px] text-ink">
           <span className="font-semibold">Suggested collection drive:</span>{" "}
           {[
             shortage.BLANKET ? `${shortage.BLANKET} blankets` : null,
@@ -260,7 +260,7 @@ export function ColdWaveAlert({ compact = false }: { compact?: boolean }) {
           before that night.
         </p>
       )}
-      <p className="mt-2 text-[11px] text-ink-3">
+      <p className="mt-2 text-[12px] text-ink-3">
         Forecasts change. Freshness: {wave.worstFreshness.toLowerCase()}, forecast from{" "}
         <time className="mono" dateTime={wave.oldestRetrievedAt}>
           {formatLocalTime(Date.parse(wave.oldestRetrievedAt))}

@@ -21,8 +21,9 @@ export default defineConfig({
         crawlLinks: true,
         failOnError: true,
       },
-      // Not linked from anywhere: copied to 404.html after the build.
-      pages: [{ path: "/not-found" }],
+      // Not linked from anywhere, so the crawler can't find them: listed here.
+      // /login is the sign-in design preview (authentication is off).
+      pages: [{ path: "/not-found" }, { path: "/login" }],
     }), // must come before the React plugin
     viteReact(),
   ],

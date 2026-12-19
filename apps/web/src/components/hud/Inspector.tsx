@@ -25,7 +25,7 @@ const KIND_LABEL: Record<EntityKind, string> = {
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <h3 className="px-4 pb-1.5 pt-3.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">
+    <h3 className="px-4 pb-1.5 pt-3.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-slate-400">
       {children}
     </h3>
   );
@@ -37,8 +37,8 @@ function Section({ title, aside, children }: { title?: string; aside?: React.Rea
     <section className="space-y-2.5 px-4 py-3.5">
       {title && (
         <div className="flex items-baseline justify-between gap-2">
-          <h3 className="text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">{title}</h3>
-          {aside && <span className="text-[10.5px] text-slate-500">{aside}</span>}
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-slate-400">{title}</h3>
+          {aside && <span className="text-[11.5px] text-slate-500">{aside}</span>}
         </div>
       )}
       {children}
@@ -66,7 +66,7 @@ function StatusPill({ dot, text, children }: { dot: string; text: string; childr
   return (
     <span
       className={cn(
-        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[10.5px] font-medium",
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[11.5px] font-medium",
         text,
       )}
     >
@@ -107,12 +107,12 @@ function VanRow({ delivery, routeLabel }: { delivery: Delivery; routeLabel: stri
           {phase.label}
         </StatusPill>
       </div>
-      <p className="text-[11px] leading-snug text-slate-400">
+      <p className="text-[12px] leading-snug text-slate-400">
         {delivery.quantity} {ITEM_LABEL[delivery.itemType]} · {routeLabel}
       </p>
       <div className="flex items-center gap-2">
         <Meter value={progress} tone="bg-amber-400" label={`${delivery.vehicleLabel} progress`} />
-        <span className="num w-8 shrink-0 text-right text-[10.5px] text-slate-400">{progress}%</span>
+        <span className="num w-8 shrink-0 text-right text-[11.5px] text-slate-400">{progress}%</span>
       </div>
     </li>
   );
@@ -145,7 +145,7 @@ function ShelterDetail({ shelter }: { shelter: Shelter }) {
       <Section>
         <p
           className={cn(
-            "rounded-md border-l-2 bg-white/[0.04] px-3 py-2 text-[11.5px] leading-snug",
+            "rounded-md border-l-2 bg-white/[0.04] px-3 py-2 text-[12.5px] leading-snug",
             tone.text,
             urgency === "CRITICAL" ? "border-red-400" : urgency === "HIGH" ? "border-amber-400" : "border-sky-400",
           )}
@@ -226,7 +226,7 @@ function CentreDetail({ centre }: { centre: DonationCentre }) {
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-xs text-slate-200">{item.label}</span>
                   <span className="num text-xs">
-                    <span className="text-[15px] font-semibold text-white">{item.availableQty}</span>
+                    <span className="text-[16px] font-semibold text-white">{item.availableQty}</span>
                     <span className="text-slate-400"> · {item.reservedQty}</span>
                   </span>
                 </div>
@@ -290,7 +290,7 @@ function DeliveryDetail({ delivery }: { delivery: Delivery }) {
           </div>
           <Meter value={progress} tone="bg-amber-400" label="Route progress" />
         </div>
-        <p className="text-[10.5px] leading-relaxed text-slate-400">
+        <p className="text-[11.5px] leading-relaxed text-slate-400">
           Simulated route along the village roads. Not a live vehicle position.
         </p>
       </Section>
@@ -408,7 +408,7 @@ function DirectoryRow({
           <span className={cn("size-1.5 shrink-0 rounded-full", dot)} />
           <span className="truncate">{title}</span>
         </span>
-        <span className={cn("shrink-0 num text-[11px] ", metaClass ?? "text-slate-400")}>{meta}</span>
+        <span className={cn("shrink-0 num text-[12px] ", metaClass ?? "text-slate-400")}>{meta}</span>
       </button>
     </li>
   );
@@ -586,7 +586,7 @@ function SelectionHeader({ selection }: { selection: NonNullable<ReturnType<type
   return (
     <div className="border-b border-white/[0.06] px-4 pb-3.5 pt-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.09em] text-slate-400">
           {KIND_LABEL[selection.kind]}
         </span>
         {status}
@@ -781,7 +781,7 @@ export function Inspector({ docked = false }: { docked?: boolean }) {
         {tab === "activity" && <ActivityList variant="scene" limit={8} className="px-4 py-3.5" />}
       </div>
 
-      <div className="border-t border-white/[0.06] px-4 py-2 text-[10px] leading-relaxed text-slate-400">
+      <div className="border-t border-white/[0.06] px-4 py-2 text-[11px] leading-relaxed text-slate-400">
         {DATA_SOURCE.label} · {DATA_SOURCE.detail}
       </div>
     </aside>
