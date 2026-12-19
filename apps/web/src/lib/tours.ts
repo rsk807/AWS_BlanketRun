@@ -37,7 +37,7 @@ export type TourId =
 export const TOURS: Record<TourId, Tour> = {
   welcome: {
     id: "welcome",
-    version: 1,
+    version: 2,
     title: "Welcome to Blanket Run",
     path: "/",
     steps: [
@@ -50,6 +50,11 @@ export const TOURS: Record<TourId, Tour> = {
         target: "nav",
         title: "Every workspace, one click away",
         body: "Dashboard, the live map, inventory, shelters, volunteers, the concurrency lab and the activity log. The sidebar stays put while pages scroll.",
+      },
+      {
+        target: "sidebar-toggle",
+        title: "Make room",
+        body: "On a desktop, the chevron on the sidebar's edge shrinks it to an icon rail and back. Pages with side panels have the same chevron, so a map, table or the village can take the full width.",
       },
       {
         target: "open-3d",
@@ -108,7 +113,7 @@ export const TOURS: Record<TourId, Tour> = {
   },
   map: {
     id: "map",
-    version: 1,
+    version: 2,
     title: "Live map",
     path: "/map",
     steps: [
@@ -135,13 +140,18 @@ export const TOURS: Record<TourId, Tour> = {
       {
         target: "map-details",
         title: "Details and the 3D link",
-        body: "The selected place's stock and needs. “Show in 3D village” opens the same place in the village, and the village can bring you back here.",
+        body: "The selected place's stock and needs. “Show in 3D” opens the same place in the village, and the village can bring you back here.",
+      },
+      {
+        target: "map-panel-toggle",
+        title: "Give the map more room",
+        body: "Collapse the details or the list with the chevron on the panel's edge. The map keeps its zoom and selection, and the named tab on the edge brings the panel back.",
       },
     ],
   },
   village: {
     id: "village",
-    version: 1,
+    version: 2,
     title: "3D village",
     path: "/village",
     steps: [
@@ -151,14 +161,9 @@ export const TOURS: Record<TourId, Tour> = {
         body: "Drag to orbit. Right-drag, or drag with two fingers, to pan. Scroll or pinch to zoom. On a keyboard, use the toolbar buttons.",
       },
       {
-        target: "village-zoom",
-        title: "Zoom and reset",
-        body: "Zoom in and out step by step, or reset the camera to the whole village.",
-      },
-      {
         target: "village-presets",
-        title: "Camera views",
-        body: "Jump to an overview, the collection centres, the shelters or the deliveries in progress. The camera glides there rather than jumping.",
+        title: "Camera views, zoom and reset",
+        body: "Jump to an overview, the collection centres, the shelters or the deliveries in progress; the camera glides there. Beside them, zoom step by step or reset to the whole village.",
       },
       {
         target: "village-search",
@@ -169,6 +174,11 @@ export const TOURS: Record<TourId, Tour> = {
         target: "village-inspector",
         title: "The inspector",
         body: "Details of whatever is selected: stock, open needs, inbound vans and the route. From here you can jump to the same place on the geographic map.",
+      },
+      {
+        target: "village-panel-toggle",
+        title: "Full-width village",
+        body: "Collapse the inspector with the chevron on its edge and the village fills the screen. The camera and your selection stay put; the Inspector tab brings it back.",
       },
       {
         target: "village-layers",
@@ -212,7 +222,7 @@ export const TOURS: Record<TourId, Tour> = {
   },
   shelters: {
     id: "shelters",
-    version: 1,
+    version: 2,
     title: "Shelters and demand",
     path: "/shelters",
     steps: [
@@ -225,6 +235,11 @@ export const TOURS: Record<TourId, Tour> = {
         target: "shelters-list",
         title: "Accept, edit or reject",
         body: "Each shelter reviews the suggestion. Accept it, change the amount, or reject it. Shelters can also update their headcount and stock on hand.",
+      },
+      {
+        target: "shelters-panel",
+        title: "Focus on the shelters",
+        body: "On wide screens, collapse the supply summary with the chevron beside it so the shelter list takes the full width. Its tab brings it back.",
       },
     ],
   },

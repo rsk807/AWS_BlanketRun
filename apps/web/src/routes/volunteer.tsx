@@ -19,6 +19,7 @@ import {
   type Tone,
 } from "@/components/dashboard/dashboard-ui";
 import { ITEM_LABEL } from "@/components/hud/hud-utils";
+import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
 import { SAMPLE_HANDOVER_PINS, SHELTER_STAFF, VEHICLES } from "@/data/initial-village";
 import { formatLocalTime } from "@/lib/local-clock";
 import { byUrgency, shelterUrgency, shortfall } from "@/lib/shelter-status";
@@ -516,8 +517,8 @@ function VolunteerPage() {
         <Metric label="Loads on vans" value={collected.length} sub="Awaiting PIN handover" tone="route" />
       </MetricStrip>
 
-      <div className="grid gap-5 xl:grid-cols-12">
-        <div className="min-w-0 space-y-5 xl:col-span-7">
+      <div className="flex flex-col gap-5 xl:flex-row xl:gap-0">
+        <div className="min-w-0 flex-1 space-y-5">
           <Panel id="claim" tour="volunteer-claim" title="Reserve stock for a run">
             <ClaimForm />
           </Panel>
@@ -551,50 +552,60 @@ function VolunteerPage() {
             )}
           </Panel>
         </div>
-        <div className="min-w-0 space-y-5 xl:col-span-5">
-          <Notices />
-          <Panel id="coordination" title="Shelter coordination" meta="On site and inbound">
-            <div className="space-y-3.5">
-              {[...shelters].toSorted(byUrgency).map((s) => {
-                const liaison = volunteers.find((v) => v.stationedAtShelterId === s.id);
-                const staff = SHELTER_STAFF.some((m) => m.shelterId === s.id);
-                const inbound = deliveries.filter((d) => d.shelterId === s.id);
-                const open = s.demands.filter((d) => shortfall(d) > 0);
-                return (
-                  <div key={s.id} className="border-b border-line pb-3 last:border-0 last:pb-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-[14px] font-semibold text-ink">{s.name}</p>
-                      <UrgencyBadge urgency={shelterUrgency(s)} />
-                    </div>
-                    <p className="mt-0.5 text-[12.5px] text-ink-3">
-                      On site:{" "}
-                      <span className="text-ink-2">
-                        {liaison
-                          ? `${liaison.name} (${liaison.role.toLowerCase()})`
-                          : staff
-                            ? "Shelter staff"
-                            : "Nobody assigned"}
-                      </span>
-                    </p>
-                    {inbound.map((d) => (
-                      <div key={d.id} className="mt-1 flex items-center justify-between gap-2 text-[13px]">
-                        <span className="text-ink-2">
-                          {d.vehicleLabel} · <span className="text-ink-3">{d.volunteerName}</span>
-                        </span>
-                        <PhaseBadge phase={simStatus[d.id]?.phase ?? "waiting"} />
+        <WorkspacePanel
+          id="volunteer-coordination"
+          side="right"
+          label="notices and coordination"
+          width={460}
+          breakpoint="xl"
+          togglePosition="top"
+          className="pl-6"
+        >
+          <div className="space-y-5">
+            <Notices />
+            <Panel id="coordination" title="Shelter coordination" meta="On site and inbound">
+              <div className="space-y-3.5">
+                {[...shelters].toSorted(byUrgency).map((s) => {
+                  const liaison = volunteers.find((v) => v.stationedAtShelterId === s.id);
+                  const staff = SHELTER_STAFF.some((m) => m.shelterId === s.id);
+                  const inbound = deliveries.filter((d) => d.shelterId === s.id);
+                  const open = s.demands.filter((d) => shortfall(d) > 0);
+                  return (
+                    <div key={s.id} className="border-b border-line pb-3 last:border-0 last:pb-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate text-[14px] font-semibold text-ink">{s.name}</p>
+                        <UrgencyBadge urgency={shelterUrgency(s)} />
                       </div>
-                    ))}
-                    <p className="mt-1 text-[12.5px] text-ink-3">
-                      {open.length === 0
-                        ? "All approved supplies received."
-                        : `Still needs ${open.map((d) => `${shortfall(d)} ${d.label.toLowerCase()}`).join(", ")}.`}
-                    </p>
-                  </div>
-                );
-              })}
-            </div>
-          </Panel>
-        </div>
+                      <p className="mt-0.5 text-[12.5px] text-ink-3">
+                        On site:{" "}
+                        <span className="text-ink-2">
+                          {liaison
+                            ? `${liaison.name} (${liaison.role.toLowerCase()})`
+                            : staff
+                              ? "Shelter staff"
+                              : "Nobody assigned"}
+                        </span>
+                      </p>
+                      {inbound.map((d) => (
+                        <div key={d.id} className="mt-1 flex items-center justify-between gap-2 text-[13px]">
+                          <span className="text-ink-2">
+                            {d.vehicleLabel} · <span className="text-ink-3">{d.volunteerName}</span>
+                          </span>
+                          <PhaseBadge phase={simStatus[d.id]?.phase ?? "waiting"} />
+                        </div>
+                      ))}
+                      <p className="mt-1 text-[12.5px] text-ink-3">
+                        {open.length === 0
+                          ? "All approved supplies received."
+                          : `Still needs ${open.map((d) => `${shortfall(d)} ${d.label.toLowerCase()}`).join(", ")}.`}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </Panel>
+          </div>
+        </WorkspacePanel>
       </div>
 
       <h2 className="mb-2.5 mt-6 text-[15px] font-bold text-ink">Roster</h2>
