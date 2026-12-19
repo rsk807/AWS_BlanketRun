@@ -5,10 +5,15 @@
 
 | Handler | Trigger | What it does |
 |---|---|---|
-| `http-api.js` | HTTP API `/v1/*`, JWT authorizer | The data API (below) |
-| `auth-api.js` | HTTP API `/auth/*`, no authorizer | Sign-in, sessions, recovery, access requests ([auth design](security/auth-design.md)) |
-| `cold-wave-scheduled.js` | EventBridge Scheduler, hourly | Forecasts and demand suggestions for every shelter |
-| `release-expired-holds.js` | EventBridge Scheduler, every minute | Returns expired 15-minute holds to stock |
+| `http-api.cjs` | HTTP API `/v1/*`, JWT authorizer | The data API (below) |
+| `auth-api.cjs` | HTTP API `/auth/*`, no authorizer | Sign-in, sessions, recovery, access requests ([auth design](security/auth-design.md)) |
+| `cold-wave-scheduled.cjs` | EventBridge Scheduler, hourly | Forecasts and demand suggestions for every shelter |
+| `release-expired-holds.cjs` | EventBridge Scheduler, every minute | Returns expired 15-minute holds to stock |
+
+Each bundle is CommonJS with its dependencies, including the AWS SDK,
+built in, so it does not depend on the SDK version in the Lambda runtime.
+`bun run smoke` loads each bundle in plain Node and checks two requests that
+are refused before any AWS call.
 
 **Nothing is deployed by this PR.** The infrastructure is a separate PR.
 

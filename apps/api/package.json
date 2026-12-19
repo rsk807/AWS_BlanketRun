@@ -5,10 +5,11 @@
   "description": "Lambda handlers: hourly cold-wave demand engine, hold expiry sweeper and the HTTP API.",
   "type": "module",
   "scripts": {
-    "build": "bun build src/handlers/cold-wave-scheduled.ts src/handlers/release-expired-holds.ts src/handlers/http-api.ts src/handlers/auth-api.ts --target node --format esm --outdir dist --external '@aws-sdk/*' --minify-syntax",
+    "build": "bun build src/handlers/cold-wave-scheduled.ts src/handlers/release-expired-holds.ts src/handlers/http-api.ts src/handlers/auth-api.ts --target node --format cjs --outdir dist --entry-naming '[name].cjs' --minify-syntax",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "forecast:preview": "bun scripts/forecast-preview.ts"
+    "forecast:preview": "bun scripts/forecast-preview.ts",
+    "smoke": "node scripts/smoke-load.cjs"
   },
   "dependencies": {
     "@aws-sdk/client-cognito-identity-provider": "^3.940.0",
