@@ -1,11 +1,20 @@
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
 
+import { LeaseLostError, cancellationCodes, type WriteGuard } from "./lease-lock";
 import {
   SHELTER_INDEX_PK,
   keys,
   type NeedRepo,
-  type RunLock,
+  type RunLog,
+  type RunRecord,
   type ShelterForecastSummary,
   type ShelterProfile,
   type ShelterRepo,
@@ -27,6 +36,40 @@ function isConditionFailure(err: unknown) {
 }
 
 const nowEpoch = () => Math.floor(Date.now() / 1000);
+
+type WriteOp =
+  | { Put: NonNullable<ConstructorParameters<typeof PutCommand>[0]> }
+  | { Update: NonNullable<ConstructorParameters<typeof UpdateCommand>[0]> };
+
+/**
+ * One conditional write, optionally fenced by a job's lease. Without a guard
+ * it is a plain Put/Update. With one, it is a two-item transaction (lease
+ * check first), so a worker that lost its lease cannot commit.
+ * Returns false when the write's own condition failed; throws LeaseLostError
+ * when the lease check failed.
+ */
+async function conditionalWrite(doc: Doc, op: WriteOp, guard?: WriteGuard): Promise<boolean> {
+  try {
+    if (!guard) {
+      if ("Put" in op) await doc.send(new PutCommand(op.Put));
+      else await doc.send(new UpdateCommand(op.Update));
+      return true;
+    }
+    await doc.send(new TransactWriteCommand({ TransactItems: [guard, op] as never }));
+    return true;
+  } catch (err) {
+    if (!guard) {
+      if (isConditionFailure(err)) return false;
+      throw err;
+    }
+    const codes = cancellationCodes(err);
+    if (codes?.[0] === "ConditionalCheckFailed") {
+      throw new LeaseLostError(guard.ConditionCheck.Key.pk.slice("LOCK#".length), "a fenced write was refused");
+    }
+    if (codes?.[1] === "ConditionalCheckFailed") return false;
+    throw err;
+  }
+}
 
 function toProfile(item: Record<string, unknown>): ShelterProfile {
   const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -111,16 +154,21 @@ export function dynamoShelterRepo(doc: Doc, table: string): ShelterRepo {
         throw err;
       }
     },
-    async saveForecastSummary(shelterId, summary) {
-      await doc.send(
-        new UpdateCommand({
-          TableName: table,
-          Key: keys.shelter(shelterId),
-          UpdateExpression: "SET forecast = :f",
-          ConditionExpression: "attribute_exists(pk)",
-          ExpressionAttributeValues: { ":f": summary },
-        }),
+    async saveForecastSummary(shelterId, summary, guard) {
+      const written = await conditionalWrite(
+        doc,
+        {
+          Update: {
+            TableName: table,
+            Key: keys.shelter(shelterId),
+            UpdateExpression: "SET forecast = :f",
+            ConditionExpression: "attribute_exists(pk)",
+            ExpressionAttributeValues: { ":f": summary },
+          },
+        },
+        guard,
       );
+      if (!written) throw new Error(`Shelter ${shelterId} no longer exists`);
     },
     async updateCounts(shelterId, counts, expectedVersion, nowIso) {
       try {
@@ -156,10 +204,11 @@ export function dynamoNeedRepo(doc: Doc, table: string): NeedRepo {
       const res = await doc.send(new GetCommand({ TableName: table, Key: keys.need(shelterId, periodKey) }));
       return (res.Item?.record as NeedRecord | undefined) ?? null;
     },
-    async create(record) {
-      try {
-        await doc.send(
-          new PutCommand({
+    async create(record, guard) {
+      const written = await conditionalWrite(
+        doc,
+        {
+          Put: {
             TableName: table,
             Item: {
               ...keys.need(record.shelterId, record.periodKey),
@@ -169,18 +218,17 @@ export function dynamoNeedRepo(doc: Doc, table: string): NeedRepo {
               ttl: nowEpoch() + 30 * 86_400,
             },
             ConditionExpression: "attribute_not_exists(pk)",
-          }),
-        );
-        return "ok";
-      } catch (err) {
-        if (isConditionFailure(err)) return "exists";
-        throw err;
-      }
+          },
+        },
+        guard,
+      );
+      return written ? "ok" : "exists";
     },
-    async replace(record, expectedRevision) {
-      try {
-        await doc.send(
-          new PutCommand({
+    async replace(record, expectedRevision, guard) {
+      const written = await conditionalWrite(
+        doc,
+        {
+          Put: {
             TableName: table,
             Item: {
               ...keys.need(record.shelterId, record.periodKey),
@@ -190,13 +238,11 @@ export function dynamoNeedRepo(doc: Doc, table: string): NeedRepo {
             },
             ConditionExpression: "revision = :r",
             ExpressionAttributeValues: { ":r": expectedRevision },
-          }),
-        );
-        return "ok";
-      } catch (err) {
-        if (isConditionFailure(err)) return "conflict";
-        throw err;
-      }
+          },
+        },
+        guard,
+      );
+      return written ? "ok" : "conflict";
     },
   };
 }
@@ -218,22 +264,62 @@ export function dynamoForecastStore(doc: Doc, table: string): ForecastStore {
   };
 }
 
-export function dynamoRunLock(doc: Doc, table: string): RunLock {
+/** Run records for scheduled jobs: RUN#<job> / <bucket>, kept 7 days. */
+export function dynamoRunLog(doc: Doc, table: string): RunLog {
+  const ttl = () => nowEpoch() + 7 * 86_400;
   return {
-    async acquire(job, bucket, ttlSeconds) {
-      try {
-        await doc.send(
-          new PutCommand({
+    async get(job, bucket) {
+      const res = await doc.send(
+        new GetCommand({ TableName: table, Key: keys.run(job, bucket), ConsistentRead: true }),
+      );
+      return (res.Item as RunRecord | undefined) ?? null;
+    },
+    async begin(job, bucket, nowIso, guard) {
+      await conditionalWrite(
+        doc,
+        {
+          Update: {
             TableName: table,
-            Item: { ...keys.run(job, bucket), startedAt: new Date().toISOString(), ttl: nowEpoch() + ttlSeconds },
-            ConditionExpression: "attribute_not_exists(pk)",
-          }),
-        );
-        return true;
-      } catch (err) {
-        if (isConditionFailure(err)) return false;
-        throw err;
-      }
+            Key: keys.run(job, bucket),
+            UpdateExpression:
+              "SET #s = :running, job = :job, #b = :bucket, startedAt = :now, #ttl = :ttl REMOVE finishedAt, failures ADD attempts :one",
+            ExpressionAttributeNames: { "#s": "status", "#b": "bucket", "#ttl": "ttl" },
+            ExpressionAttributeValues: {
+              ":running": "RUNNING",
+              ":job": job,
+              ":bucket": bucket,
+              ":now": nowIso,
+              ":ttl": ttl(),
+              ":one": 1,
+            },
+          },
+        },
+        guard,
+      );
+    },
+    async finish(job, bucket, outcome, nowIso, guard) {
+      await conditionalWrite(
+        doc,
+        {
+          Update: {
+            TableName: table,
+            Key: keys.run(job, bucket),
+            UpdateExpression:
+              "SET #s = :status, job = :job, #b = :bucket, finishedAt = :now, #sum = :summary, failures = :failures, #ttl = :ttl",
+            ExpressionAttributeNames: { "#s": "status", "#b": "bucket", "#ttl": "ttl", "#sum": "summary" },
+            ExpressionAttributeValues: {
+              ":status": outcome.status,
+              ":job": job,
+              ":bucket": bucket,
+              ":now": nowIso,
+              ":summary": outcome.summary ?? {},
+              ":failures": (outcome.failures ?? []).slice(0, 20),
+              ":ttl": ttl(),
+            },
+          },
+        },
+        guard,
+      );
     },
   };
 }

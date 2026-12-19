@@ -1,10 +1,26 @@
 import { decideNeed, type ForecastSnapshot, type NeedRecord } from "@blanketrun/domain";
 import { describe, expect, test } from "bun:test";
 
-import { hourBucket, runColdWave, type ColdWaveDeps } from "../src/cold-wave/run";
+import {
+  COLD_WAVE_LOCK,
+  ColdWaveIncompleteError,
+  hourBucket,
+  runColdWave,
+  type ColdWaveDeps,
+} from "../src/cold-wave/run";
+import { dynamoForecastStore, dynamoNeedRepo, dynamoRunLog, dynamoShelterRepo } from "../src/store/dynamo";
+import { LeaseLostError, lockKey, withLock } from "../src/store/lease-lock";
+import { fakeDoc } from "./fake-dynamo";
 
 import type { FetchLike, ForecastStore } from "../src/forecast/open-meteo";
-import type { NeedRepo, RunLock, ShelterForecastSummary, ShelterProfile, ShelterRepo } from "../src/store/types";
+import type {
+  NeedRepo,
+  RunLog,
+  RunRecord,
+  ShelterForecastSummary,
+  ShelterProfile,
+  ShelterRepo,
+} from "../src/store/types";
 
 const NOW = Date.parse("2026-12-19T06:30:00.000Z"); // 12:00 in Delhi
 
@@ -30,7 +46,7 @@ function memory() {
   const summaries = new Map<string, ShelterForecastSummary>();
   const needs = new Map<string, NeedRecord>();
   const forecasts = new Map<string, ForecastSnapshot>();
-  const locks = new Set<string>();
+  const runRecords = new Map<string, RunRecord>();
   const writes = { create: 0, replace: 0 };
 
   const shelters: ShelterRepo = {
@@ -62,15 +78,31 @@ function memory() {
     get: async (k) => forecasts.get(k) ?? null,
     put: async (k, s) => void forecasts.set(k, s),
   };
-  const lock: RunLock = {
-    acquire: async (job, bucket) => {
-      const k = `${job}#${bucket}`;
-      if (locks.has(k)) return false;
-      locks.add(k);
-      return true;
+  const runs: RunLog = {
+    get: async (job, bucket) => runRecords.get(`${job}#${bucket}`) ?? null,
+    begin: async (job, bucket, at) => {
+      const prev = runRecords.get(`${job}#${bucket}`);
+      runRecords.set(`${job}#${bucket}`, {
+        job,
+        bucket,
+        status: "RUNNING",
+        attempts: (prev?.attempts ?? 0) + 1,
+        startedAt: at,
+      });
+    },
+    finish: async (job, bucket, outcome, at) => {
+      const prev = runRecords.get(`${job}#${bucket}`);
+      runRecords.set(`${job}#${bucket}`, {
+        job,
+        bucket,
+        attempts: prev?.attempts ?? 0,
+        startedAt: prev?.startedAt ?? at,
+        ...outcome,
+        finishedAt: at,
+      });
     },
   };
-  return { profiles, summaries, needs, forecasts, writes, shelters, needRepo, store, lock };
+  return { profiles, summaries, needs, forecasts, writes, shelters, needRepo, store, runs, runRecords };
 }
 
 function shelter(id: string, lat: number | null, lng: number | null, occupancy = 54): ShelterProfile {
@@ -92,7 +124,7 @@ function deps(m: ReturnType<typeof memory>, fetch: FetchLike): ColdWaveDeps {
     shelters: m.shelters,
     needs: m.needRepo,
     forecasts: m.store,
-    lock: m.lock,
+    runs: m.runs,
     alerts: null,
     fetch,
     timeoutMs: 1000,
@@ -190,10 +222,94 @@ describe("hourly cold-wave run", () => {
       if (url.includes("latitude=34.08")) return { ok: false, status: 503, json: async () => ({}) };
       return okFetch()(url);
     };
-    const r = await runColdWave(deps(m, failing), NOW);
-    expect(r).toMatchObject({ created: 1, skipped: 2, failed: 0 });
+    // The run finishes every shelter it can, records PARTIAL, then fails visibly so it is retried.
+    const err = await runColdWave(deps(m, failing), NOW).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ColdWaveIncompleteError);
+    expect((err as ColdWaveIncompleteError).summary).toMatchObject({
+      created: 1,
+      skipped: 2,
+      failed: 0,
+      forecastUnavailable: 1,
+    });
     expect(m.summaries.get("nocoords")?.origin).toBe("no-coordinates");
     expect(m.summaries.get("faraway")?.status).toBe("NO_FORECAST");
+    expect(m.runRecords.get(`cold-wave#${hourBucket(NOW)}`)).toMatchObject({
+      status: "PARTIAL",
+      failures: ["faraway: no forecast"],
+    });
+
+    // The retry (same hour) is not suppressed, and once the forecast is back it succeeds.
+    const retry = await runColdWave(deps(m, okFetch()), NOW + 120_000);
+    expect(retry).toMatchObject({ skippedRun: false, created: 1, unchanged: 1, forecastUnavailable: 0 });
+    expect(m.runRecords.get(`cold-wave#${hourBucket(NOW)}`)).toMatchObject({ status: "SUCCEEDED", attempts: 2 });
+  });
+
+  test("a failing shelter write is recorded and retried; the others are kept", async () => {
+    const m = memory();
+    m.profiles.set("a", shelter("a", 28.65, 77.23));
+    m.profiles.set("b", shelter("b", 28.7, 77.3));
+    const create = m.needRepo.create.bind(m.needRepo);
+    let failB = true;
+    m.needRepo.create = async (r, g) => {
+      if (r.shelterId === "b" && failB) throw new Error("throttled");
+      return create(r, g);
+    };
+    const err = await runColdWave(deps(m, okFetch()), NOW).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ColdWaveIncompleteError);
+    expect(m.needs.has("a#2026-12-19")).toBe(true);
+    expect(m.runRecords.get(`cold-wave#${hourBucket(NOW)}`)?.failures).toEqual(["b: Error"]);
+
+    failB = false;
+    const retry = await runColdWave(deps(m, okFetch()), NOW + 60_000);
+    expect(retry).toMatchObject({ created: 1, unchanged: 1, failed: 0 });
+    // No duplicate suggestion for a: one record, written once.
+    expect(m.writes.create).toBe(2);
+  });
+
+  test("every shelter failing records FAILED", async () => {
+    const m = memory();
+    m.profiles.set("a", shelter("a", 28.65, 77.23));
+    m.needRepo.create = async () => {
+      throw new Error("down");
+    };
+    const failed = await runColdWave(deps(m, okFetch()), NOW).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(ColdWaveIncompleteError);
+    expect(m.runRecords.get(`cold-wave#${hourBucket(NOW)}`)?.status).toBe("FAILED");
+  });
+
+  test("the cold-wave alert is marked sent only after it was sent, so a failed send is retried", async () => {
+    const m = memory();
+    m.profiles.set("pinecrest", shelter("pinecrest", 28.65, 77.23, 120));
+    // Mild tonight, then a hard drop: the policy raises a campaign for the colder night.
+    const cold = okFetch((h) => (h < 36 ? 8 : -6));
+    const sent: string[] = [];
+    let fail = true;
+    const alerts = {
+      publish: async (subject: string) => {
+        if (fail) throw new Error("SNS down");
+        sent.push(subject);
+      },
+    };
+    const err = await runColdWave({ ...deps(m, cold), alerts }, NOW).catch((e: unknown) => e);
+    expect((err as ColdWaveIncompleteError).summary.alert).toBe("failed");
+    fail = false;
+    const retry = await runColdWave({ ...deps(m, cold), alerts }, NOW + 60_000);
+    expect(retry.alert).toBe("sent");
+    const later = await runColdWave({ ...deps(m, cold), alerts }, NOW + 3_600_000);
+    expect(later.alert).toBe("already-sent");
+    expect(sent).toHaveLength(1);
+  });
+
+  test("stops starting new shelters when told to, and records PARTIAL", async () => {
+    const m = memory();
+    for (const id of ["a", "b", "c"]) m.profiles.set(id, shelter(id, 28.65, 77.23));
+    let budget = 2;
+    const err = await runColdWave(deps(m, okFetch()), NOW, {
+      control: { canContinue: () => budget-- > 0, guard: () => undefined },
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ColdWaveIncompleteError);
+    expect((err as ColdWaveIncompleteError).summary.notStarted).toBeGreaterThan(0);
+    expect(m.runRecords.get(`cold-wave#${hourBucket(NOW)}`)?.status).toBe("PARTIAL");
   });
 
   test("a failed fetch falls back to a stored forecast that has not expired", async () => {
@@ -222,5 +338,81 @@ describe("hourly cold-wave run", () => {
 
   test("hour buckets", () => {
     expect(hourBucket(NOW)).toBe("2026-12-19T06");
+  });
+});
+
+describe("cold-wave run under the lease, against the DynamoDB layer", () => {
+  const T = "blanketrun";
+  function dynamoDeps(doc: ReturnType<typeof fakeDoc>["doc"], fetch: FetchLike): ColdWaveDeps {
+    return {
+      shelters: dynamoShelterRepo(doc, T),
+      needs: dynamoNeedRepo(doc, T),
+      forecasts: dynamoForecastStore(doc, T),
+      runs: dynamoRunLog(doc, T),
+      alerts: null,
+      fetch,
+      timeoutMs: 1000,
+      reuseMinutes: 50,
+    };
+  }
+  async function seed(doc: ReturnType<typeof fakeDoc>["doc"]) {
+    await dynamoShelterRepo(doc, T).create(
+      {
+        shelterId: "pinecrest",
+        name: "Pinecrest",
+        district: "North",
+        latitude: 28.65,
+        longitude: 77.23,
+        occupancy: 54,
+      },
+      new Date(NOW).toISOString(),
+    );
+  }
+
+  test("two concurrent invocations: one runs, the other finds the lease busy", async () => {
+    const { doc, fake } = fakeDoc();
+    await seed(doc);
+    const calls: string[] = [];
+    const invoke = () =>
+      withLock(doc, T, COLD_WAVE_LOCK, (lease) =>
+        runColdWave(
+          dynamoDeps(
+            doc,
+            okFetch(() => 6, calls),
+          ),
+          NOW,
+          { control: { canContinue: () => lease.held(), guard: () => lease.condition() } },
+        ),
+      );
+    const [a, b] = await Promise.all([invoke(), invoke()]);
+    expect([a.ok, b.ok].filter(Boolean)).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+    expect(fake.get("SHELTER#pinecrest", "NEED#2026-12-19")).toBeDefined();
+    expect(fake.get("RUN#cold-wave", hourBucket(NOW))?.status).toBe("SUCCEEDED");
+
+    // A later duplicate delivery in the same hour is a no-op.
+    const again = await invoke();
+    expect(again.ok && again.value.skippedRun).toBe(true);
+  });
+
+  test("a worker that lost its lease cannot write need records", async () => {
+    const { doc, fake } = fakeDoc();
+    await seed(doc);
+    const err = await withLock(doc, T, COLD_WAVE_LOCK, (lease) =>
+      runColdWave(dynamoDeps(doc, okFetch()), NOW, {
+        control: {
+          canContinue: () => true,
+          guard: () => {
+            // Simulate a long pause: another worker took the lease over in the meantime.
+            fake.put({ ...lockKey(COLD_WAVE_LOCK), owner: "newer", fence: 99, expiresAt: Date.now() + 60_000 });
+            return lease.condition();
+          },
+        },
+      }),
+    ).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LeaseLostError);
+    expect(fake.get("SHELTER#pinecrest", "NEED#2026-12-19")).toBeUndefined();
+    // Our cleanup never touched the newer holder's lock.
+    expect(fake.get(`LOCK#${COLD_WAVE_LOCK}`, "LOCK")?.owner).toBe("newer");
   });
 });
