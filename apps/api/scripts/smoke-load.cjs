@@ -1,6 +1,18 @@
 // Loads each built Lambda bundle in plain Node (as the Lambda runtime would)
 // and checks it exports a handler. Uses dummy configuration; makes no AWS calls.
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
+
+// Copy each index.js into an empty directory with no package.json, as in the
+// Lambda zip, so Node treats it as CommonJS exactly as the runtime will.
+const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), "br-lambda-smoke-"));
+const load = (name) => {
+  const dir = path.join(sandbox, name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, "..", "dist", "lambda", name, "index.js"), path.join(dir, "index.js"));
+  return require(path.join(dir, "index.js"));
+};
 
 Object.assign(process.env, {
   AWS_REGION: "ap-south-1",
@@ -14,7 +26,7 @@ Object.assign(process.env, {
 let failed = 0;
 for (const name of ["http-api", "auth-api", "cold-wave-scheduled", "release-expired-holds"]) {
   try {
-    const mod = require(path.join(__dirname, "..", "dist", `${name}.cjs`));
+    const mod = load(name);
     if (typeof mod.handler !== "function") throw new Error("no handler export");
     process.stdout.write(`ok   ${name}\n`);
   } catch (err) {
@@ -22,7 +34,7 @@ for (const name of ["http-api", "auth-api", "cold-wave-scheduled", "release-expi
     process.stdout.write(`FAIL ${name}: ${err.message}\n`);
   }
 }
-const dist = (n) => require(path.join(__dirname, "..", "dist", `${n}.cjs`));
+const dist = (n) => require(path.join(sandbox, n, "index.js"));
 
 // Two requests that are refused before any AWS call.
 void (async () => {

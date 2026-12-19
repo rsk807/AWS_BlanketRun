@@ -12,8 +12,10 @@
 
 Each bundle is CommonJS with its dependencies, including the AWS SDK,
 built in, so it does not depend on the SDK version in the Lambda runtime.
-`bun run smoke` loads each bundle in plain Node and checks two requests that
-are refused before any AWS call.
+The build also writes `dist/lambda/<name>/index.js` (handler `index.handler`),
+the layout the Lambda Node.js runtime documents. `bun run smoke` copies each
+one into an empty directory, loads it in plain Node and checks two requests
+that are refused before any AWS call.
 
 **Nothing is deployed by this PR.** The infrastructure is a separate PR.
 
