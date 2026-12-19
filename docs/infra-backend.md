@@ -62,8 +62,9 @@ The custom-domain resources (`api_domain.tf`) are created only when
 |---|---|
 | `blanketrun-fn-http-api` | Item-level DynamoDB actions on the table and its indexes (no Scan, no table admin); `AdminCreateUser`, `AdminAddUserToGroup`, `AdminRemoveUserFromGroup`, `AdminUserGlobalSignOut` on this pool; write its own log group |
 | `blanketrun-fn-auth-api` | The same DynamoDB actions; no Cognito IAM (its sign-in calls are authorized by the client secret and the user's tokens); its own logs |
-| `blanketrun-fn-cold-wave-scheduled` | Get, Put, Update and Query on the table; its own logs. It calls Open-Meteo over the internet with no key |
+| `blanketrun-fn-cold-wave-scheduled` | Get, Put, Update, Query and ConditionCheck on the table (its writes are lease-fenced transactions); `sns:Publish` on the ops alerts topic; its own logs. It calls Open-Meteo over the internet with no key |
 | `blanketrun-fn-release-expired-holds` | Item-level DynamoDB actions; its own logs |
+| `blanketrun-fn-events-publisher` | Read the table's stream only (no table access); `appsync:EventPublish` on the `village` namespace; `sqs:SendMessage` to `blanketrun-events-dlq`; its own logs |
 | `blanketrun-scheduler` | `lambda:InvokeFunction` on the two scheduled functions only, and only assumable by Scheduler from this account |
 
 ### CI apply role
@@ -81,12 +82,43 @@ The custom-domain resources (`api_domain.tf`) are created only when
 It explicitly denies creating IAM users or keys, and any Organizations or
 account changes.
 
+The backend-hardening PR extends `scoped-apply` to cover what it adds (SQS,
+SNS, CloudWatch alarms and the stream mapping) and **denies attaching**
+`AdministratorAccess`, `IAMFullAccess` or `PowerUserAccess` to any role, so
+the apply role can't use its IAM rights to give itself admin back.
+
 Removing admin is a **separate, later PR** that sets
 `ci_apply_least_privilege = true`. IAM is checked on every call, so removing
 admin in the same apply that adds its replacement could fail half-way. After
 that PR, check that `deploy-web.yml` still deploys. Caveat: a role that
 manages its own policies can always widen them. That is inherent to the apply
 role managing IAM, and branch protection on `main` is the real control.
+
+### CI roles
+
+| Role | Trusted for | Can do |
+|---|---|---|
+| `blanketrun-gha-plan` | pull requests | `ReadOnlyAccess`, plus the state bucket for the lock file |
+| `blanketrun-gha-apply` | `main` (and, when `ci_apply_environment` is set, that GitHub Environment) | See above |
+| `blanketrun-gha-deploy-web` | `main` | `amplify:ListApps`, and `CreateDeployment`, `StartDeployment` and `GetJob` on the web app's `main` branch only |
+
+All three use GitHub OIDC; there are no stored AWS keys. `deploy-web.yml`
+switches to the deploy role once the repository variable
+`DEPLOY_WEB_ROLE_ARN` is set (after the apply that creates the role); until
+then it keeps using the apply role.
+
+To require a person to approve every apply:
+
+1. In GitHub, create an Environment (for example `production`) with required
+   reviewers, limited to the `main` branch.
+2. In a PR, set `ci_apply_environment = "production"`. The apply role then
+   trusts both `main` and that Environment.
+3. In a later PR, add `environment: production` to the `apply` job in
+   `infra.yml`, and remove the plain branch subject from the trust.
+
+`ReadOnlyAccess` on the plan role can read table items and the `bff` client
+secret (from the Lambda configuration and the state). Anyone who can push a
+branch can run a plan, so keep repository write access to trusted people.
 
 ## Security notes
 
@@ -115,8 +147,11 @@ role managing IAM, and branch protection on `main` is the real control.
 | Cognito Essentials | $0 | Free up to 10,000 monthly active users |
 | ACM | $0 | Public certificates are free |
 
-No NAT gateway, no VPC, no Secrets Manager, no SNS. SNS isn't justified yet
-because alerts are optional (`ALERT_TOPIC_ARN` is unset). Prices change, so
+| CloudWatch alarms | ~$0.50 | Five standard alarms (three function error alarms, the dead-letter queue, publisher lag) |
+| SNS, SQS | ~$0 | A few alert emails; the dead-letter queue is normally empty |
+| AppSync Events | ~$0–1 | $1.00 per million publishes and per million connection-minutes beyond the free tier |
+
+No NAT gateway, no VPC, no Secrets Manager. Prices change, so
 check them on the AWS pricing pages before relying on these figures.
 
 ## Deployment order
@@ -138,7 +173,14 @@ check them on the AWS pricing pages before relying on these figures.
    change to switch on real sign-in. Leave them unset until step 5 is done:
    the session cookie is `SameSite=Strict` and only works on the API's own
    subdomain, not the `execute-api` address.
-7. Later, in its own PR: `ci_apply_least_privilege = true`.
+7. Subscribe to alerts: in the SNS console (ap-south-1), open the
+   `blanketrun-ops-alerts` topic (output `ops_alerts_topic_arn`), create an
+   email subscription and confirm it from the email. Until then cold-wave
+   alerts and alarms go nowhere.
+8. Set the repository variable `DEPLOY_WEB_ROLE_ARN` to the
+   `blanketrun-gha-deploy-web` ARN (output `gha_role_arns`), then re-run
+   `deploy-web` to check it.
+9. Later, in its own PR: `ci_apply_least_privilege = true`.
 
 Manual steps outside Terraform: the Cloudflare DNS records, the first admin,
 and (for more than about 50 emails a day) moving Cognito email to SES.
