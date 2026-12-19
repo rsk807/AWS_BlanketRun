@@ -19,8 +19,11 @@
         "@aws-sdk/client-cognito-identity-provider": "^3.940.0",
         "@aws-sdk/client-dynamodb": "^3.940.0",
         "@aws-sdk/client-sns": "^3.940.0",
+        "@aws-sdk/credential-provider-node": "^3.972.102",
         "@aws-sdk/lib-dynamodb": "^3.940.0",
         "@blanketrun/domain": "workspace:*",
+        "@smithy/hash-node": "^4.5.2",
+        "@smithy/signature-v4": "^5.7.6",
       },
       "devDependencies": {
         "@blanketrun/typescript-config": "workspace:*",
@@ -334,6 +337,8 @@
     "@smithy/credential-provider-imds": ["@smithy/credential-provider-imds@4.6.0", "", { "dependencies": { "@smithy/core": "^3.42.0", "@smithy/types": "^4.21.0", "tslib": "^2.6.2" } }, "sha512-cqIzl6UkKl2O/KvGhO0Ebgq72POAsYp6n65n5Zh2CtCCcCaMsaG0D8f58j0uI/M7YlYn9Lplc6e/jtQzCc/bOA=="],
 
     "@smithy/fetch-http-handler": ["@smithy/fetch-http-handler@5.8.1", "", { "dependencies": { "@smithy/core": "^3.39.0", "@smithy/types": "^4.20.0", "tslib": "^2.6.2" } }, "sha512-h8BdMUrUBhMhMaeK7QqAdINRZezCGuYOCpcOZZ1ewxbHST9rdTd09xwNpvLTYfzDRehxQiReK4SKbdYZxBA+ew=="],
+
+    "@smithy/hash-node": ["@smithy/hash-node@4.5.2", "", { "dependencies": { "@smithy/core": "^3.33.2", "tslib": "^2.6.2" } }, "sha512-OcD8fGClTkP0BWHVEAgUp1RZyCw8cKfqTPQ+DgrSF5jvR8zKkw2Aud79L4G/1Fu3QKLcsHExxRIPQCcKx7+xkg=="],
 
     "@smithy/node-http-handler": ["@smithy/node-http-handler@4.14.2", "", { "dependencies": { "@smithy/core": "^3.39.0", "@smithy/types": "^4.20.0", "tslib": "^2.6.2" } }, "sha512-i1uORV1v3qBqP43ayRKzIdm1q5x14tf8N4Dd06/QUX1Szm6VxHMrTsu20X5E63UFsaNZCRjI4SXG0jDmqYa+3w=="],
 

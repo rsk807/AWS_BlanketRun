@@ -264,7 +264,9 @@ describe("reservation history", () => {
     expect(items[0]!.Update!.ConditionExpression).toBe("available >= :q");
     expect(items[1]!.Put!.ConditionExpression).toBe("attribute_not_exists(pk)");
     expect(items[2]!.Update!.UpdateExpression).toBe("ADD inbound_BLANKET :q");
-    expect(items[3]!.Update!.ConditionExpression).toBe("freeSlots >= :n");
+    expect(items[3]!.Update!.ConditionExpression).toBe(
+      "freeSlots >= :n AND (attribute_not_exists(#st) OR #st = :available)",
+    );
     expect(items.at(-2)!.Put!.Item).toMatchObject({ type: "MOVEMENT", kind: "RESERVED", quantity: 12 });
     expect(items.at(-1)!.Put!.Item).toMatchObject({ type: "AUDIT", action: "reservation.reserved" });
   });

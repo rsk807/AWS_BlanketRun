@@ -71,7 +71,7 @@ describe("concurrent claims", () => {
     const r = (await getReservation(doc, T, "h1"))!;
     const later = NOW + 16 * 60_000; // past the 15-minute hold
     const expired = await findExpiredHolds(doc, T, later);
-    expect(expired.map((x) => x.requestId)).toEqual(["h1"]);
+    expect(expired.holds.map((x) => x.requestId)).toEqual(["h1"]);
     const outcomes = await Promise.all([
       release(doc, T, r, "CANCELLED", later),
       release(doc, T, r, "EXPIRED", later),
@@ -81,7 +81,7 @@ describe("concurrent claims", () => {
     const line = fake.get("CENTRE#harbor", "ITEM#THERMAL_BLANKET")!;
     expect(line).toMatchObject({ available: 10, held: 0 });
     expect(fake.get("SHELTER#pinecrest", "PROFILE")!.inbound_BLANKET).toBe(0);
-    expect(await findExpiredHolds(doc, T, later)).toHaveLength(0);
+    expect((await findExpiredHolds(doc, T, later)).holds).toHaveLength(0);
   });
 
   test("a hold cannot be collected after it expires, and cannot expire after collection", async () => {

@@ -1,15 +1,15 @@
-import { GetCommand, QueryCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   HOLD_MINUTES,
-  handoverCodeMatches,
   slotsFor,
   supplyItemFor,
   validateClaim,
   type ClaimRequest,
   type Reservation,
 } from "@blanketrun/domain";
-import { createHash } from "node:crypto";
 
+import { clearPinFailures, hashPin, pinLockedUntil, recordPinFailure, verifyPin } from "../security/pin";
+import { cancellationCodes } from "../store/lease-lock";
 import { auditItem, movementItem, type MovementKind } from "../store/records";
 import { HELD_INDEX_PK, keys } from "../store/types";
 
@@ -19,14 +19,22 @@ import type { Doc } from "../store/dynamo";
  * Reservation writes. Every change to stock is a single TransactWriteItems
  * call whose conditions make it all-or-nothing:
  *
- *   claim    stock.available >= q  AND  reservation does not exist  AND  shelter exists
- *            (AND vehicle.freeSlots >= slots when a vehicle is named)
- *   release  reservation.status = HELD (AND expiresAt <= now for expiry)
- *   collect  reservation.status = HELD AND expiresAt > now
- *   deliver  reservation.status = COLLECTED, after the shelter PIN matches
+ *   claim    stock.available >= q  AND  reservation does not exist  AND  shelter exists (and is active)
+ *            (AND vehicle.freeSlots >= slots AND vehicle available, when a vehicle is named)
+ *   release  reservation.status = HELD AND quantity = q (AND expiresAt <= now for expiry)
+ *   collect  reservation.status = HELD AND quantity = q AND expiresAt > now
+ *   deliver  reservation.status = COLLECTED AND quantity = q, after the shelter PIN matches
  *
  * Because each release is conditional on status = HELD, a hold returns its
- * stock exactly once even if the sweeper and a cancellation race.
+ * stock exactly once even if the sweeper and a cancellation race. The
+ * `quantity = q` condition matters too: the sweeper reads holds from an
+ * eventually consistent index, and a confirmed route change can reduce a hold
+ * in between. Without it, a release would return the old, larger quantity and
+ * create stock that does not exist. On that condition failing, the hold is
+ * re-read (strongly consistent) and the release retried with the real quantity.
+ *
+ * These writes need no lock: the conditions hold under any concurrency, and a
+ * lock would only serialise unrelated centres.
  */
 
 type TransactItems = NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]>;
@@ -34,20 +42,10 @@ type TransactItems = NonNullable<ConstructorParameters<typeof TransactWriteComma
 export type ClaimResponse =
   | { status: 201; reservation: Reservation }
   | { status: 200; reservation: Reservation; duplicate: true }
-  | { status: 409; error: "INSUFFICIENT_STOCK" | "VEHICLE_FULL" | "REQUEST_ID_IN_USE" }
+  | { status: 409; error: "INSUFFICIENT_STOCK" | "VEHICLE_UNAVAILABLE" | "REQUEST_ID_IN_USE" | "BUSY_RETRY" }
   | { status: 400; error: string };
 
 export const vehicleKey = (id: string) => ({ pk: `VEHICLE#${id}`, sk: "PROFILE" });
-
-export function pinHash(shelterId: string, pin: string) {
-  return createHash("sha256").update(`${shelterId}:${pin.trim()}`).digest("hex");
-}
-
-function cancellationCodes(err: unknown): (string | undefined)[] | null {
-  if ((err as Error)?.name !== "TransactionCanceledException") return null;
-  const reasons = (err as { CancellationReasons?: { Code?: string }[] }).CancellationReasons ?? [];
-  return reasons.map((r) => r.Code);
-}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -116,8 +114,11 @@ export function buildClaimTransaction(table: string, req: ClaimRequest, nowMs: n
         TableName: table,
         Key: keys.shelter(req.shelterId),
         UpdateExpression: supply ? `ADD inbound_${supply} :q` : "SET lastAllocationAt = :now",
-        ConditionExpression: "attribute_exists(pk)",
-        ExpressionAttributeValues: supply ? { ":q": req.quantity } : { ":now": new Date(nowMs).toISOString() },
+        // Closed shelters take no new deliveries. Older profiles have no `active` attribute and are open.
+        ConditionExpression: "attribute_exists(pk) AND (attribute_not_exists(active) OR active = :open)",
+        ExpressionAttributeValues: supply
+          ? { ":q": req.quantity, ":open": true }
+          : { ":now": new Date(nowMs).toISOString(), ":open": true },
       },
     },
   ];
@@ -127,8 +128,9 @@ export function buildClaimTransaction(table: string, req: ClaimRequest, nowMs: n
         TableName: table,
         Key: vehicleKey(req.vehicleId),
         UpdateExpression: "SET freeSlots = freeSlots - :n",
-        ConditionExpression: "freeSlots >= :n",
-        ExpressionAttributeValues: { ":n": slotsFor(req.item, req.quantity) },
+        ConditionExpression: "freeSlots >= :n AND (attribute_not_exists(#st) OR #st = :available)",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: { ":n": slotsFor(req.item, req.quantity), ":available": "AVAILABLE" },
       },
     });
   }
@@ -145,13 +147,38 @@ export function buildClaimTransaction(table: string, req: ClaimRequest, nowMs: n
       Item: { pk: `VOLRES#${req.volunteerId}`, sk: `RES#${req.requestId}`, requestId: req.requestId },
     },
   });
+  // And a van's assignments.
+  if (req.vehicleId) {
+    items.push({
+      Put: {
+        TableName: table,
+        Item: { pk: `VEHRES#${req.vehicleId}`, sk: `RES#${req.requestId}`, requestId: req.requestId },
+      },
+    });
+  }
   items.push(...historyItems(table, req, "RESERVED", req.quantity, req.volunteerId, nowMs));
   return items;
 }
 
+/** Strongly consistent: decisions are made on the current state, never a stale copy. */
 export async function getReservation(doc: Doc, table: string, requestId: string) {
-  const res = await doc.send(new GetCommand({ TableName: table, Key: keys.reservation(requestId) }));
+  const res = await doc.send(
+    new GetCommand({ TableName: table, Key: keys.reservation(requestId), ConsistentRead: true }),
+  );
   return (res.Item as Reservation | undefined) ?? null;
+}
+
+/** Same request id, same content: a retry, not a new claim. */
+function sameClaim(existing: Reservation, req: ClaimRequest) {
+  return (
+    existing.volunteerId === req.volunteerId &&
+    existing.centreId === req.centreId &&
+    existing.item === req.item &&
+    existing.shelterId === req.shelterId &&
+    (existing.vehicleId ?? null) === (req.vehicleId ?? null) &&
+    // A route change may have reduced the hold since; never above what was asked.
+    existing.quantity <= req.quantity
+  );
 }
 
 export async function claim(doc: Doc, table: string, req: ClaimRequest, nowMs: number): Promise<ClaimResponse> {
@@ -173,18 +200,19 @@ export async function claim(doc: Doc, table: string, req: ClaimRequest, nowMs: n
       }
       if (codes[1] === "ConditionalCheckFailed") {
         const existing = await getReservation(doc, table, req.requestId);
-        if (existing && existing.volunteerId === req.volunteerId) {
+        if (existing && sameClaim(existing, req)) {
           return { status: 200, reservation: existing, duplicate: true };
         }
         return { status: 409, error: "REQUEST_ID_IN_USE" };
       }
       if (codes[0] === "ConditionalCheckFailed") return { status: 409, error: "INSUFFICIENT_STOCK" };
-      if (codes[2] === "ConditionalCheckFailed") return { status: 400, error: "Unknown shelter." };
-      if (codes[3] === "ConditionalCheckFailed") return { status: 409, error: "VEHICLE_FULL" };
+      if (codes[2] === "ConditionalCheckFailed") return { status: 400, error: "Unknown or closed shelter." };
+      if (req.vehicleId && codes[3] === "ConditionalCheckFailed") return { status: 409, error: "VEHICLE_UNAVAILABLE" };
       throw err;
     }
   }
-  return { status: 409, error: "INSUFFICIENT_STOCK" };
+  // Still contended after the retries: nothing was written, so the same request id can be retried.
+  return { status: 409, error: "BUSY_RETRY" };
 }
 
 function releaseItems(
@@ -201,11 +229,15 @@ function releaseItems(
         TableName: table,
         Key: keys.reservation(r.requestId),
         UpdateExpression: "SET #s = :to, releasedAt = :now, releaseReason = :reason REMOVE gsi1pk, gsi1sk",
-        ConditionExpression: reason === "EXPIRED" ? "#s = :held AND expiresAt <= :now" : "#s = :held",
+        ConditionExpression:
+          reason === "EXPIRED"
+            ? "#s = :held AND quantity = :qty AND expiresAt <= :now"
+            : "#s = :held AND quantity = :qty",
         ExpressionAttributeNames: { "#s": "status" },
         ExpressionAttributeValues: {
           ":to": reason === "EXPIRED" ? "RELEASED" : "CANCELLED",
           ":held": "HELD",
+          ":qty": r.quantity,
           ":now": nowMs,
           ":reason": reason,
         },
@@ -246,6 +278,40 @@ function releaseItems(
   return items;
 }
 
+/**
+ * Runs a reservation transition built from `r`. If its condition on the
+ * reservation (index 0) fails, the reservation is re-read: when it is still in
+ * a state the transition accepts but its quantity changed, the transition is
+ * retried with the current record; otherwise `false` (already handled).
+ */
+async function transition(
+  doc: Doc,
+  table: string,
+  r: Reservation,
+  build: (current: Reservation) => TransactItems,
+  stillApplies: (current: Reservation) => boolean,
+): Promise<boolean> {
+  let current = r;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await doc.send(new TransactWriteCommand({ TransactItems: build(current) }));
+      return true;
+    } catch (err) {
+      const codes = cancellationCodes(err);
+      if (!codes) throw err;
+      if (codes.includes("TransactionConflict")) {
+        await sleep(50 * 2 ** attempt + Math.random() * 50);
+        continue;
+      }
+      if (codes[0] !== "ConditionalCheckFailed") throw err;
+      const fresh = await getReservation(doc, table, r.requestId);
+      if (!fresh || !stillApplies(fresh) || fresh.quantity === current.quantity) return false;
+      current = fresh;
+    }
+  }
+  return false;
+}
+
 /** Releases one hold. Returns false if it was no longer HELD (already released, collected or cancelled). */
 export async function release(
   doc: Doc,
@@ -255,18 +321,23 @@ export async function release(
   nowMs: number,
   actor = "system:hold-expiry",
 ): Promise<boolean> {
-  try {
-    await doc.send(new TransactWriteCommand({ TransactItems: releaseItems(table, r, reason, nowMs, actor) }));
-    return true;
-  } catch (err) {
-    const codes = cancellationCodes(err);
-    if (codes?.[0] === "ConditionalCheckFailed") return false;
-    throw err;
-  }
+  return transition(
+    doc,
+    table,
+    r,
+    (current) => releaseItems(table, current, reason, nowMs, actor),
+    (fresh) => fresh.status === "HELD" && (reason !== "EXPIRED" || fresh.expiresAt <= nowMs),
+  );
 }
 
-/** Holds whose expiry has passed, oldest first, from the sparse index. */
-export async function findExpiredHolds(doc: Doc, table: string, nowMs: number, limit = 100) {
+/** One page of holds whose expiry has passed, oldest first, from the sparse index. */
+export async function findExpiredHolds(
+  doc: Doc,
+  table: string,
+  nowMs: number,
+  limit = 100,
+  startKey?: Record<string, unknown>,
+): Promise<{ holds: Reservation[]; next?: Record<string, unknown> }> {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
@@ -274,9 +345,10 @@ export async function findExpiredHolds(doc: Doc, table: string, nowMs: number, l
       KeyConditionExpression: "gsi1pk = :pk AND gsi1sk <= :now",
       ExpressionAttributeValues: { ":pk": HELD_INDEX_PK, ":now": new Date(nowMs).toISOString() },
       Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
-  return (res.Items ?? []) as Reservation[];
+  return { holds: (res.Items ?? []) as Reservation[], next: res.LastEvaluatedKey };
 }
 
 export async function collect(
@@ -286,43 +358,49 @@ export async function collect(
   nowMs: number,
   actor: string = r.volunteerId,
 ): Promise<"ok" | "not-held"> {
-  try {
-    await doc.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: table,
-              Key: keys.reservation(r.requestId),
-              UpdateExpression: "SET #s = :collected, collectedAt = :now REMOVE gsi1pk, gsi1sk",
-              ConditionExpression: "#s = :held AND expiresAt > :now",
-              ExpressionAttributeNames: { "#s": "status" },
-              ExpressionAttributeValues: { ":collected": "COLLECTED", ":held": "HELD", ":now": nowMs },
-            },
+  const done = await transition(
+    doc,
+    table,
+    r,
+    (current) => [
+      {
+        Update: {
+          TableName: table,
+          Key: keys.reservation(current.requestId),
+          UpdateExpression: "SET #s = :collected, collectedAt = :now REMOVE gsi1pk, gsi1sk",
+          ConditionExpression: "#s = :held AND quantity = :qty AND expiresAt > :now",
+          ExpressionAttributeNames: { "#s": "status" },
+          ExpressionAttributeValues: {
+            ":collected": "COLLECTED",
+            ":held": "HELD",
+            ":qty": current.quantity,
+            ":now": nowMs,
           },
-          {
-            Update: {
-              TableName: table,
-              Key: keys.stock(r.centreId, r.item),
-              UpdateExpression: "SET held = held - :q, collected = if_not_exists(collected, :zero) + :q",
-              ConditionExpression: "held >= :q",
-              ExpressionAttributeValues: { ":q": r.quantity, ":zero": 0 },
-            },
-          },
-          ...historyItems(table, r, "COLLECTED", r.quantity, actor, nowMs),
-        ],
-      }),
-    );
-    return "ok";
-  } catch (err) {
-    if (cancellationCodes(err)?.[0] === "ConditionalCheckFailed") return "not-held";
-    throw err;
-  }
+        },
+      },
+      {
+        Update: {
+          TableName: table,
+          Key: keys.stock(current.centreId, current.item),
+          UpdateExpression: "SET held = held - :q, collected = if_not_exists(collected, :zero) + :q",
+          ConditionExpression: "held >= :q",
+          ExpressionAttributeValues: { ":q": current.quantity, ":zero": 0 },
+        },
+      },
+      ...historyItems(table, current, "COLLECTED", current.quantity, actor, nowMs),
+    ],
+    (fresh) => fresh.status === "HELD" && fresh.expiresAt > nowMs,
+  );
+  return done ? "ok" : "not-held";
 }
 
+export type DeliverResult = "ok" | "pin-mismatch" | "not-collected" | "no-pin-set" | "pin-locked";
+
 /**
- * Shelter handover. The PIN is checked against the hash stored on the shelter
- * profile (set by a shelter manager); plain PINs are never stored.
+ * Shelter handover. The PIN is checked against the salted scrypt hash stored
+ * on the shelter profile (set by a shelter manager); plain PINs are never
+ * stored or logged. Wrong guesses are limited per caller and per shelter
+ * (security/pin.ts); a locked-out caller is refused before any check.
  */
 export async function deliver(
   doc: Doc,
@@ -331,11 +409,20 @@ export async function deliver(
   givenPin: string,
   nowMs: number,
   actor: string = r.volunteerId,
-): Promise<"ok" | "pin-mismatch" | "not-collected" | "no-pin-set"> {
-  const shelter = await doc.send(new GetCommand({ TableName: table, Key: keys.shelter(r.shelterId) }));
+): Promise<DeliverResult> {
+  if (r.status !== "COLLECTED") return "not-collected";
+  if (await pinLockedUntil(doc, table, r.shelterId, actor, nowMs)) return "pin-locked";
+  const shelter = await doc.send(
+    new GetCommand({ TableName: table, Key: keys.shelter(r.shelterId), ConsistentRead: true }),
+  );
   const expected = shelter.Item?.handoverPinHash;
   if (typeof expected !== "string") return "no-pin-set";
-  if (!handoverCodeMatches(expected, pinHash(r.shelterId, givenPin))) return "pin-mismatch";
+  const check = await verifyPin(expected, r.shelterId, givenPin);
+  if (!check.ok) {
+    return (await recordPinFailure(doc, table, r.shelterId, actor, nowMs)) ? "pin-locked" : "pin-mismatch";
+  }
+  await clearPinFailures(doc, table, r.shelterId, actor);
+  if (check.needsRehash) await upgradePinHash(doc, table, r.shelterId, expected, givenPin);
 
   const supply = supplyItemFor(r.item);
   const items: TransactItems = [
@@ -344,9 +431,14 @@ export async function deliver(
         TableName: table,
         Key: keys.reservation(r.requestId),
         UpdateExpression: "SET #s = :delivered, deliveredAt = :now",
-        ConditionExpression: "#s = :collected",
+        ConditionExpression: "#s = :collected AND quantity = :qty",
         ExpressionAttributeNames: { "#s": "status" },
-        ExpressionAttributeValues: { ":delivered": "DELIVERED", ":collected": "COLLECTED", ":now": nowMs },
+        ExpressionAttributeValues: {
+          ":delivered": "DELIVERED",
+          ":collected": "COLLECTED",
+          ":qty": r.quantity,
+          ":now": nowMs,
+        },
       },
     },
     {
@@ -474,5 +566,25 @@ export async function reduceHeldReservation(
   } catch (err) {
     if (cancellationCodes(err)?.[0] === "ConditionalCheckFailed") return "changed";
     throw err;
+  }
+}
+
+/**
+ * Replaces a legacy or weaker PIN hash after a correct PIN, conditional on the
+ * hash not having changed meanwhile (a manager may have just set a new PIN).
+ */
+async function upgradePinHash(doc: Doc, table: string, shelterId: string, old: string, pin: string) {
+  try {
+    await doc.send(
+      new UpdateCommand({
+        TableName: table,
+        Key: keys.shelter(shelterId),
+        UpdateExpression: "SET handoverPinHash = :h",
+        ConditionExpression: "handoverPinHash = :old",
+        ExpressionAttributeValues: { ":h": await hashPin(pin), ":old": old },
+      }),
+    );
+  } catch (err) {
+    if ((err as Error)?.name !== "ConditionalCheckFailedException") throw err;
   }
 }

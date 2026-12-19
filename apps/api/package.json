@@ -15,8 +15,11 @@
     "@aws-sdk/client-cognito-identity-provider": "^3.940.0",
     "@aws-sdk/client-dynamodb": "^3.940.0",
     "@aws-sdk/client-sns": "^3.940.0",
+    "@aws-sdk/credential-provider-node": "^3.972.102",
     "@aws-sdk/lib-dynamodb": "^3.940.0",
-    "@blanketrun/domain": "workspace:*"
+    "@blanketrun/domain": "workspace:*",
+    "@smithy/hash-node": "^4.5.2",
+    "@smithy/signature-v4": "^5.7.6"
   },
   "devDependencies": {
     "@blanketrun/typescript-config": "workspace:*",

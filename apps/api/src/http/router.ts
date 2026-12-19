@@ -39,11 +39,11 @@ import {
   collect,
   deliver,
   getReservation,
-  pinHash,
   reduceHeldReservation,
   release,
   reservationsForVolunteer,
 } from "../reservations/dynamo-reservations";
+import { hashPin } from "../security/pin";
 import { loadPolicy, savePolicy } from "../store/policy";
 import { listAudit, listMovements, writeAudit } from "../store/records";
 import { keys, type NeedRepo, type ShelterRepo } from "../store/types";
@@ -255,7 +255,7 @@ export async function route(
   if (method === "PUT" && a === "shelters" && isId(b) && c === "pin" && !d) {
     if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("set this shelter's handover PIN");
     if (typeof body.pin !== "string" || !/^\d{4,8}$/.test(body.pin)) return fail(400, "Use a 4–8 digit PIN.");
-    if (!(await deps.shelters.setPinHash(b, pinHash(b, body.pin)))) return fail(404, "Unknown shelter.");
+    if (!(await deps.shelters.setPinHash(b, await hashPin(body.pin)))) return fail(404, "Unknown shelter.");
     await writeAudit(deps.doc, deps.table, {
       actor: caller.sub,
       action: "shelter.pin_set",
@@ -533,6 +533,7 @@ export async function route(
       const result = await deliver(deps.doc, deps.table, r, body.pin, now, caller.sub);
       if (result === "ok") return ok({ status: "DELIVERED" });
       if (result === "pin-mismatch") return fail(403, "The shelter PIN does not match.");
+      if (result === "pin-locked") return fail(429, "Too many wrong PINs. Try again in 15 minutes.");
       if (result === "no-pin-set") return fail(409, "This shelter has not set a handover PIN.");
       return fail(409, "This reservation is not out for delivery.");
     }
