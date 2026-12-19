@@ -6,6 +6,7 @@ import {
   FlaskConical,
   Home,
   LayoutDashboard,
+  LogIn,
   Map as MapIcon,
   Menu,
   Moon,
@@ -13,6 +14,7 @@ import {
   Sparkles,
   Sun,
   Truck,
+  UserPlus,
   X,
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
@@ -88,6 +90,19 @@ function OpenVillageButton({ compact = false }: { compact?: boolean }) {
       ) : (
         "Open 3D Village"
       )}
+    </Link>
+  );
+}
+
+/** The way into the sign-in screens. A quiet text link, never a second button. */
+function SignInLink() {
+  return (
+    <Link
+      to="/login"
+      data-tour="sign-in"
+      className="tap inline-flex h-9 items-center rounded-md px-2.5 text-[14px] font-medium text-ink-2 transition-colors hover:bg-sunken hover:text-ink"
+    >
+      Sign in
     </Link>
   );
 }
@@ -243,6 +258,17 @@ function MobileDrawer({ pathname, onClose }: { pathname: string; onClose: () => 
           <NavLinks pathname={pathname} onNavigate={onClose} />
         </nav>
         <div className="mt-4 space-y-0.5 border-t border-line pt-3">
+          <p className="eyebrow px-2.5 pb-1">Account</p>
+          <Link to="/login" onClick={onClose} className={tourButton}>
+            <LogIn className="size-4 shrink-0 text-ink-3" aria-hidden />
+            Sign in
+          </Link>
+          <Link to="/login" search={{ screen: "request" }} onClick={onClose} className={tourButton}>
+            <UserPlus className="size-4 shrink-0 text-ink-3" aria-hidden />
+            Request access as a volunteer
+          </Link>
+        </div>
+        <div className="mt-4 space-y-0.5 border-t border-line pt-3">
           <p className="eyebrow px-2.5 pb-1">Help</p>
           {pageTour && (
             <button
@@ -377,6 +403,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="ml-auto flex items-center gap-1.5">
             <HelpMenu />
             <ThemeToggle />
+            <SignInLink />
             <span className="mx-1 h-5 w-px bg-line" aria-hidden />
             <OpenVillageButton />
           </div>

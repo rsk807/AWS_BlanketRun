@@ -42,6 +42,9 @@ export type AuthResult =
  *   account (no account enumeration).
  * - confirmPasswordReset: `code-sent` once the new password is set (the
  *   screen returns to sign in with a confirmation), or `error`.
+ * - requestAccess: `code-sent` whether or not the email is known (a volunteer
+ *   asks for an account; nothing is created until a coordinator approves), or
+ *   `error` for input the service rejects.
  * - Network failures may throw; the screens show a generic retry message.
  */
 export interface AuthAdapter {
@@ -56,6 +59,7 @@ export interface AuthAdapter {
   }): Promise<AuthResult>;
   requestPasswordReset(email: string): Promise<AuthResult>;
   confirmPasswordReset(email: string, code: string, newPassword: string): Promise<AuthResult>;
+  requestAccess(input: { name: string; email: string; note: string }): Promise<AuthResult>;
   signOut(): Promise<void>;
 }
 
@@ -70,5 +74,6 @@ export const previewAuthAdapter: AuthAdapter = {
   respondToChallenge: preview,
   requestPasswordReset: preview,
   confirmPasswordReset: preview,
+  requestAccess: preview,
   signOut: async () => {},
 };

@@ -24,7 +24,7 @@ bun run --filter @blanketrun/web test    # store and routing tests
 | `/volunteer` | Volunteers & dispatch | Reserve stock, collect, hand over with the shelter PIN, notices, printable manifest |
 | `/concurrency` | Concurrency lab | Step-by-step model of two volunteers claiming the same stock |
 | `/activity` | Activity | Session log with filters |
-| `/login` | Sign-in preview | Design preview only. Sign-in is **off**: nothing is sent, nothing redirects here, it is not in the navigation or the sitemap, and it is `noindex`. See [Sign-in preview](#sign-in-preview) |
+| `/login` | Sign-in preview | Design preview only. Sign-in is **off**: nothing is sent and nothing redirects here. The top bar's **Sign in** link and the mobile menu's **Account** section open it; it is not in the sitemap and it is `noindex`. See [Sign-in preview](#sign-in-preview) |
 
 The map and the 3D village share one selection. Pick a shelter in either and
 use **Show in 3D village** or **Geographic map**: the other view opens on the
@@ -174,10 +174,17 @@ tiles and the public OSRM demo server.
 
 Sign-in is **off** (`AUTH_ENABLED = false` in `src/lib/auth-mode.ts`). `/login`
 previews every screen of the intended Cognito flow, chosen with the preview
-**Screen** select: sign in, forgotten password, reset code, invitation, set
-password, MFA code, MFA setup, pending approval, **Session expired** and
-**Access denied**. `/login?reason=expired` and `/login?reason=denied` open the
-last two directly (where an app would redirect).
+**Screen** select: sign in, request access, forgotten password, reset code,
+invitation, set password, MFA code, MFA setup, pending approval, **Session
+expired** and **Access denied**. `/login?reason=expired` and
+`/login?reason=denied` open the last two directly (where an app would
+redirect), and `/login?screen=request` opens the access request.
+
+There is no self sign-up (the pool is invitation-only). **Request access** is
+the volunteer's way in: name, email and an optional note, sent through
+`requestAccess` to the public `POST /auth/access-request`, which records a
+pending request for a coordinator to approve and always answers the same way.
+The screen then shows pending approval.
 
 The screens talk only to an `AuthAdapter` (`src/lib/auth-adapter.ts`), which
 `authAdapter()` in `auth-mode.ts` returns. This build returns

@@ -23,6 +23,7 @@ describe("auth adapter", () => {
         await a.signIn("a@b.co", "winter2026"),
         await a.requestPasswordReset("a@b.co"),
         await a.confirmPasswordReset("a@b.co", "123456", "winter2026"),
+        await a.requestAccess({ name: "Asha Rao", email: "a@b.co", note: "Weekend driving" }),
         await a.respondToChallenge({ session: "s", challenge: "SOFTWARE_TOKEN_MFA", email: "a@b.co", code: "123456" }),
       ])
         expect(r).toEqual({ kind: "preview", message: PREVIEW_MESSAGE });
