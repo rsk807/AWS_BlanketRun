@@ -49,3 +49,32 @@ output "web_dns_records" {
     site                   = [for s in aws_amplify_domain_association.web.sub_domain : s.dns_record]
   }
 }
+
+output "api_endpoint" {
+  description = "Default HTTP API URL. Sign-in needs the custom domain (api_domain.tf), not this."
+  value       = aws_apigatewayv2_api.main.api_endpoint
+}
+
+output "cognito_bff_client_id" {
+  value = aws_cognito_user_pool_client.bff.id
+}
+
+output "api_function_names" {
+  value = { for k, f in aws_lambda_function.api : k => f.function_name }
+}
+
+# Add these in Cloudflare (DNS only, grey cloud) when api_domain_phase is used.
+output "api_dns_records" {
+  value = {
+    certificate_validation = [for o in try(aws_acm_certificate.api[0].domain_validation_options, []) : {
+      name  = o.resource_record_name
+      type  = o.resource_record_type
+      value = o.resource_record_value
+    }]
+    api = local.api_domain_on ? {
+      name  = local.api_domain
+      type  = "CNAME"
+      value = aws_apigatewayv2_domain_name.api[0].domain_name_configuration[0].target_domain_name
+    } : null
+  }
+}
