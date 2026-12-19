@@ -1,16 +1,4 @@
-import {
-  Clock3,
-  Home,
-  Map as MapIcon,
-  Moon,
-  Pause,
-  Play,
-  RotateCcw,
-  Snowflake,
-  Sun,
-  Sunset,
-  Warehouse,
-} from "lucide-react";
+import { Clock3, Moon, Pause, Play, RotateCcw, Snowflake, Sun, Sunset } from "lucide-react";
 
 import { dominantState } from "@/components/scene/lighting-presets";
 import { LiveClock } from "@/components/ui/local-time";
@@ -18,7 +6,6 @@ import { useLocalHours } from "@/lib/local-clock";
 import { cn } from "@/lib/utils";
 import { useVillageStore, type LightingMode, type SnowIntensity } from "@/store/village-store";
 
-import type { CameraPreset } from "@/types/domain";
 import type { ComponentType, ReactNode } from "react";
 
 type Icon = ComponentType<{ className?: string }>;
@@ -26,19 +13,16 @@ type Icon = ComponentType<{ className?: string }>;
 interface Option<T extends string> {
   id: T;
   label: string;
+  /** Visible text on phones, where the full label doesn't fit. The full label stays the accessible name. */
+  short?: string;
   icon?: Icon;
 }
 
-const CAMERA_PRESETS: Option<CameraPreset>[] = [
-  { id: "overview", label: "Overview", icon: MapIcon },
-  { id: "centres", label: "Centres", icon: Warehouse },
-  { id: "shelters", label: "Shelters", icon: Home },
-];
-
 const SNOW_OPTIONS: Option<SnowIntensity>[] = [
+  { id: "forecast", label: "Forecast" },
   { id: "off", label: "Off" },
-  { id: "subtle", label: "Light" },
-  { id: "steady", label: "Heavy" },
+  { id: "subtle", label: "Light (decorative)", short: "Light" },
+  { id: "steady", label: "Heavy (decorative)", short: "Heavy" },
 ];
 
 const LIGHTING_OPTIONS: Option<LightingMode>[] = [
@@ -51,7 +35,7 @@ const LIGHTING_OPTIONS: Option<LightingMode>[] = [
 const STATE_LABEL = { day: "Day", sunset: "Sunset", dusk: "Dusk", night: "Night" } as const;
 
 const buttonBase =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[12.5px] font-semibold transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60";
+  "tap inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md text-[12.5px] font-semibold transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60";
 
 /** Where an icon option shows its text label (text-only options always do). */
 type LabelMode = "always" | "from-sm" | "never";
@@ -63,7 +47,7 @@ const LABEL_CLASS: Record<LabelMode, string> = {
 };
 
 const WIDTH_CLASS: Record<LabelMode, string> = {
-  always: "px-2.5",
+  always: "px-2 sm:px-2.5",
   "from-sm": "w-8 sm:w-auto sm:px-2.5",
   never: "w-8",
 };
@@ -86,7 +70,7 @@ function Segment<T extends string>({
   return (
     <div role="group" aria-label={label} className="flex shrink-0 items-center gap-0.5">
       {leading}
-      {options.map(({ id, label: optionLabel, icon: OptionIcon }) => {
+      {options.map(({ id, label: optionLabel, short, icon: OptionIcon }) => {
         const active = value === id;
         const mode: LabelMode = OptionIcon ? labels : "always";
         return (
@@ -95,6 +79,7 @@ function Segment<T extends string>({
             type="button"
             aria-pressed={active}
             title={optionLabel}
+            aria-label={short ? optionLabel : undefined}
             onClick={() => onChange(id)}
             className={cn(
               buttonBase,
@@ -105,7 +90,14 @@ function Segment<T extends string>({
             )}
           >
             {OptionIcon && <OptionIcon className="size-[15px]" />}
-            <span className={LABEL_CLASS[mode]}>{optionLabel}</span>
+            {short ? (
+              <>
+                <span className="sm:hidden">{short}</span>
+                <span className="hidden sm:inline">{optionLabel}</span>
+              </>
+            ) : (
+              <span className={LABEL_CLASS[mode]}>{optionLabel}</span>
+            )}
           </button>
         );
       })}
@@ -124,7 +116,8 @@ function TimeReadout() {
   const auto = mode === "auto";
   const state = auto ? (hours === null ? null : STATE_LABEL[dominantState(hours)]) : STATE_LABEL[mode];
   return (
-    <span className="ml-1 flex flex-col pr-1.5 leading-none" title="Your local time">
+    // Gives way on the narrowest phones so the lighting and playback buttons fit.
+    <span className="ml-1 hidden flex-col pr-1.5 leading-none min-[400px]:flex" title="Your local time">
       <LiveClock className="num text-[12.5px] font-bold text-white" />
       <span
         className={cn(
@@ -169,10 +162,8 @@ function SimulationControls() {
 }
 
 export function SceneControls({ className }: { className?: string }) {
-  const cameraPreset = useVillageStore((s) => s.cameraPreset);
   const snowIntensity = useVillageStore((s) => s.snowIntensity);
   const lightingMode = useVillageStore((s) => s.lightingMode);
-  const setCameraPreset = useVillageStore((s) => s.setCameraPreset);
   const setSnowIntensity = useVillageStore((s) => s.setSnowIntensity);
   const setLightingMode = useVillageStore((s) => s.setLightingMode);
 
@@ -180,17 +171,10 @@ export function SceneControls({ className }: { className?: string }) {
     <div className={cn("flex max-w-full flex-wrap items-center gap-2", className)}>
       <div data-hud-panel className="glass pointer-events-auto flex items-center rounded-xl p-1">
         <Segment
-          label="Camera view"
-          options={CAMERA_PRESETS}
-          value={cameraPreset}
-          onChange={setCameraPreset}
-          labels="from-sm"
-        />
-      </div>
-      <div data-hud-panel className="glass pointer-events-auto flex items-center rounded-xl p-1">
-        <Segment
           label="Snowfall"
-          leading={<Snowflake className="mx-1.5 size-[15px] shrink-0 text-sky-200/80" aria-hidden />}
+          leading={
+            <Snowflake className="mx-1.5 hidden size-[15px] shrink-0 text-sky-200/80 min-[380px]:block" aria-hidden />
+          }
           options={SNOW_OPTIONS}
           value={snowIntensity}
           onChange={setSnowIntensity}

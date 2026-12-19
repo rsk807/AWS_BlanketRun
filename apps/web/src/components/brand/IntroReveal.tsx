@@ -1,6 +1,7 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, type CSSProperties } from "react";
 
+import { normalizePath } from "@/lib/site";
 import { useVillageStore } from "@/store/village-store";
 
 import { BRAND, INTRO_SEEN_KEY } from "./brand-assets";
@@ -44,7 +45,7 @@ const FLAKES = Array.from({ length: 72 }, (_, i) => {
  */
 export function IntroReveal() {
   const [phase, setPhase] = useState<"showing" | "leaving" | "done">("showing");
-  const isVillage = useRouterState({ select: (s) => s.location.pathname === "/" });
+  const isVillage = useRouterState({ select: (s) => normalizePath(s.location.pathname) === "/village" });
   const sceneReady = useVillageStore((s) => s.sceneReady);
   const [mode, setMode] = useState<Mode | null>(null);
   const [minElapsed, setMinElapsed] = useState(false);
@@ -133,6 +134,9 @@ export function IntroReveal() {
             alt=""
             decoding="async"
             fetchPriority="high"
+            // Same CORS mode as the mask-image request below, so the browser
+            // fetches the emblem once instead of twice.
+            crossOrigin="anonymous"
           />
           {/* Icy light sweep, masked to the artwork so only the logo catches it */}
           <span

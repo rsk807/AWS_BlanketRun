@@ -26,11 +26,8 @@ export function VillageLoadingFallback({ error, onRetry }: { error?: string | nu
                 Try again
               </button>
             )}
-            <Link
-              to="/operations"
-              className="rounded-md px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-white/[0.05]"
-            >
-              Open operations
+            <Link to="/map" className="rounded-md px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-white/[0.05]">
+              Open the geographic map
             </Link>
           </div>
         </div>

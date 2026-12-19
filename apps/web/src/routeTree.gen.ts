@@ -10,8 +10,13 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as ConcurrencyRouteImport } from './routes/concurrency'
-import { Route as OperationsRouteImport } from './routes/operations'
+import { Route as InventoryRouteImport } from './routes/inventory'
+import { Route as MapRouteImport } from './routes/map'
+import { Route as NotFoundRouteImport } from './routes/not-found'
+import { Route as SheltersRouteImport } from './routes/shelters'
+import { Route as VillageRouteImport } from './routes/village'
 import { Route as VolunteerRouteImport } from './routes/volunteer'
 
 const IndexRoute = IndexRouteImport.update({
@@ -19,14 +24,39 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ActivityRoute = ActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConcurrencyRoute = ConcurrencyRouteImport.update({
   id: '/concurrency',
   path: '/concurrency',
   getParentRoute: () => rootRouteImport,
 } as any)
-const OperationsRoute = OperationsRouteImport.update({
-  id: '/operations',
-  path: '/operations',
+const InventoryRoute = InventoryRouteImport.update({
+  id: '/inventory',
+  path: '/inventory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MapRoute = MapRouteImport.update({
+  id: '/map',
+  path: '/map',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const NotFoundRoute = NotFoundRouteImport.update({
+  id: '/not-found',
+  path: '/not-found',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SheltersRoute = SheltersRouteImport.update({
+  id: '/shelters',
+  path: '/shelters',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VillageRoute = VillageRouteImport.update({
+  id: '/village',
+  path: '/village',
   getParentRoute: () => rootRouteImport,
 } as any)
 const VolunteerRoute = VolunteerRouteImport.update({
@@ -37,35 +67,83 @@ const VolunteerRoute = VolunteerRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/concurrency': typeof ConcurrencyRoute
-  '/operations': typeof OperationsRoute
+  '/inventory': typeof InventoryRoute
+  '/map': typeof MapRoute
+  '/not-found': typeof NotFoundRoute
+  '/shelters': typeof SheltersRoute
+  '/village': typeof VillageRoute
   '/volunteer': typeof VolunteerRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/concurrency': typeof ConcurrencyRoute
-  '/operations': typeof OperationsRoute
+  '/inventory': typeof InventoryRoute
+  '/map': typeof MapRoute
+  '/not-found': typeof NotFoundRoute
+  '/shelters': typeof SheltersRoute
+  '/village': typeof VillageRoute
   '/volunteer': typeof VolunteerRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/concurrency': typeof ConcurrencyRoute
-  '/operations': typeof OperationsRoute
+  '/inventory': typeof InventoryRoute
+  '/map': typeof MapRoute
+  '/not-found': typeof NotFoundRoute
+  '/shelters': typeof SheltersRoute
+  '/village': typeof VillageRoute
   '/volunteer': typeof VolunteerRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/concurrency' | '/operations' | '/volunteer'
+  fullPaths:
+    | '/'
+    | '/activity'
+    | '/concurrency'
+    | '/inventory'
+    | '/map'
+    | '/not-found'
+    | '/shelters'
+    | '/village'
+    | '/volunteer'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/concurrency' | '/operations' | '/volunteer'
-  id: '__root__' | '/' | '/concurrency' | '/operations' | '/volunteer'
+  to:
+    | '/'
+    | '/activity'
+    | '/concurrency'
+    | '/inventory'
+    | '/map'
+    | '/not-found'
+    | '/shelters'
+    | '/village'
+    | '/volunteer'
+  id:
+    | '__root__'
+    | '/'
+    | '/activity'
+    | '/concurrency'
+    | '/inventory'
+    | '/map'
+    | '/not-found'
+    | '/shelters'
+    | '/village'
+    | '/volunteer'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ActivityRoute: typeof ActivityRoute
   ConcurrencyRoute: typeof ConcurrencyRoute
-  OperationsRoute: typeof OperationsRoute
+  InventoryRoute: typeof InventoryRoute
+  MapRoute: typeof MapRoute
+  NotFoundRoute: typeof NotFoundRoute
+  SheltersRoute: typeof SheltersRoute
+  VillageRoute: typeof VillageRoute
   VolunteerRoute: typeof VolunteerRoute
 }
 
@@ -78,6 +156,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/activity': {
+      id: '/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof ActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/concurrency': {
       id: '/concurrency'
       path: '/concurrency'
@@ -85,11 +170,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ConcurrencyRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/operations': {
-      id: '/operations'
-      path: '/operations'
-      fullPath: '/operations'
-      preLoaderRoute: typeof OperationsRouteImport
+    '/inventory': {
+      id: '/inventory'
+      path: '/inventory'
+      fullPath: '/inventory'
+      preLoaderRoute: typeof InventoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/map': {
+      id: '/map'
+      path: '/map'
+      fullPath: '/map'
+      preLoaderRoute: typeof MapRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/not-found': {
+      id: '/not-found'
+      path: '/not-found'
+      fullPath: '/not-found'
+      preLoaderRoute: typeof NotFoundRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/shelters': {
+      id: '/shelters'
+      path: '/shelters'
+      fullPath: '/shelters'
+      preLoaderRoute: typeof SheltersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/village': {
+      id: '/village'
+      path: '/village'
+      fullPath: '/village'
+      preLoaderRoute: typeof VillageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/volunteer': {
@@ -104,8 +217,13 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ActivityRoute: ActivityRoute,
   ConcurrencyRoute: ConcurrencyRoute,
-  OperationsRoute: OperationsRoute,
+  InventoryRoute: InventoryRoute,
+  MapRoute: MapRoute,
+  NotFoundRoute: NotFoundRoute,
+  SheltersRoute: SheltersRoute,
+  VillageRoute: VillageRoute,
   VolunteerRoute: VolunteerRoute,
 }
 export const routeTree = rootRouteImport

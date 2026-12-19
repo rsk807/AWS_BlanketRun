@@ -1,3 +1,5 @@
+import type { LatLng } from "@blanketrun/domain";
+
 export type Coordinates3D = [number, number, number];
 
 export type ItemType = "THERMAL_BLANKET" | "WINTER_COAT" | "SLEEPING_BAG";
@@ -11,8 +13,14 @@ export type VolunteerStatus = "IDLE" | "ASSIGNED" | "EN_ROUTE_PICKUP" | "DELIVER
 export interface InventoryItem {
   itemType: ItemType;
   label: string;
+  /** Free to claim. */
   availableQty: number;
+  /** Held by active reservations, not yet collected. */
   reservedQty: number;
+  /** Collected by a volunteer and on the road. */
+  collectedQty: number;
+  /** Handed over at shelters this session. */
+  deliveredQty: number;
   version: number;
 }
 
@@ -21,6 +29,8 @@ export interface DonationCentre {
   name: string;
   district: string;
   coordinates: Coordinates3D;
+  /** Geographic position (sample locations in the demo dataset). Null if unknown. */
+  geo: LatLng | null;
   rotationY?: number;
   inventory: InventoryItem[];
   status: "ONLINE" | "LOW_STOCK";
@@ -40,9 +50,28 @@ export interface Shelter {
   district: string;
   coordinates: Coordinates3D;
   rotationY?: number;
+  geo: LatLng | null;
   occupancy: number;
   capacity: number;
+  /** Blankets and jackets the shelter already holds (last verified count). */
+  stock: { BLANKET: number; JACKET: number };
+  /** Sample data: minutes before page load the stock was last counted. */
+  stockVerifiedMinutesAgo?: number;
+  /** Epoch ms of a count made while the page is open. */
+  stockVerifiedAt?: number;
+  /**
+   * Approved requests. Blanket and jacket rows are derived from the cold-wave
+   * need record once the shelter decides; other items are entered directly.
+   */
   demands: ShelterDemand[];
+  /** Derived from tonight's forecast and the need record (absent without a forecast). */
+  demandSignal?: {
+    urgency: "NORMAL" | "ELEVATED" | "HIGH" | "CRITICAL";
+    nightMinC: number;
+    bandLabel: string;
+    /** Recommended additional units nothing covers yet (suggestion minus inbound). */
+    uncovered: { BLANKET: number; JACKET: number };
+  };
 }
 
 export interface Volunteer {
@@ -60,8 +89,17 @@ export interface Volunteer {
   stationedAtShelterId?: string;
 }
 
+export interface Vehicle {
+  id: string;
+  label: string;
+  kind: "Cargo van" | "Hatchback";
+  /** Cargo slots: a folded blanket or jacket takes 1, a sleeping bag 2. */
+  capacitySlots: number;
+}
+
 export interface Delivery {
   id: string;
+  vehicleId: string;
   vehicleLabel: string;
   volunteerId: string;
   volunteerName: string;
@@ -98,8 +136,26 @@ export interface ShelterStaff {
   coatColor: string;
 }
 
+export type GarmentSize = "ADULT" | "CHILD" | "MIXED";
+
+/**
+ * Donations waiting at a centre's intake table. Nothing here is available
+ * stock until it passes the checks; rejected items never enter inventory.
+ */
+export interface IntakeBatch {
+  id: string;
+  centreId: string;
+  /** Anonymous reference only. No donor personal details are stored. */
+  donorRef: string;
+  itemType: ItemType;
+  quantity: number;
+  receivedMinutesAgo: number;
+  status: "PENDING" | "PROCESSED";
+  result?: { accepted: number; rejected: number; size: GarmentSize; reasons: string[]; processedAt: number };
+}
+
 export type EntityKind = "centre" | "shelter" | "delivery" | "volunteer";
 
 export type SelectedEntity = { kind: EntityKind; id: string } | null;
 
-export type CameraPreset = "overview" | "centres" | "shelters";
+export type CameraPreset = "overview" | "centres" | "shelters" | "deliveries";

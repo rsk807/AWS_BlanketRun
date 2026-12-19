@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 
 import { buildingAccessPoint } from "@/simulation/road-graph";
+import { bayOutlineWorld, onTurningBay, shelterTurningBay, type TurningBay } from "@/simulation/turning-bay";
 import { useVillageStore } from "@/store/village-store";
 
 import { PALETTE } from "./architecture";
@@ -188,7 +189,7 @@ const BANK_STEP = 0.7;
  * Ploughed snow banks along both sides of every road. They stop at junctions,
  * around the roundabout and in front of each building entrance.
  */
-function buildBankPieces(accessPoints: [number, number][]) {
+function buildBankPieces(accessPoints: [number, number][], bays: TurningBay[]) {
   const pieces: { x: number; z: number; rot: number; sx: number; sy: number; sz: number }[] = [];
   let n = 0;
   ROADS.forEach((seg, i) => {
@@ -215,6 +216,8 @@ function buildBankPieces(accessPoints: [number, number][]) {
         const r2 = Math.abs(Math.sin(n * 78.233) * 12345.6789) % 1;
         // Long, heavily overlapping pieces blend into one continuous berm.
         const off = seg.width / 2 + 0.44 + (r2 - 0.5) * 0.08;
+        // The berm opens where a turning bay meets the road.
+        if (bays.some((bay) => onTurningBay(bay, cx + -dz * off * side, cz + dx * off * side, 1.0))) continue;
         pieces.push({
           x: cx + -dz * off * side,
           z: cz + dx * off * side,
@@ -227,6 +230,38 @@ function buildBankPieces(accessPoints: [number, number][]) {
     }
   });
   return pieces;
+}
+
+/** World (x, z) outline as a flat shape: the mesh is rotated flat, so world z maps to -y. */
+function toShape(pts: [number, number][]) {
+  return new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+}
+
+/** Flat paving shapes for the turning bays (and a slightly larger slush rim), disposed on change. */
+function useBayGeometries(bays: TurningBay[]) {
+  const shapes = useMemo(
+    () =>
+      bays.map((bay) => {
+        const outline = bayOutlineWorld(bay);
+        const c = bay.center;
+        const grow = (k: number) =>
+          outline.map(([x, z]): [number, number] => [c[0] + (x - c[0]) * k, c[1] + (z - c[1]) * k]);
+        return {
+          surface: new THREE.ShapeGeometry(toShape(outline)),
+          rim: new THREE.ShapeGeometry(toShape(grow(1.12))),
+        };
+      }),
+    [bays],
+  );
+  useEffect(
+    () => () =>
+      shapes.forEach((s) => {
+        s.surface.dispose();
+        s.rim.dispose();
+      }),
+    [shapes],
+  );
+  return shapes;
 }
 
 function Roads() {
@@ -262,13 +297,19 @@ function Roads() {
     [segments, baseTexture],
   );
 
+  const bays = useMemo(() => shelters.map((s) => shelterTurningBay(s.coordinates, s.rotationY)), [shelters]);
+  const bayShapes = useBayGeometries(bays);
+
   const banks = useMemo(
     () =>
-      buildBankPieces([
-        ...centres.map((c) => buildingAccessPoint(c.coordinates, c.rotationY)),
-        ...shelters.map((s) => buildingAccessPoint(s.coordinates, s.rotationY)),
-      ]),
-    [centres, shelters],
+      buildBankPieces(
+        [
+          ...centres.map((c) => buildingAccessPoint(c.coordinates, c.rotationY)),
+          ...shelters.map((s) => buildingAccessPoint(s.coordinates, s.rotationY)),
+        ],
+        bays,
+      ),
+    [centres, shelters, bays],
   );
 
   useLayoutEffect(() => {
@@ -303,6 +344,17 @@ function Roads() {
           </mesh>
         </group>
       ))}
+      {/* Turning bays across from each shelter: paving with a slushy rim */}
+      {bayShapes.map(({ rim, surface }, i) => (
+        <group key={i}>
+          <mesh geometry={rim} position={[0, 0.026, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+            <meshStandardMaterial color="#c3cfdc" roughness={0.95} />
+          </mesh>
+          <mesh geometry={surface} position={[0, 0.043, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+            <meshStandardMaterial color="#8a95a3" roughness={0.9} />
+          </mesh>
+        </group>
+      ))}
       <instancedMesh
         ref={bankRef}
         args={[undefined, undefined, banks.length]}
@@ -317,9 +369,8 @@ function Roads() {
   );
 }
 
-/** Central roundabout: ring road around a stone island with the lantern monument. */
+/** Central roundabout: ring road around a stone island with the clock tower. */
 function Roundabout() {
-  const lighting = useLighting();
   return (
     <group>
       {/* Slushy outer shoulder and ring road */}

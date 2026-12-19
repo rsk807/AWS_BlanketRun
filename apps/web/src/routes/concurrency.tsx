@@ -4,11 +4,17 @@ import { useEffect, useState } from "react";
 
 import { Panel, ViewHeader } from "@/components/dashboard/dashboard-ui";
 import { SCENARIOS, consistency, type Actor, type Scenario, type Step } from "@/lib/reservation-model";
+import { pageHead } from "@/lib/site";
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/concurrency")({
-  head: () => ({ meta: [{ title: "Concurrency | Blanket Run" }] }),
+  head: () =>
+    pageHead(
+      "/concurrency",
+      "Concurrency lab",
+      "How claims on shared stock stay correct when volunteers reserve at the same moment.",
+    ),
   component: ConcurrencyPage,
 });
 
@@ -47,7 +53,7 @@ function StatusChip({ status }: { status?: 200 | 201 | 409 }) {
     <span
       className={cn(
         "num rounded-md px-1.5 py-0.5 text-[11px] font-bold",
-        status === 409 ? "bg-red-500/15 text-red-300" : "bg-emerald-500/15 text-emerald-300",
+        status === 409 ? "bg-short-soft text-short" : "bg-ok-soft text-ok",
       )}
     >
       {status}
@@ -65,22 +71,22 @@ function ClaimLane({ scenario, actor, upTo }: { scenario: Scenario; actor: "A" |
     <div
       className={cn(
         "rounded-xl border px-4 py-3 transition-colors duration-300",
-        active ? "border-sky-300/40 bg-sky-300/[0.06]" : "border-white/[0.07] bg-white/[0.025]",
+        active ? "border-route bg-route-soft" : "border-line bg-sunken",
       )}
     >
       <p className="eyebrow">Volunteer {actor}</p>
-      <p className="mt-1 text-[15px] font-bold text-white">{claim.claimant}</p>
-      <p className="num text-xs text-slate-400">
+      <p className="mt-1 text-[15px] font-bold text-ink">{claim.claimant}</p>
+      <p className="num text-xs text-ink-3">
         wants {claim.qty} blankets · id {claim.requestId}
       </p>
       <div className="mt-2.5 flex min-h-6 items-center gap-2 text-xs">
         {last ? (
           <>
             <StatusChip status={last.status} />
-            <span className="text-slate-300">{last.status === 409 ? "Rejected" : "Reserved"}</span>
+            <span className="text-ink-2">{last.status === 409 ? "Rejected" : "Reserved"}</span>
           </>
         ) : (
-          <span className="text-slate-400">{mine.length ? "Waiting for the database" : "Not sent yet"}</span>
+          <span className="text-ink-3">{mine.length ? "Waiting for the database" : "Not sent yet"}</span>
         )}
       </div>
     </div>
@@ -92,28 +98,28 @@ function ItemCard({ step, active }: { step: Step; active: boolean }) {
     <div
       className={cn(
         "rounded-xl border px-4 py-3 transition-colors duration-300",
-        active ? "border-amber-300/40 bg-amber-300/[0.05]" : "border-white/[0.07] bg-white/[0.025]",
+        active ? "border-hold bg-hold-soft" : "border-line bg-sunken",
       )}
     >
       <p className="eyebrow">DynamoDB item</p>
-      <p className="num mt-1 truncate text-[11px] text-slate-400">CENTRE#harbor · ITEM#THERMAL_BLANKET</p>
+      <p className="num mt-1 truncate text-[11px] text-ink-3">CENTRE#harbor · ITEM#THERMAL_BLANKET</p>
       <div className="mt-2 grid grid-cols-3 gap-2 text-center">
         {(
           [
-            ["available", step.inventory.availableQty, "text-sky-300"],
-            ["reserved", step.inventory.reservedQty, "text-amber-300"],
-            ["version", step.inventory.version, "text-white"],
+            ["available", step.inventory.availableQty, "text-route"],
+            ["reserved", step.inventory.reservedQty, "text-hold"],
+            ["version", step.inventory.version, "text-ink"],
           ] as const
         ).map(([label, value, tone]) => (
-          <div key={label} className="rounded-lg bg-white/[0.04] py-1.5">
+          <div key={label} className="rounded-lg bg-sunken py-1.5">
             <p className={cn("num text-lg font-extrabold transition-all duration-300", tone)}>{value}</p>
-            <p className="text-[10px] text-slate-400">{label}</p>
+            <p className="text-[10px] text-ink-3">{label}</p>
           </div>
         ))}
       </div>
-      <p className="mt-2 text-[11px] text-slate-400">
+      <p className="mt-2 text-[11px] text-ink-3">
         Reservations:{" "}
-        <span className="num text-slate-200">
+        <span className="num text-ink">
           {step.reservations.length === 0
             ? "none"
             : step.reservations.map((r) => `RES#${r.requestId} (${r.qty})`).join(", ")}
@@ -153,21 +159,24 @@ function ConcurrencyPage() {
   return (
     <div>
       <ViewHeader
-        view="Concurrency"
-        title="Reservation integrity"
+        title="Concurrency lab"
         purpose="How claims on shared stock stay correct when volunteers reserve at the same moment."
       />
 
-      <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-white/[0.07] px-4 py-2.5 text-xs text-slate-400">
-        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-slate-400" aria-hidden />
+      <div className="mb-4 flex items-start gap-2.5 rounded-md border border-line bg-sunken px-4 py-2.5 text-xs text-ink-3">
+        <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden />
         <p>
-          <span className="font-semibold text-slate-200">Planned backend, modelled here.</span> This view runs a
-          deterministic model of the conditional write in your browser. No AWS resources are called.
+          <span className="font-semibold text-ink">Planned backend, modelled here.</span> This view runs a deterministic
+          model of the conditional write in your browser. No AWS resources are called.
         </p>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-12">
-        <Panel title="Claim scenarios" meta={`Step ${index + 1} of ${scenario.steps.length}`} className="lg:col-span-8">
+        <Panel
+          title="Claim scenarios"
+          meta={`Step ${index + 1} of ${scenario.steps.length}`}
+          className="min-w-0 lg:col-span-8"
+        >
           <div role="tablist" aria-label="Scenario" className="mb-3 flex flex-wrap gap-1.5">
             {SCENARIOS.map((s) => (
               <button
@@ -178,16 +187,14 @@ function ConcurrencyPage() {
                 onClick={() => choose(s.id)}
                 className={cn(
                   "cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors",
-                  s.id === scenarioId
-                    ? "bg-white/[0.1] text-white"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-100",
+                  s.id === scenarioId ? "bg-sunken text-ink" : "text-ink-3 hover:bg-sunken hover:text-ink",
                 )}
               >
                 {s.title}
               </button>
             ))}
           </div>
-          <p className="mb-3 text-xs leading-relaxed text-slate-400">{scenario.summary}</p>
+          <p className="mb-3 text-xs leading-relaxed text-ink-3">{scenario.summary}</p>
 
           <div className="grid gap-3 md:grid-cols-3">
             <ClaimLane scenario={scenario} actor="A" upTo={index} />
@@ -199,7 +206,7 @@ function ConcurrencyPage() {
             <button
               type="button"
               onClick={() => (atEnd ? (setIndex(0), setPlaying(true)) : setPlaying((p) => !p))}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-sky-300/15 px-3 text-xs font-semibold text-sky-200 hover:bg-sky-300/25"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-route-soft px-3 text-xs font-semibold text-route hover:bg-route-soft"
             >
               {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
               {playing ? "Pause" : atEnd ? "Replay" : "Play"}
@@ -208,7 +215,7 @@ function ConcurrencyPage() {
               type="button"
               disabled={atEnd}
               onClick={() => setIndex((i) => Math.min(i + 1, scenario.steps.length - 1))}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-slate-300 hover:bg-white/[0.06] disabled:cursor-default disabled:opacity-40"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-ink-2 hover:bg-sunken disabled:cursor-default disabled:opacity-40"
             >
               <SkipForward className="size-3.5" /> Step
             </button>
@@ -218,13 +225,13 @@ function ConcurrencyPage() {
                 setIndex(0);
                 setPlaying(false);
               }}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-slate-300 hover:bg-white/[0.06]"
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-xs font-semibold text-ink-2 hover:bg-sunken"
             >
               <RotateCcw className="size-3.5" /> Restart
             </button>
           </div>
 
-          <div className="mt-3 grid gap-3 md:grid-cols-[1fr_1.15fr]">
+          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
             <ol className="space-y-1">
               {scenario.steps.map((s, i) => (
                 <li key={i}>
@@ -237,13 +244,13 @@ function ConcurrencyPage() {
                     className={cn(
                       "flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
                       i === index
-                        ? "bg-white/[0.08] text-white"
+                        ? "bg-sunken text-ink"
                         : i < index
-                          ? "text-slate-300 hover:bg-white/[0.04]"
-                          : "text-slate-500 hover:bg-white/[0.04]",
+                          ? "text-ink-2 hover:bg-sunken"
+                          : "text-ink-3 hover:bg-sunken",
                     )}
                   >
-                    <span className="num w-4 shrink-0 text-[10px] text-slate-500">{i + 1}</span>
+                    <span className="num w-4 shrink-0 text-[10px] text-ink-3">{i + 1}</span>
                     <ActorTag actor={s.actor} />
                     <span className="min-w-0 flex-1 truncate">{s.title}</span>
                     <StatusChip status={s.status} />
@@ -251,13 +258,13 @@ function ConcurrencyPage() {
                 </li>
               ))}
             </ol>
-            <pre className="num max-h-64 overflow-auto rounded-lg border border-white/[0.06] bg-[#070e1b]/80 p-3 text-[11px] leading-relaxed text-slate-300">
+            <pre className="num max-h-64 overflow-auto rounded-lg border border-line bg-sunken p-3 text-[11px] leading-relaxed text-ink-2">
               {step.code ?? step.title}
             </pre>
           </div>
         </Panel>
 
-        <div className="space-y-4 lg:col-span-4">
+        <div className="min-w-0 space-y-4 lg:col-span-4">
           <Panel title="Transaction lifecycle">
             <ol className="space-y-2">
               {STAGES.map((st) => (
@@ -265,13 +272,13 @@ function ConcurrencyPage() {
                   key={st.id}
                   className={cn(
                     "rounded-lg border-l-2 px-3 py-1.5 transition-colors duration-300",
-                    stageActive(st.id) ? "border-sky-300 bg-sky-300/[0.07]" : "border-white/[0.08]",
+                    stageActive(st.id) ? "border-route bg-route-soft" : "border-line",
                   )}
                 >
-                  <p className={cn("text-xs font-semibold", stageActive(st.id) ? "text-white" : "text-slate-300")}>
+                  <p className={cn("text-xs font-semibold", stageActive(st.id) ? "text-ink" : "text-ink-2")}>
                     {st.title}
                   </p>
-                  <p className="text-[11px] leading-snug text-slate-400">{st.body}</p>
+                  <p className="text-[11px] leading-snug text-ink-3">{st.body}</p>
                 </li>
               ))}
             </ol>
@@ -282,13 +289,13 @@ function ConcurrencyPage() {
               {checks.map((c) => (
                 <li key={c.label} className="flex items-start gap-2 text-xs">
                   {c.ok ? (
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-300" />
+                    <Check className="mt-0.5 size-3.5 shrink-0 text-ok" />
                   ) : (
-                    <X className="mt-0.5 size-3.5 shrink-0 text-red-300" />
+                    <X className="mt-0.5 size-3.5 shrink-0 text-short" />
                   )}
                   <div>
-                    <p className="text-slate-200">{c.label}</p>
-                    <p className="num text-[11px] text-slate-400">{c.detail}</p>
+                    <p className="text-ink">{c.label}</p>
+                    <p className="num text-[11px] text-ink-3">{c.detail}</p>
                   </div>
                 </li>
               ))}
@@ -305,7 +312,7 @@ function ActorTag({ actor }: { actor: Actor }) {
     <span
       className={cn(
         "w-7 shrink-0 rounded px-1 text-center text-[10px] font-bold",
-        actor === "DB" ? "bg-amber-300/15 text-amber-200" : "bg-sky-300/15 text-sky-200",
+        actor === "DB" ? "bg-hold-soft text-hold" : "bg-route-soft text-route",
       )}
     >
       {actor}

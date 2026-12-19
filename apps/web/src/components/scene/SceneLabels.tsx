@@ -62,6 +62,8 @@ export function useLabelAnchor(id: string, initialPos: [number, number, number])
 }
 
 const EDGE_MARGIN = 8;
+/** Ambient labels (not hovered or selected) give way when the camera is far out. */
+const AMBIENT_MAX_DISTANCE = 78;
 
 interface PanelRect {
   l: number;
@@ -116,6 +118,7 @@ export function SceneLabelProjector() {
         x > size.width - EDGE_MARGIN ||
         y < EDGE_MARGIN ||
         y > size.height - EDGE_MARGIN ||
+        (el.dataset.ambient === "true" && camera.position.distanceTo(worldPos) > AMBIENT_MAX_DISTANCE) ||
         overlapsPanel(x, y, el.offsetWidth, el.offsetHeight, panels);
 
       if (offscreen) {
@@ -135,6 +138,8 @@ interface VisibleLabelItem {
   title: string;
   meta?: string;
   tone: "ice" | "amber" | "critical" | "neutral";
+  /** Shown without hover or selection (e.g. a critical shelter). */
+  ambient?: boolean;
 }
 
 function LabelChip({ item, registry }: { item: VisibleLabelItem; registry: LabelRegistry | null }) {
@@ -153,6 +158,7 @@ function LabelChip({ item, registry }: { item: VisibleLabelItem; registry: Label
   return (
     <div
       ref={setNode}
+      data-ambient={item.ambient ? "true" : undefined}
       style={{ visibility: "hidden", willChange: "transform" }}
       className="absolute left-0 top-0 flex select-none items-center gap-2 whitespace-nowrap rounded-md bg-[#0a1322]/85 px-2 py-1 text-[11px] leading-none text-slate-100 shadow-[0_4px_14px_-6px_rgba(0,0,0,0.6)] backdrop-blur-sm"
     >
@@ -183,13 +189,14 @@ export function SceneLabelOverlay() {
   const deliveries = useVillageStore((s) => s.deliveries);
   const selectedEntity = useVillageStore((s) => s.selectedEntity);
   const hoveredEntity = useVillageStore((s) => s.hoveredEntity);
+  const layers = useVillageStore((s) => s.layers);
 
   const active = (kind: string, id: string) => isMatch(selectedEntity, kind, id) || isMatch(hoveredEntity, kind, id);
 
   const items: VisibleLabelItem[] = [];
 
   for (const c of centres) {
-    if (!active("centre", c.id)) continue;
+    if (!layers.centres || !active("centre", c.id)) continue;
     const blankets = c.inventory
       .filter((i) => i.itemType === "THERMAL_BLANKET")
       .reduce((sum, i) => sum + i.availableQty, 0);
@@ -199,8 +206,9 @@ export function SceneLabelOverlay() {
   for (const s of shelters) {
     const urgency = shelterUrgency(s);
     const critical = urgency === "CRITICAL";
-    if (!critical && !active("shelter", s.id)) continue;
+    if (!layers.shelters || (!critical && !active("shelter", s.id))) continue;
     items.push({
+      ambient: !active("shelter", s.id),
       id: `shelter:${s.id}`,
       title: s.name,
       meta: critical ? "Critical" : `${s.occupancy}/${s.capacity} beds`,
@@ -209,12 +217,12 @@ export function SceneLabelOverlay() {
   }
 
   for (const v of volunteers) {
-    if (!active("volunteer", v.id)) continue;
+    if (!layers.volunteers || !active("volunteer", v.id)) continue;
     items.push({ id: `volunteer:${v.id}`, title: v.name, meta: v.role, tone: "neutral" });
   }
 
   for (const d of deliveries) {
-    if (!active("delivery", d.id)) continue;
+    if (!layers.deliveries || !active("delivery", d.id)) continue;
     items.push({
       id: `delivery:${d.id}`,
       title: d.vehicleLabel,

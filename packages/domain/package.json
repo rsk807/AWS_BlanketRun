@@ -1,0 +1,19 @@
+{
+  "name": "@blanketrun/domain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Framework-free Blanket Run domain logic: cold-wave demand engine, stock gap, reservations. Pure TypeScript with no I/O, used by the web app.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@blanketrun/typescript-config": "workspace:*",
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -24,6 +24,7 @@ function VillageWorld({ qualityScale }: { qualityScale: number }) {
   const shelters = useVillageStore((s) => s.shelters);
   const volunteers = useVillageStore((s) => s.volunteers);
   const deliveries = useVillageStore((s) => s.deliveries);
+  const layers = useVillageStore((s) => s.layers);
 
   return (
     <>
@@ -34,23 +35,14 @@ function VillageWorld({ qualityScale }: { qualityScale: number }) {
       <Snowfall qualityScale={qualityScale} />
       <SceneLabelProjector />
 
-      {centres.map((centre) => (
-        <DonationCentreNode key={centre.id} centre={centre} />
-      ))}
-      {shelters.map((shelter) => (
-        <ShelterNode key={shelter.id} shelter={shelter} />
-      ))}
-      {volunteers.map((volunteer) => (
-        <VolunteerActor key={volunteer.id} volunteer={volunteer} />
-      ))}
-      {SHELTER_STAFF.map((member) => (
-        <StaffActor key={member.id} id={member.id} coatColor={member.coatColor} />
-      ))}
-      <SelectedRoute />
+      {layers.centres && centres.map((centre) => <DonationCentreNode key={centre.id} centre={centre} />)}
+      {layers.shelters && shelters.map((shelter) => <ShelterNode key={shelter.id} shelter={shelter} />)}
+      {layers.volunteers && volunteers.map((volunteer) => <VolunteerActor key={volunteer.id} volunteer={volunteer} />)}
+      {layers.volunteers &&
+        SHELTER_STAFF.map((member) => <StaffActor key={member.id} id={member.id} coatColor={member.coatColor} />)}
+      {layers.routes && <SelectedRoute />}
 
-      {deliveries.map((delivery) => (
-        <DeliveryVehicle key={delivery.id} delivery={delivery} />
-      ))}
+      {layers.deliveries && deliveries.map((delivery) => <DeliveryVehicle key={delivery.id} delivery={delivery} />)}
     </>
   );
 }
@@ -99,7 +91,12 @@ export default function VillageCanvas() {
 
   return (
     <LabelRegistryProvider>
-      <div className="relative h-full w-full">
+      <div
+        className="relative h-full w-full"
+        role="img"
+        aria-label="Interactive 3D village of collection centres, shelters and delivery vans. Drag to orbit, scroll or use the zoom buttons, and select a location from the toolbar search."
+        aria-describedby="village-text-alternative"
+      >
         <Canvas
           shadows="percentage"
           dpr={dpr}

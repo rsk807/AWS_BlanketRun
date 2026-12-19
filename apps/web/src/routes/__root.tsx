@@ -3,7 +3,10 @@ import { HeadContent, Link, Outlet, Scripts, createRootRoute } from "@tanstack/r
 import { INTRO_GATE_SCRIPT } from "@/components/brand/brand-assets";
 import { IntroReveal } from "@/components/brand/IntroReveal";
 import { AppShell } from "@/components/layout/AppShell";
+import { LiveAnnouncer, OperationsRunner } from "@/components/ops/OperationsRunner";
 import { useLocalClockDriver } from "@/lib/local-clock";
+import { NOT_FOUND_GATE_SCRIPT, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
+import { THEME_SCRIPT } from "@/lib/theme";
 import { SimulationRunner } from "@/simulation/SimulationRunner";
 import appCss from "@/styles/app.css?url";
 
@@ -14,13 +17,18 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
-      { title: "Blanket Run | Winter Relief & 3D Dispatch Platform" },
-      {
-        name: "description",
-        content:
-          "Interactive 3D winter village for donation inventory and volunteer coordination. Preview build with sample data.",
-      },
-      { name: "theme-color", content: "#0a1322" },
+      { title: `${SITE_NAME} | Winter relief operations` },
+      { name: "description", content: SITE_DESCRIPTION },
+      { name: "theme-color", content: "#f6f5f1", media: "(prefers-color-scheme: light)" },
+      { name: "theme-color", content: "#111216", media: "(prefers-color-scheme: dark)" },
+      { property: "og:type", content: "website" },
+      { property: "og:site_name", content: SITE_NAME },
+      { property: "og:image", content: `${SITE_URL}/branding/blanket-run-primary.png` },
+      { property: "og:image:width", content: "1122" },
+      { property: "og:image:height", content: "726" },
+      { property: "og:image:alt", content: "Blanket Run logo: a delivery van carrying a folded blanket" },
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:image", content: `${SITE_URL}/branding/blanket-run-primary.png` },
     ],
     links: [
       { rel: "stylesheet", href: appCss },
@@ -29,22 +37,23 @@ export const Route = createRootRoute({
       { rel: "icon", href: "/favicon-32.png", type: "image/png", sizes: "32x32" },
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png", sizes: "180x180" },
       { rel: "manifest", href: "/site.webmanifest" },
-      // The reveal's logo images are preloaded automatically: React 19 emits
-      // preload links for images rendered on the server.
     ],
-    // Decides before first paint whether the opening reveal plays.
-    scripts: [{ children: INTRO_GATE_SCRIPT }],
+    // All decide before first paint: unknown paths go to the not-found page,
+    // then the theme class, then whether the opening reveal plays.
+    scripts: [{ children: NOT_FOUND_GATE_SCRIPT }, { children: THEME_SCRIPT }, { children: INTRO_GATE_SCRIPT }],
   }),
   component: RootComponent,
   notFoundComponent: NotFound,
 });
 
 function RootComponent() {
-  // One shared clock and one simulation loop for the whole app.
+  // One shared clock, one simulation loop and one operations loop for the whole app.
   useLocalClockDriver();
   return (
     <RootDocument>
       <SimulationRunner />
+      <OperationsRunner />
+      <LiveAnnouncer />
       <IntroReveal />
       <AppShell>
         <Outlet />
@@ -55,12 +64,13 @@ function RootComponent() {
 
 function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    // The <head> gate script adds data-intro to <html> before hydration.
-    <html lang="en" className="dark" suppressHydrationWarning>
+    // The <head> scripts set class="dark" and data-intro on <html> before
+    // hydration; React never renders either attribute.
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
-      <body className="bg-navy-950 font-sans text-slate-100 antialiased selection:bg-amber-400/30 selection:text-amber-200">
+      <body className="bg-canvas font-sans text-ink antialiased selection:bg-route-soft">
         {children}
         <Scripts />
       </body>
@@ -68,13 +78,14 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
   );
 }
 
-function NotFound() {
+export function NotFound() {
   return (
-    <div className="py-24 text-center">
-      <p className="text-xs font-medium text-slate-400">404</p>
-      <h1 className="mt-2 font-display text-2xl font-semibold text-white">Page not found</h1>
-      <Link to="/" className="mt-4 inline-block text-sm text-sky-300 hover:text-sky-200">
-        Back to the village
+    <div className="mx-auto max-w-md py-24 text-center">
+      <p className="mono text-xs text-ink-3">404</p>
+      <h1 className="mt-2 text-2xl font-bold text-ink">Page not found</h1>
+      <p className="mt-2 text-sm text-ink-2">The page you followed does not exist or has moved.</p>
+      <Link to="/" className="tap mt-5 inline-flex items-center text-sm font-semibold text-route hover:underline">
+        Back to the overview
       </Link>
     </div>
   );

@@ -17,11 +17,11 @@ export function BrandIcon({ className, decorative = true }: { className?: string
   );
 }
 
-/** Text wordmark that echoes the delivery logo: "Blanket" in snow white, "Run" in ice blue. */
+/** Text wordmark that echoes the delivery logo: "Blanket" in ink, "Run" in the route accent. */
 export function BrandWordmark({ className }: { className?: string }) {
   return (
-    <span className={cn("font-extrabold tracking-[-0.02em] text-white", className)}>
-      Blanket <span className="text-[#8cc8f5]">Run</span>
+    <span className={cn("font-extrabold tracking-[-0.02em] text-ink", className)}>
+      Blanket <span className="text-route">Run</span>
     </span>
   );
 }

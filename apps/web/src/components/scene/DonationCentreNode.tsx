@@ -82,6 +82,9 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
     centre.coordinates[2],
   ]);
 
+  const apronW = hallW + annexW + 1.0;
+  const apronFront = 0.15 + (hallD + 2.2) / 2;
+
   const doorXs = [hallX - hallW * 0.22, hallX + hallW * 0.22];
 
   return (
@@ -97,11 +100,16 @@ export function DonationCentreNode({ centre }: { centre: DonationCentre }) {
         />
       </group>
 
-      {/* Name sign on the apron corner, clear of the loading dock */}
+      {/* Name board on the snow beside the apron, on the side away from the annex and
+          clear of the kerb where vans park. Turned a little towards the side the
+          focus camera frames buildings from, so it reads face-on when selected. */}
       <NameSign
         text={centre.name}
         accent="#f5a524"
-        position={[-annexSide * ((hallW + annexW + 1.0) / 2 - 0.65), APRON_H, hallD / 2 + 1.05]}
+        position={[-annexSide * (apronW / 2 + 0.25), 0, apronFront - 1.0]}
+        rotationY={0.35}
+        anchor={annexSide === 1 ? "right" : "left"}
+        maxWidth={2.3}
       />
 
       {/* Concrete apron */}

@@ -1,6 +1,7 @@
 import { ROADS, ROUNDABOUT, distanceToRoadEdge } from "@/components/scene/village-layout";
 
 import { buildingAccessPoint, vehicleRoute, type Vec2 } from "./road-graph";
+import { TURN, shelterTurningBay, turnRoundPath, turnZone, type TurningBay } from "./turning-bay";
 
 /**
  * Deterministic delivery-van simulation for the demonstration scenario.
@@ -79,6 +80,14 @@ export interface VehicleState {
   yaw: number;
   laneX: number;
   laneZ: number;
+  /**
+   * Turn-round sweep through the shelter's turning bay, driven before the
+   * return route. Points are the van's own path (no lane offset).
+   */
+  turn: Polyline | null;
+  turnS: number;
+  /** True once every junction area the turn-round sweeps through is reserved. */
+  turnReserved: boolean;
   /** Total wheel rotation, for rendering. */
   wheelAngle: number;
 }
@@ -88,6 +97,8 @@ export interface TrafficWorld {
   zones: Zone[];
   depots: Map<string, DepotInfo>;
   routeBack: Map<string, Vec2[]>;
+  /** Turning bay at each shelter, by shelter id. */
+  bays: Map<string, TurningBay>;
 }
 
 export type SimEvent =
@@ -118,8 +129,12 @@ export const SIM = {
   zoneRequest: 3.6,
   /** Centre-to-zone-edge distance kept while waiting (front bumper ~0.7 short). */
   zoneHold: 1.7,
-  /** Radius of the reserved turnaround area at each shelter kerb. */
-  shelterZone: 2.4,
+  /**
+   * Half-length of the window over which the route is averaged to place the
+   * van: turns become continuous curves instead of instant changes of heading
+   * at the polyline corners.
+   */
+  cornerSmoothing: 1.6,
 } as const;
 
 /* ------------------------------------------------------------------------ */
@@ -235,9 +250,9 @@ function quadsOverlap(p: number[][], q: number[][]) {
  * Reserved areas: the roundabout, every T-junction, and a turnaround area at
  * each shelter kerb (a van holds it while unloading and turning round).
  */
-function buildZones(shelterKerbs: Vec2[]): Zone[] {
+function buildZones(bays: TurningBay[]): Zone[] {
   const zones: Zone[] = [{ x: 0, z: 0, r: ROUNDABOUT.outer + 0.4, holder: null }];
-  for (const [x, z] of shelterKerbs) zones.push({ x, z, r: SIM.shelterZone, holder: null });
+  for (const bay of bays) zones.push({ ...turnZone(bay), holder: null });
   for (let i = 0; i < ROADS.length; i++) {
     for (let j = i + 1; j < ROADS.length; j++) {
       const p = segmentIntersection(ROADS[i].from, ROADS[i].to, ROADS[j].from, ROADS[j].to);
@@ -283,7 +298,8 @@ function zoneSpans(line: Polyline, zones: Zone[]): ZoneSpan[] {
 /* ------------------------------------------------------------------------ */
 
 export function createTraffic(deliveries: Delivery[], centres: DonationCentre[], shelters: Shelter[]): TrafficWorld {
-  const zones = buildZones(shelters.map((s) => buildingAccessPoint(s.coordinates, s.rotationY)));
+  const bays = new Map(shelters.map((sh) => [sh.id, shelterTurningBay(sh.coordinates, sh.rotationY)]));
+  const zones = buildZones([...bays.values()]);
   const depots = new Map<string, DepotInfo>();
   const routeBack = new Map<string, Vec2[]>();
   const vehicles: VehicleState[] = [];
@@ -351,6 +367,9 @@ export function createTraffic(deliveries: Delivery[], centres: DonationCentre[],
       yaw: 0,
       laneX: 0,
       laneZ: 0,
+      turn: null,
+      turnS: 0,
+      turnReserved: false,
       wheelAngle: 0,
     };
     const pose = computePose(v, 0);
@@ -358,7 +377,7 @@ export function createTraffic(deliveries: Delivery[], centres: DonationCentre[],
     vehicles.push(v);
   });
 
-  return { vehicles, zones, depots, routeBack };
+  return { vehicles, zones, depots, routeBack, bays };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -501,7 +520,27 @@ function releaseAll(v: VehicleState, world: TrafficWorld) {
 
 function startReturn(v: VehicleState, world: TrafficWorld) {
   const depot = world.depots.get(v.depotId);
-  const back = world.routeBack.get(v.id) ?? v.inbound.points;
+  let back = world.routeBack.get(v.id) ?? v.inbound.points;
+
+  // Turn round through the bay across the road, then pick up the return route
+  // on the centreline level with where the sweep ends.
+  const bay = world.bays.get(v.shelterId);
+  const heading: Vec2 = [Math.sin(v.yaw), Math.cos(v.yaw)];
+  const kerbSide: Vec2 = [-heading[1], heading[0]];
+  v.turn = null;
+  v.turnS = 0;
+  v.turnReserved = false;
+  if (bay && kerbSide[0] * -bay.out[0] + kerbSide[1] * -bay.out[1] > 0.9 && back.length > 1) {
+    // Start exactly where the van stands (its lane position at the kerb).
+    const origin: Vec2 = [v.x - kerbSide[0] * TURN.lane, v.z - kerbSide[1] * TURN.lane];
+    const sweep = turnRoundPath(origin, heading, kerbSide);
+    const firstLeg = Math.hypot(back[1][0] - back[0][0], back[1][1] - back[0][1]);
+    if (firstLeg > sweep.rejoinDistance + 0.3) {
+      v.turn = makePolyline(sweep.points);
+      back = [sweep.rejoin, ...back.slice(1)];
+    }
+  }
+
   let points = back;
   // Every van heads for the far end of the depot kerb and parks behind
   // whoever is already there, so the queue fills from the far end whatever
@@ -549,6 +588,11 @@ export function stepTraffic(world: TrafficWorld, dt: number, time: number): SimE
       v.speed = 0;
       v.braking = v.phase === "unloading";
       Object.assign(v, computePose(v, dt));
+      continue;
+    }
+
+    if (v.turn) {
+      stepTurn(v, world, dt);
       continue;
     }
 
@@ -607,26 +651,192 @@ export function stepTraffic(world: TrafficWorld, dt: number, time: number): SimE
   return events;
 }
 
-/** Pose at the van's current distance, easing lane changes and heading. */
-function computePose(v: VehicleState, dt: number) {
-  const p = samplePolyline(activeLine(v), v.s);
-  const tx = -p.dz * SIM.laneOffset;
-  const tz = p.dx * SIM.laneOffset;
-  const instant = dt === 0 || v.phase === "waiting";
-  const k = instant ? 1 : 1 - Math.exp(-5 * dt);
-  const laneX = v.laneX + (tx - v.laneX) * k;
-  const laneZ = v.laneZ + (tz - v.laneZ) * k;
+/** Spacing of the precomputed lane-path samples, in route distance. */
+const SMOOTH_STEP = 0.1;
+const laneCache = new WeakMap<Polyline, Vec2[]>();
 
-  const targetYaw = Math.atan2(p.dx, p.dz);
-  let diff = targetYaw - v.yaw;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  const turnRate = instant ? 1 : v.speed > 0.01 || v.phase === "returning" ? Math.min(1, dt * (2 + v.speed * 3)) : 0;
-  return {
-    x: p.x + laneX,
-    z: p.z + laneZ,
-    laneX,
-    laneZ,
-    yaw: v.yaw + diff * turnRate,
+/**
+ * Right-hand lane line for a route: every vertex offset by the lane width
+ * along the mitre of its two segments, so straight stretches sit exactly in
+ * the lane and corners stay corners (never loops) on the inside of a turn.
+ */
+function laneVertices(line: Polyline): Vec2[] {
+  const pts = line.points;
+  const dirAt = (k: number): Vec2 => {
+    const a = pts[Math.max(0, Math.min(pts.length - 2, k))];
+    const b = pts[Math.max(1, Math.min(pts.length - 1, k + 1))] ?? a;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
   };
+  return pts.map((p, k) => {
+    const d1 = dirAt(k - 1);
+    const d2 = dirAt(k);
+    const n1: Vec2 = [-d1[1], d1[0]];
+    const n2: Vec2 = [-d2[1], d2[0]];
+    const dot = 1 + d1[0] * d2[0] + d1[1] * d2[1];
+    // Near-reversals have no sensible mitre; use the outgoing normal.
+    const m: Vec2 = dot < 0.3 ? n2 : [(n1[0] + n2[0]) / dot, (n1[1] + n2[1]) / dot];
+    return [p[0] + m[0] * SIM.laneOffset, p[1] + m[1] * SIM.laneOffset];
+  });
+}
+
+/**
+ * The van's actual path for a route: the lane line sampled every SMOOTH_STEP
+ * of route distance and averaged over a window, so every corner becomes a
+ * continuous curve. Computed once per route.
+ */
+function lanePath(line: Polyline): Vec2[] {
+  const cached = laneCache.get(line);
+  if (cached) return cached;
+  const verts = laneVertices(line);
+  const { points, cumulative } = line;
+  const rawAt = (s: number): Vec2 => {
+    if (points.length < 2) return verts[0];
+    let k = 1;
+    while (k < cumulative.length - 1 && cumulative[k] < s) k++;
+    const segLen = cumulative[k] - cumulative[k - 1] || 1;
+    const t = Math.min(1, Math.max(0, (s - cumulative[k - 1]) / segLen));
+    const a = verts[k - 1];
+    const b = verts[k];
+    // A very short segment on the inside of a corner can flip; pin it to its middle.
+    const cd: Vec2 = [points[k][0] - points[k - 1][0], points[k][1] - points[k - 1][1]];
+    if ((b[0] - a[0]) * cd[0] + (b[1] - a[1]) * cd[1] <= 0) return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  };
+  const n = Math.max(1, Math.ceil(line.length / SMOOTH_STEP));
+  const raw: Vec2[] = [];
+  for (let i = 0; i <= n; i++) raw.push(rawAt(Math.min(line.length, i * SMOOTH_STEP)));
+  const half = Math.round(SIM.cornerSmoothing / SMOOTH_STEP);
+  const lane = raw.map((_, i): Vec2 => {
+    // Narrow the window near the ends so start and stop positions stay exact.
+    const m = Math.min(half, i, n - i);
+    let x = 0;
+    let z = 0;
+    let total = 0;
+    for (let k = -m; k <= m; k++) {
+      const w = m + 1 - Math.abs(k); // triangular weights
+      x += raw[i + k][0] * w;
+      z += raw[i + k][1] * w;
+      total += w;
+    }
+    return [x / total, z / total];
+  });
+  laneCache.set(line, lane);
+  return lane;
+}
+
+/**
+ * The exact path a van drives along a route (lane position, corners rounded),
+ * sampled every `step` metres of route distance. For drawing the route.
+ */
+export function routeLanePath(line: Polyline): { points: Vec2[]; step: number } {
+  return { points: lanePath(line), step: SMOOTH_STEP };
+}
+
+/** Central-difference direction of the lane path at sample `i`. */
+function curveDir(pts: Vec2[], i: number): Vec2 {
+  const a = pts[Math.max(0, i - 1)];
+  const b = pts[Math.min(pts.length - 1, i + 1)];
+  return [b[0] - a[0], b[1] - a[1]];
+}
+
+/**
+ * Pose at the van's current distance: on the smoothed route, in its lane.
+ * Position and heading are interpolated between curve samples, so both change
+ * continuously and the van never twitches as it passes a route corner.
+ */
+function computePose(v: VehicleState, _dt: number) {
+  const line = activeLine(v);
+  const pts = lanePath(line);
+  const f = Math.min(Math.max(v.s, 0), line.length) / SMOOTH_STEP;
+  const i = Math.min(pts.length - 1, Math.floor(f));
+  const j = Math.min(pts.length - 1, i + 1);
+  const t = j === i ? 0 : f - i;
+  const x = pts[i][0] + (pts[j][0] - pts[i][0]) * t;
+  const z = pts[i][1] + (pts[j][1] - pts[i][1]) * t;
+  // Heading follows the lane path itself, interpolated so it turns smoothly.
+  const di = curveDir(pts, i);
+  const dj = curveDir(pts, j);
+  let dx = di[0] + (dj[0] - di[0]) * t;
+  let dz = di[1] + (dj[1] - di[1]) * t;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-9) {
+    const p = samplePolyline(line, v.s);
+    dx = p.dx;
+    dz = p.dz;
+  } else {
+    dx /= len;
+    dz /= len;
+  }
+  return { x, z, laneX: -dz * SIM.laneOffset, laneZ: dx * SIM.laneOffset, yaw: Math.atan2(dx, dz) };
+}
+
+/** Pose along the turn-round sweep (already the van's own path, so no lane offset). */
+function turnPose(turn: Polyline, s: number) {
+  const p = samplePolyline(turn, s);
+  const a = samplePolyline(turn, Math.max(0, s - 0.1));
+  const b = samplePolyline(turn, Math.min(turn.length, s + 0.1));
+  return { x: p.x, z: p.z, yaw: Math.atan2(b.x - a.x, b.z - a.z) };
+}
+
+/**
+ * Drives the turn-round sweep at walking pace, never into another van. The
+ * van first reserves every junction area the sweep reaches, all at once, so
+ * nothing can drive into the space it is turning through.
+ */
+function stepTurn(v: VehicleState, world: TrafficWorld, dt: number) {
+  const turn = v.turn;
+  if (!turn) return;
+  const { vehicles, zones } = world;
+  if (!v.turnReserved) {
+    const needed = zones
+      .map((zone, zi) => ({ zone, zi }))
+      .filter(({ zone }) => turn.points.some(([x, z]) => Math.hypot(x - zone.x, z - zone.z) < zone.r + 0.6));
+    if (!needed.every(({ zone }) => zone.holder === null || zone.holder === v.id)) {
+      v.speed = 0;
+      v.braking = true;
+      return;
+    }
+    for (const { zone, zi } of needed) {
+      zone.holder = v.id;
+      if (!v.held.includes(zi)) v.held.push(zi);
+    }
+    v.turnReserved = true;
+  }
+  const remaining = turn.length - v.turnS;
+  const target = Math.min(TURN.speed, Math.sqrt(2 * SIM.decel * Math.max(0, remaining) + 0.04));
+  let speed = Math.max(0, v.speed + Math.min(SIM.accel * dt, Math.max(-SIM.decel * 2 * dt, target - v.speed)));
+  const nextS = Math.min(turn.length, v.turnS + speed * dt);
+  const pose = turnPose(turn, nextS);
+  const mine = footprint(pose.x, pose.z, pose.yaw);
+  const collides = vehicles.some(
+    (o) =>
+      o !== v &&
+      quadsOverlap(mine, footprint(o.x, o.z, o.yaw)) &&
+      !quadsOverlap(footprint(v.x, v.z, v.yaw), footprint(o.x, o.z, o.yaw)),
+  );
+  if (collides) {
+    speed = 0;
+  } else {
+    v.turnS = nextS;
+    v.x = pose.x;
+    v.z = pose.z;
+    v.yaw = pose.yaw;
+  }
+  v.speed = speed;
+  v.braking = target < 0.3;
+  v.wheelAngle += (speed * dt) / SIM.wheelRadius;
+  if (v.turnS >= turn.length - 1e-4) {
+    // Lined up in the opposite lane: carry on along the return route, keeping
+    // only the areas the route itself starts in.
+    v.turn = null;
+    v.turnS = 0;
+    v.s = 0;
+    const standingIn = new Set(v.spans.filter((sp) => sp.enter <= 0.05).map((sp) => sp.zone));
+    v.held = v.held.filter((zi) => {
+      if (standingIn.has(zi)) return true;
+      if (zones[zi].holder === v.id) zones[zi].holder = null;
+      return false;
+    });
+  }
 }

@@ -9,6 +9,9 @@ import type * as THREE from "three";
 const SKIN = "#e2bfa1";
 const TROUSERS = "#283244";
 const BOOTS = "#3a2a1f";
+/** Hip pivot height and leg swing; the people simulation's stride rate is tuned to these. */
+const HIP_HEIGHT = 0.5;
+const LEG_SWING = 0.55;
 
 /**
  * A winter figure driven by the people simulation: parka with collar and
@@ -41,7 +44,10 @@ export function PersonFigure({
   const bundle = useRef<THREE.Group>(null);
   const reduced = usePrefersReducedMotion();
 
-  useFrame((state) => {
+  // 0 standing … 1 full stride; eased so starting and stopping never snap the limbs.
+  const gait = useRef(0);
+
+  useFrame((state, delta) => {
     const p = findPerson(personId);
     const g = root.current;
     if (!g) return;
@@ -51,16 +57,21 @@ export function PersonFigure({
     g.rotation.y = p.yaw;
     onPose?.(p.x, p.z);
 
+    const target = p.walking && !reduced ? 1 : 0;
+    gait.current += (target - gait.current) * Math.min(1, delta * 10);
     const t = state.clock.elapsedTime;
-    const swing = p.walking && !reduced ? Math.sin(p.stride) : 0;
+    const legAngle = Math.sin(p.stride) * LEG_SWING * gait.current;
     const carry = p.carrying ? -1.05 : 0;
-    if (legL.current) legL.current.rotation.x = swing * 0.55;
-    if (legR.current) legR.current.rotation.x = -swing * 0.55;
-    if (armL.current) armL.current.rotation.x = carry || -swing * 0.45;
-    if (armR.current) armR.current.rotation.x = carry || swing * 0.45;
+    if (legL.current) legL.current.rotation.x = legAngle;
+    if (legR.current) legR.current.rotation.x = -legAngle;
+    if (armL.current) armL.current.rotation.x = carry || -legAngle * 0.8;
+    if (armR.current) armR.current.rotation.x = carry || legAngle * 0.8;
     if (body.current) {
-      const breathe = reduced ? 0 : Math.sin(t * 1.7 + personId.length) * 0.008;
-      body.current.position.y = p.walking && !reduced ? Math.abs(Math.cos(p.stride)) * 0.035 : breathe;
+      // Legs pivot at the hip, so a swung leg is shorter vertically: lower the
+      // hips by exactly that much and the planted boot stays on the ground.
+      const drop = HIP_HEIGHT * (1 - Math.cos(legAngle));
+      const breathe = reduced ? 0 : Math.sin(t * 1.7 + personId.length) * 0.008 * (1 - gait.current);
+      body.current.position.y = breathe - drop;
     }
     if (bundle.current) bundle.current.visible = p.carrying;
   });
@@ -81,7 +92,7 @@ export function PersonFigure({
             [0.09, legR],
           ] as const
         ).map(([x, ref]) => (
-          <group key={x} ref={ref} position={[x, 0.5, 0]}>
+          <group key={x} ref={ref} position={[x, HIP_HEIGHT, 0]}>
             <mesh position={[0, -0.22, 0]} castShadow>
               <capsuleGeometry args={[0.068, 0.3, 4, 8]} />
               <meshStandardMaterial color={TROUSERS} roughness={0.9} />

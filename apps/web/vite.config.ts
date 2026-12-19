@@ -21,6 +21,8 @@ export default defineConfig({
         crawlLinks: true,
         failOnError: true,
       },
+      // Not linked from anywhere: copied to 404.html after the build.
+      pages: [{ path: "/not-found" }],
     }), // must come before the React plugin
     viteReact(),
   ],

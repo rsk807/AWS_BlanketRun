@@ -8,9 +8,9 @@ export function urgencyTone(urgency: ShelterUrgency) {
     case "HIGH":
       return { dot: "bg-amber-400", text: "text-amber-300", bar: "bg-amber-400", label: "High" };
     case "MEDIUM":
-      return { dot: "bg-sky-400", text: "text-sky-300", bar: "bg-sky-400", label: "Medium" };
+      return { dot: "bg-sky-400", text: "text-sky-300", bar: "bg-sky-400", label: "Elevated" };
     default:
-      return { dot: "bg-emerald-400", text: "text-emerald-300", bar: "bg-emerald-400", label: "Low" };
+      return { dot: "bg-emerald-400", text: "text-emerald-300", bar: "bg-emerald-400", label: "Normal" };
   }
 }
 
