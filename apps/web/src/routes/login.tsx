@@ -13,7 +13,8 @@ import type { AuthResult, ChallengeName } from "@/lib/auth-adapter";
 /**
  * Sign-in design preview. Authentication is off (see lib/auth-mode.ts): these
  * screens validate input in the browser and never send it anywhere. They
- * show the intended Cognito flows: sign in, forgotten password, invitation
+ * show the intended Cognito flows: sign in, a volunteer's access request
+ * (there is no self sign-up), forgotten password, invitation
  * with a first password, MFA (code and first-time setup), a volunteer
  * awaiting approval, an expired session and a denied page.
  *
@@ -38,6 +39,7 @@ export const Route = createFileRoute("/login")({
 
 type Screen =
   | "signin"
+  | "request"
   | "forgot"
   | "reset"
   | "invite"
@@ -50,6 +52,7 @@ type Screen =
 
 const SCREENS: { id: Screen; label: string }[] = [
   { id: "signin", label: "Sign in" },
+  { id: "request", label: "Request access" },
   { id: "forgot", label: "Forgot password" },
   { id: "reset", label: "Reset code" },
   { id: "invite", label: "Invitation" },
@@ -75,10 +78,16 @@ const CHALLENGE_SCREEN: Record<ChallengeName, Screen> = {
   MFA_SETUP: "mfa-setup",
 };
 
-/** `?reason=expired|denied` opens those screens (where an app would redirect to). */
+/**
+ * `?reason=expired|denied` opens those screens (where an app would redirect to),
+ * and `?screen=request` opens the access request linked from the app menu.
+ */
 function screenFromReason(search: string): Screen | null {
-  const reason = new URLSearchParams(search).get("reason");
-  return reason === "expired" ? "expired" : reason === "denied" ? "denied" : null;
+  const params = new URLSearchParams(search);
+  const reason = params.get("reason");
+  if (reason === "expired") return "expired";
+  if (reason === "denied") return "denied";
+  return params.get("screen") === "request" ? "request" : null;
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -218,6 +227,8 @@ function AuthPanel({
   const navigate = useNavigate();
   const auth = authAdapter();
   const [email, setEmail] = useState(flow.email);
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
   const [password, setPassword] = useState("");
   const [password2, setPassword2] = useState("");
   const [code, setCode] = useState("");
@@ -230,7 +241,9 @@ function AuthPanel({
     forcedState === "error"
       ? screen === "mfa" || screen === "mfa-setup"
         ? "That code didn't work. Check your authenticator app and try again."
-        : "Email or password is incorrect. Check them and try again."
+        : screen === "request"
+          ? "Your request didn't go through. Check your connection and try again."
+          : "Email or password is incorrect. Check them and try again."
       : failure;
 
   const go = (s: Screen) => {
@@ -386,6 +399,67 @@ function AuthPanel({
             <TextLink onClick={() => go("forgot")}>Forgot password?</TextLink>
             <TextLink onClick={() => go("invite")}>Have an invitation?</TextLink>
           </div>
+          <p className="border-t border-line pt-4 text-[14px] text-ink-2">
+            New volunteer? <TextLink onClick={() => go("request")}>Request access</TextLink>
+          </p>
+        </form>
+      );
+      break;
+    case "request":
+      body = (
+        <form
+          noValidate
+          onSubmit={(e) =>
+            void submit(
+              e,
+              () => ({ ...(name.trim() ? {} : { name: "Enter your name." }), ...emailCheck() }),
+              () => auth.requestAccess({ name: name.trim(), email: email.trim(), note: note.trim() }),
+              "pending",
+              () => go("pending"),
+            )
+          }
+          className="space-y-4"
+        >
+          {heading(
+            "Volunteer with Blanket Run",
+            "Accounts are by invitation. Tell us who you are and a coordinator will email you an invitation once you're approved.",
+          )}
+          <div data-field="name">
+            <Field label="Full name" error={errors.name}>
+              {({ id, describedBy, invalid }) => (
+                <input
+                  id={id}
+                  autoComplete="name"
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  aria-invalid={invalid || undefined}
+                  aria-describedby={describedBy}
+                  className={inputClass(invalid)}
+                />
+              )}
+            </Field>
+          </div>
+          {emailField}
+          <div data-field="note">
+            <Field label="How you can help (optional)" hint="For example, a van, weekend shifts or the area you know.">
+              {({ id, describedBy }) => (
+                <textarea
+                  id={id}
+                  rows={3}
+                  maxLength={500}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  aria-describedby={describedBy}
+                  className={cn(inputClass(false), "h-auto resize-none py-2.5 leading-snug")}
+                />
+              )}
+            </Field>
+          </div>
+          <Submit busy={busy}>Send request</Submit>
+          <p className="text-[14px] text-ink-2">
+            Already have an account? <TextLink onClick={() => go("signin")}>Sign in</TextLink>
+          </p>
         </form>
       );
       break;

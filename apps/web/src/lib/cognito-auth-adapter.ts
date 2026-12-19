@@ -42,5 +42,7 @@ export const cognitoAuthAdapter: AuthAdapter = {
   requestPasswordReset: async (email) => toAuthResult(await authPost("/auth/forgot", { email })),
   confirmPasswordReset: async (email, code, newPassword) =>
     toAuthResult(await authPost("/auth/confirm-forgot", { email, code, newPassword })),
+  requestAccess: async ({ name, email, note }) =>
+    toAuthResult(await authPost("/auth/access-request", { name, email, note })),
   signOut: signOutSession,
 };
