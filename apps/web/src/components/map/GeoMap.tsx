@@ -210,6 +210,27 @@ function PlaceMarkers({
  * unmount makes the timer a no-op. (Pan and fly animations are already
  * cancelled by `remove()`, which react-leaflet calls before this cleanup.)
  */
+/**
+ * Keeps Leaflet in step with its container when side panels open or close.
+ * The map is resized, never recreated, so zoom, centre and selection stay.
+ */
+function ResizeWatcher() {
+  const map = useMap();
+  useEffect(() => {
+    let frame = 0;
+    const ro = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => map.invalidateSize({ pan: false }));
+    });
+    ro.observe(map.getContainer());
+    return () => {
+      cancelAnimationFrame(frame);
+      ro.disconnect();
+    };
+  }, [map]);
+  return null;
+}
+
 function AnimationGuard() {
   const map = useMap();
   useEffect(
@@ -334,6 +355,7 @@ export default function GeoMap({
       )}
 
       <PlaceMarkers places={places} selected={selected} onSelect={onSelect} />
+      <ResizeWatcher />
       <AnimationGuard />
     </MapContainer>
   );

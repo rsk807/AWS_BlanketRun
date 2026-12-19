@@ -1,11 +1,13 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { Info, LocateFixed, MapPinOff, Route as RouteIcon } from "lucide-react";
-import { Suspense, lazy, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Info, LocateFixed, MapPinOff, Route as RouteIcon, SlidersHorizontal } from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { ShowInVillage, StatusText, URGENCY_TONE } from "@/components/dashboard/dashboard-ui";
 import { ITEM_LABEL, PHASE_META } from "@/components/hud/hud-utils";
+import { PanelOpenButton, WorkspacePanel } from "@/components/layout/WorkspacePanel";
 import { EntitySearch } from "@/components/navigation/EntitySearch";
 import { sameEntity, useEntityOptions, type EntityOption } from "@/lib/entities";
+import { setPanelOpen } from "@/lib/panel-state";
 import { shelterUrgency, urgencyReason } from "@/lib/shelter-status";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -88,11 +90,19 @@ function LegendSwatch({
 }
 
 function MapLegend() {
+  // Starts open only when the map itself is wide (panels collapsed or a large screen),
+  // so on a narrow map it never hides markers. One tap opens it.
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && (el.parentElement?.clientWidth ?? 0) < 900) el.open = false;
+  }, []);
   return (
     <details
+      ref={ref}
       open
       data-tour="map-legend"
-      className="pointer-events-auto absolute bottom-7 left-3 z-[500] w-[min(232px,calc(100%-1.5rem))] rounded-lg border border-line bg-surface/95 text-[12.5px] text-ink-2 shadow-[var(--shadow-card)] backdrop-blur max-md:[&:not([open])]:w-auto"
+      className="pointer-events-auto absolute bottom-7 left-3 z-[500] w-[min(232px,calc(100%-1.5rem))] rounded-lg border border-line bg-surface/95 text-[12.5px] text-ink-2 shadow-[var(--shadow-card)] backdrop-blur [&:not([open])]:w-auto"
     >
       <summary className="tap cursor-pointer list-none px-3 py-2 text-[13px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
         Legend
@@ -353,6 +363,8 @@ function MapPage() {
     // The map never moves the 3D camera; the village frames it when opened.
     selectEntity({ kind: o.kind, id: o.id }, { focus: false });
     if (o.geo) setFocus({ ...o.geo });
+    // On phones, close the places drawer so the map shows the selection.
+    setPanelOpen("mobile:map-list", false, false);
   };
 
   const located = options.filter((o) => {
@@ -381,99 +393,108 @@ function MapPage() {
         >
           <LocateFixed className="size-3.5" aria-hidden /> Fit all locations
         </button>
+        <PanelOpenButton panelId="map-list" className="md:hidden">
+          <SlidersHorizontal className="size-3.5" aria-hidden /> Layers and places
+        </PanelOpenButton>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* List: the accessible alternative to the map, and its filter. */}
-        <aside
-          aria-label="Locations"
-          className="order-3 flex shrink-0 flex-col border-line bg-surface md:order-none md:w-[290px] md:border-r max-md:border-t"
+        <WorkspacePanel
+          id="map-list"
+          side="left"
+          label="filters and places"
+          width={290}
+          mobile="drawer"
+          className="border-r border-line bg-surface"
         >
-          <div data-tour="map-layers" className="space-y-2.5 border-b border-line px-4 py-3">
-            <fieldset>
-              <legend className="eyebrow mb-1.5">Layers</legend>
-              <div className="grid grid-cols-1 gap-y-0.5 min-[420px]:grid-cols-2 md:grid-cols-1">
-                {(Object.keys(LAYER_LABEL) as MapLayer[]).map((f) => (
-                  <label key={f} className="tap inline-flex cursor-pointer items-center gap-2 text-[14px] text-ink-2">
-                    <input
-                      type="checkbox"
-                      checked={layers[f]}
-                      onChange={() => setLayers((v) => ({ ...v, [f]: !v[f] }))}
-                      className="size-4 accent-[var(--accent)]"
-                    />
-                    {LAYER_LABEL[f]}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            <fieldset>
-              <legend className="eyebrow mb-1.5">Shelter urgency</legend>
-              <div className="flex flex-wrap gap-1.5">
-                {URGENCIES.map((u) => (
-                  <button
-                    key={u}
-                    type="button"
-                    aria-pressed={urgencies[u]}
-                    onClick={() => setUrgencies((v) => ({ ...v, [u]: !v[u] }))}
-                    className={cn(
-                      "tap inline-flex h-8 cursor-pointer items-center rounded-full border px-2.5 text-[13px] font-medium",
-                      urgencies[u]
-                        ? "border-line-strong bg-surface text-ink"
-                        : "border-line bg-sunken text-ink-3 line-through",
-                    )}
-                  >
-                    <StatusText tone={URGENCY_TONE[u].tone} className={cn(!urgencies[u] && "opacity-50")}>
-                      {URGENCY_TONE[u].label}
-                    </StatusText>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          </div>
-          <ul data-tour="map-list" className="min-h-0 flex-1 overflow-y-auto py-1 max-md:max-h-[50vh]">
-            {located.length === 0 && (
-              <li className="px-4 py-3 text-[13.5px] text-ink-3">Nothing to show with these filters.</li>
-            )}
-            {located.map((o) => {
-              const active = sameEntity(selected, { kind: o.kind, id: o.id });
-              const shelter = o.kind === "shelter" ? shelters.find((s) => s.id === o.id) : null;
-              return (
-                <li key={`${o.kind}:${o.id}`}>
-                  <button
-                    type="button"
-                    aria-current={active ? "true" : undefined}
-                    onClick={() => select(o)}
-                    className={cn(
-                      "tap flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2 text-left hover:bg-sunken",
-                      active && "bg-route-soft",
-                    )}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-[14px] font-semibold text-ink">{o.label}</span>
-                      <span className="block truncate text-[12.5px] text-ink-3">
-                        {o.group === "Shelters" ? "Shelter" : "Collection centre"} · {o.detail}
-                      </span>
-                    </span>
-                    {shelter && (
-                      <StatusText tone={URGENCY_TONE[shelterUrgency(shelter)].tone}>
-                        {URGENCY_TONE[shelterUrgency(shelter)].label}
+          <aside aria-label="Locations" className="flex h-full min-h-0 flex-col bg-surface">
+            <div data-tour="map-layers" className="space-y-2.5 border-b border-line px-4 py-3">
+              <fieldset>
+                <legend className="eyebrow mb-1.5">Layers</legend>
+                <div className="grid grid-cols-1 gap-y-0.5 min-[420px]:grid-cols-2 md:grid-cols-1">
+                  {(Object.keys(LAYER_LABEL) as MapLayer[]).map((f) => (
+                    <label key={f} className="tap inline-flex cursor-pointer items-center gap-2 text-[14px] text-ink-2">
+                      <input
+                        type="checkbox"
+                        checked={layers[f]}
+                        onChange={() => setLayers((v) => ({ ...v, [f]: !v[f] }))}
+                        className="size-4 accent-[var(--accent)]"
+                      />
+                      {LAYER_LABEL[f]}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend className="eyebrow mb-1.5">Shelter urgency</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {URGENCIES.map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      aria-pressed={urgencies[u]}
+                      onClick={() => setUrgencies((v) => ({ ...v, [u]: !v[u] }))}
+                      className={cn(
+                        "tap inline-flex h-8 cursor-pointer items-center rounded-full border px-2.5 text-[13px] font-medium",
+                        urgencies[u]
+                          ? "border-line-strong bg-surface text-ink"
+                          : "border-line bg-sunken text-ink-3 line-through",
+                      )}
+                    >
+                      <StatusText tone={URGENCY_TONE[u].tone} className={cn(!urgencies[u] && "opacity-50")}>
+                        {URGENCY_TONE[u].label}
                       </StatusText>
-                    )}
-                  </button>
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            </div>
+            <ul data-tour="map-list" className="min-h-0 flex-1 overflow-y-auto py-1 max-md:max-h-[50vh]">
+              {located.length === 0 && (
+                <li className="px-4 py-3 text-[13.5px] text-ink-3">Nothing to show with these filters.</li>
+              )}
+              {located.map((o) => {
+                const active = sameEntity(selected, { kind: o.kind, id: o.id });
+                const shelter = o.kind === "shelter" ? shelters.find((s) => s.id === o.id) : null;
+                return (
+                  <li key={`${o.kind}:${o.id}`}>
+                    <button
+                      type="button"
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => select(o)}
+                      className={cn(
+                        "tap flex w-full cursor-pointer items-center justify-between gap-2 px-4 py-2 text-left hover:bg-sunken",
+                        active && "bg-route-soft",
+                      )}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-[14px] font-semibold text-ink">{o.label}</span>
+                        <span className="block truncate text-[12.5px] text-ink-3">
+                          {o.group === "Shelters" ? "Shelter" : "Collection centre"} · {o.detail}
+                        </span>
+                      </span>
+                      {shelter && (
+                        <StatusText tone={URGENCY_TONE[shelterUrgency(shelter)].tone}>
+                          {URGENCY_TONE[shelterUrgency(shelter)].label}
+                        </StatusText>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+              {missing.length > 0 && (
+                <li className="border-t border-line px-4 py-2 text-[12.5px] text-hold">
+                  Not on the map (no location on record): {missing.map((m) => m.label).join(", ")}
                 </li>
-              );
-            })}
-            {missing.length > 0 && (
-              <li className="border-t border-line px-4 py-2 text-[12.5px] text-hold">
-                Not on the map (no location on record): {missing.map((m) => m.label).join(", ")}
-              </li>
-            )}
-          </ul>
-          <p className="border-t border-line px-4 py-2 text-[12px] leading-snug text-ink-3">
-            Sample locations in Delhi for the demo dataset. Volunteers appear only with consent; none have shared a
-            location.
-          </p>
-        </aside>
+              )}
+            </ul>
+            <p className="border-t border-line px-4 py-2 text-[12px] leading-snug text-ink-3">
+              Sample locations in Delhi for the demo dataset. Volunteers appear only with consent; none have shared a
+              location.
+            </p>
+          </aside>
+        </WorkspacePanel>
 
         <div
           className="ops-map relative order-1 h-[58vh] min-h-[320px] min-w-0 md:order-none md:h-auto md:flex-1"
@@ -508,14 +529,24 @@ function MapPage() {
           {!noneLocated && <MapLegend />}
         </div>
 
-        <aside
-          aria-label="Selection details"
-          aria-live="polite"
-          data-tour="map-details"
-          className="order-2 shrink-0 overflow-y-auto border-line bg-surface px-4 py-3 md:order-none md:w-[310px] md:border-l max-md:border-t"
+        <WorkspacePanel
+          id="map-details"
+          side="right"
+          label="details"
+          width={310}
+          toggleTour="map-panel-toggle"
+          className="border-l border-line bg-surface"
+          inlineClassName="order-2 border-t border-line bg-surface"
         >
-          <Details selected={selected} trip={trip} />
-        </aside>
+          <aside
+            aria-label="Selection details"
+            aria-live="polite"
+            data-tour="map-details"
+            className="h-full overflow-y-auto px-4 py-3"
+          >
+            <Details selected={selected} trip={trip} />
+          </aside>
+        </WorkspacePanel>
       </div>
     </div>
   );

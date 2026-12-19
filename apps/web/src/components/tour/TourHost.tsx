@@ -2,6 +2,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { revealInPanels } from "@/components/layout/WorkspacePanel";
 import { normalizePath } from "@/lib/site";
 import { TOURS } from "@/lib/tours";
 import { cn } from "@/lib/utils";
@@ -71,6 +72,11 @@ export function TourHost() {
     let tries = 0;
     const settle = () => {
       const el = step.target ? visibleTarget(step.target) : null;
+      // A target inside a collapsed panel: open the panel; the retry below finds it once it's visible.
+      if (step.target && !el) {
+        const hidden = document.querySelector(`[data-tour="${CSS.escape(step.target)}"]`);
+        if (hidden) revealInPanels(hidden);
+      }
       // Lazy pages (the map, the village) may render their controls a moment later.
       if (step.target && !el && tries++ < 20) {
         raf = window.setTimeout(settle, 150);
