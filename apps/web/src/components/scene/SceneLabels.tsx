@@ -160,7 +160,7 @@ function LabelChip({ item, registry }: { item: VisibleLabelItem; registry: Label
       ref={setNode}
       data-ambient={item.ambient ? "true" : undefined}
       style={{ visibility: "hidden", willChange: "transform" }}
-      className="absolute left-0 top-0 flex select-none items-center gap-2 whitespace-nowrap rounded-md bg-[#0a1322]/85 px-2 py-1 text-[11px] leading-none text-slate-100 shadow-[0_4px_14px_-6px_rgba(0,0,0,0.6)] backdrop-blur-sm"
+      className="absolute left-0 top-0 flex select-none items-center gap-2 whitespace-nowrap rounded-md bg-[#0a1322]/85 px-2 py-1 text-[12px] leading-none text-slate-100 shadow-[0_4px_14px_-6px_rgba(0,0,0,0.6)] backdrop-blur-sm"
     >
       <span
         className={cn(
@@ -172,7 +172,7 @@ function LabelChip({ item, registry }: { item: VisibleLabelItem; registry: Label
         )}
       />
       <span className="font-medium text-white">{item.title}</span>
-      {item.meta && <span className="num text-[10px] text-slate-400">{item.meta}</span>}
+      {item.meta && <span className="num text-[11px] text-slate-400">{item.meta}</span>}
     </div>
   );
 }

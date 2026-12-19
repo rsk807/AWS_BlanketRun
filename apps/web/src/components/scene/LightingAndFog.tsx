@@ -8,10 +8,10 @@ import { useLighting } from "./lighting-presets";
  * lights (windows, lamps, porches) live with the buildings and scale with the
  * same preset.
  */
-export function LightingAndFog({ qualityScale = 1 }: { qualityScale?: number }) {
+export function LightingAndFog({ shadowMapSize = 2048 }: { shadowMapSize?: number }) {
   const preset = useLighting();
   const gl = useThree((s) => s.gl);
-  const shadowSize = qualityScale < 0.8 ? 1024 : 2048;
+  const shadowSize = shadowMapSize;
 
   useEffect(() => {
     gl.toneMappingExposure = preset.exposure;

@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as ConcurrencyRouteImport } from './routes/concurrency'
 import { Route as InventoryRouteImport } from './routes/inventory'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as MapRouteImport } from './routes/map'
 import { Route as NotFoundRouteImport } from './routes/not-found'
 import { Route as SheltersRouteImport } from './routes/shelters'
@@ -37,6 +38,11 @@ const ConcurrencyRoute = ConcurrencyRouteImport.update({
 const InventoryRoute = InventoryRouteImport.update({
   id: '/inventory',
   path: '/inventory',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MapRoute = MapRouteImport.update({
@@ -70,6 +76,7 @@ export interface FileRoutesByFullPath {
   '/activity': typeof ActivityRoute
   '/concurrency': typeof ConcurrencyRoute
   '/inventory': typeof InventoryRoute
+  '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/not-found': typeof NotFoundRoute
   '/shelters': typeof SheltersRoute
@@ -81,6 +88,7 @@ export interface FileRoutesByTo {
   '/activity': typeof ActivityRoute
   '/concurrency': typeof ConcurrencyRoute
   '/inventory': typeof InventoryRoute
+  '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/not-found': typeof NotFoundRoute
   '/shelters': typeof SheltersRoute
@@ -93,6 +101,7 @@ export interface FileRoutesById {
   '/activity': typeof ActivityRoute
   '/concurrency': typeof ConcurrencyRoute
   '/inventory': typeof InventoryRoute
+  '/login': typeof LoginRoute
   '/map': typeof MapRoute
   '/not-found': typeof NotFoundRoute
   '/shelters': typeof SheltersRoute
@@ -106,6 +115,7 @@ export interface FileRouteTypes {
     | '/activity'
     | '/concurrency'
     | '/inventory'
+    | '/login'
     | '/map'
     | '/not-found'
     | '/shelters'
@@ -117,6 +127,7 @@ export interface FileRouteTypes {
     | '/activity'
     | '/concurrency'
     | '/inventory'
+    | '/login'
     | '/map'
     | '/not-found'
     | '/shelters'
@@ -128,6 +139,7 @@ export interface FileRouteTypes {
     | '/activity'
     | '/concurrency'
     | '/inventory'
+    | '/login'
     | '/map'
     | '/not-found'
     | '/shelters'
@@ -140,6 +152,7 @@ export interface RootRouteChildren {
   ActivityRoute: typeof ActivityRoute
   ConcurrencyRoute: typeof ConcurrencyRoute
   InventoryRoute: typeof InventoryRoute
+  LoginRoute: typeof LoginRoute
   MapRoute: typeof MapRoute
   NotFoundRoute: typeof NotFoundRoute
   SheltersRoute: typeof SheltersRoute
@@ -175,6 +188,13 @@ declare module '@tanstack/react-router' {
       path: '/inventory'
       fullPath: '/inventory'
       preLoaderRoute: typeof InventoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/map': {
@@ -220,6 +240,7 @@ const rootRouteChildren: RootRouteChildren = {
   ActivityRoute: ActivityRoute,
   ConcurrencyRoute: ConcurrencyRoute,
   InventoryRoute: InventoryRoute,
+  LoginRoute: LoginRoute,
   MapRoute: MapRoute,
   NotFoundRoute: NotFoundRoute,
   SheltersRoute: SheltersRoute,

@@ -75,7 +75,7 @@ function Countdown({ until }: { until: number }) {
   );
 }
 
-const field = "tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[12.5px] text-ink";
+const field = "tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink";
 
 /** Claim stock for a run. Retries reuse the request id, so a double tap never double-reserves. */
 function ClaimForm() {
@@ -125,7 +125,7 @@ function ClaimForm() {
   };
 
   const label = (id: string, text: string, control: ReactNode) => (
-    <label htmlFor={id} className="flex min-w-0 flex-col gap-1 text-[11.5px] text-ink-3">
+    <label htmlFor={id} className="flex min-w-0 flex-col gap-1 text-[12.5px] text-ink-3">
       {text}
       {control}
     </label>
@@ -211,7 +211,7 @@ function ClaimForm() {
         <Button type="submit" variant="primary" disabled={busy || !volunteerId || !requestId}>
           {busy ? "Reserving…" : "Reserve stock"}
         </Button>
-        <span id="claim-help" className="text-[11px] text-ink-3">
+        <span id="claim-help" className="text-[12px] text-ink-3">
           Request <span className="mono">{requestId ? requestId.slice(0, 8) : "…"}</span> · resubmitting reuses it, so a
           retry never reserves twice.
         </span>
@@ -219,7 +219,7 @@ function ClaimForm() {
       {result && (
         <p
           role={result.tone === "short" ? "alert" : "status"}
-          className={cn("mt-2 text-[12.5px] font-semibold", TONE_TEXT[result.tone])}
+          className={cn("mt-2 text-[13.5px] font-semibold", TONE_TEXT[result.tone])}
         >
           {result.text}
         </p>
@@ -257,7 +257,7 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-[13px] font-semibold text-ink">
+        <p className="text-[14px] font-semibold text-ink">
           {r.quantity} {ITEM_LABEL[r.item as ItemType] ?? r.item} · {centre} → {shelter}
         </p>
         <StatusText tone={st.tone}>
@@ -270,7 +270,7 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
           )}
         </StatusText>
       </div>
-      <p className="text-[11.5px] text-ink-3">
+      <p className="text-[12.5px] text-ink-3">
         {vol}
         {r.vehicleId && (
           <>
@@ -300,7 +300,7 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
             setPin("");
           }}
         >
-          <label htmlFor={`pin-${r.id}`} className="flex flex-col gap-1 text-[11.5px] text-ink-3">
+          <label htmlFor={`pin-${r.id}`} className="flex flex-col gap-1 text-[12.5px] text-ink-3">
             Shelter handover PIN
             <input
               id={`pin-${r.id}`}
@@ -320,7 +320,7 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
       {msg && (
         <p
           role={msg.ok ? "status" : "alert"}
-          className={cn("mt-1.5 text-[12px] font-semibold", msg.ok ? "text-ok" : "text-short")}
+          className={cn("mt-1.5 text-[13px] font-semibold", msg.ok ? "text-ok" : "text-short")}
         >
           {msg.text}
         </p>
@@ -335,17 +335,17 @@ function Notices() {
   const ack = useVillageStore((s) => s.acknowledgeNotice);
   const open = notices.filter((n) => !n.acknowledged);
   return (
-    <Panel id="notices" title="Notices for volunteers" meta={`${open.length} open`}>
+    <Panel id="notices" tour="volunteer-notices" title="Notices for volunteers" meta={`${open.length} open`}>
       {notices.length === 0 ? (
-        <p className="py-3 text-center text-[12.5px] text-ink-3">No notices. Changes to a run appear here.</p>
+        <p className="py-3 text-center text-[13.5px] text-ink-3">No notices. Changes to a run appear here.</p>
       ) : (
         <ul className="-my-1 divide-y divide-line">
           {notices.map((n) => (
             <li key={n.id} className="py-2.5">
-              <p className={cn("text-[12.5px]", n.acknowledged ? "text-ink-3" : "font-semibold text-ink")}>
+              <p className={cn("text-[13.5px]", n.acknowledged ? "text-ink-3" : "font-semibold text-ink")}>
                 {n.message}
               </p>
-              <div className="mt-1 flex items-center justify-between gap-2 text-[11.5px] text-ink-3">
+              <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px] text-ink-3">
                 <span>
                   {volunteers.find((v) => v.id === n.volunteerId)?.name} ·{" "}
                   <time className="mono" dateTime={new Date(n.at).toISOString()}>
@@ -428,22 +428,22 @@ function VolunteerCard({ volunteer }: { volunteer: Volunteer }) {
         <Avatar name={volunteer.name} color={volunteer.coatColor} size="lg" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="truncate text-[14px] font-bold text-ink">{volunteer.name}</h3>
+            <h3 className="truncate text-[15px] font-bold text-ink">{volunteer.name}</h3>
             <ShowInVillage
               entity={{ kind: "volunteer", id: volunteer.id }}
               label={`Show ${volunteer.name} in the 3D village`}
             />
           </div>
-          <p className="text-[12px] text-ink-3">{volunteer.role}</p>
+          <p className="text-[13px] text-ink-3">{volunteer.role}</p>
         </div>
       </div>
-      <p className="mt-2.5 flex items-center gap-2 text-[12px]">
+      <p className="mt-2.5 flex items-center gap-2 text-[13px]">
         <StatusText tone={volunteer.onShift ? "ok" : "neutral"}>
           {volunteer.onShift ? "On shift" : "Off shift"}
         </StatusText>
         <span className="truncate text-ink-2">{activity?.label ?? "Starting shift"}</span>
       </p>
-      <div className="mt-2.5 flex-1 rounded-md bg-sunken px-3 py-2.5 text-[12px]">
+      <div className="mt-2.5 flex-1 rounded-md bg-sunken px-3 py-2.5 text-[13px]">
         {current ? (
           <>
             <div className="flex items-center justify-between gap-2">
@@ -465,7 +465,7 @@ function VolunteerCard({ volunteer }: { volunteer: Volunteer }) {
           <p className="text-ink-3">No assignment yet.</p>
         )}
       </div>
-      <p className="mt-2 text-[11.5px] text-ink-3">
+      <p className="mt-2 text-[12.5px] text-ink-3">
         {completed.length} {completed.length === 1 ? "run" : "runs"} completed this session
       </p>
     </article>
@@ -518,11 +518,12 @@ function VolunteerPage() {
 
       <div className="grid gap-5 xl:grid-cols-12">
         <div className="min-w-0 space-y-5 xl:col-span-7">
-          <Panel id="claim" title="Reserve stock for a run">
+          <Panel id="claim" tour="volunteer-claim" title="Reserve stock for a run">
             <ClaimForm />
           </Panel>
           <Panel
             id="runs"
+            tour="volunteer-runs"
             title="Reservations"
             meta={
               <label className="tap inline-flex cursor-pointer items-center gap-1.5">
@@ -536,11 +537,11 @@ function VolunteerPage() {
               </label>
             }
           >
-            <p role="status" className="text-[12px] font-semibold text-ok empty:hidden">
+            <p role="status" className="text-[13px] font-semibold text-ok empty:hidden">
               {lastResult}
             </p>
             {listed.length === 0 ? (
-              <p className="py-3 text-center text-[12.5px] text-ink-3">No active reservations.</p>
+              <p className="py-3 text-center text-[13.5px] text-ink-3">No active reservations.</p>
             ) : (
               <ul className={cn("divide-y divide-line", lastResult ? "-mb-3" : "-my-3")}>
                 {listed.map((r) => (
@@ -562,10 +563,10 @@ function VolunteerPage() {
                 return (
                   <div key={s.id} className="border-b border-line pb-3 last:border-0 last:pb-0">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-[13px] font-semibold text-ink">{s.name}</p>
+                      <p className="truncate text-[14px] font-semibold text-ink">{s.name}</p>
                       <UrgencyBadge urgency={shelterUrgency(s)} />
                     </div>
-                    <p className="mt-0.5 text-[11.5px] text-ink-3">
+                    <p className="mt-0.5 text-[12.5px] text-ink-3">
                       On site:{" "}
                       <span className="text-ink-2">
                         {liaison
@@ -576,14 +577,14 @@ function VolunteerPage() {
                       </span>
                     </p>
                     {inbound.map((d) => (
-                      <div key={d.id} className="mt-1 flex items-center justify-between gap-2 text-[12px]">
+                      <div key={d.id} className="mt-1 flex items-center justify-between gap-2 text-[13px]">
                         <span className="text-ink-2">
                           {d.vehicleLabel} · <span className="text-ink-3">{d.volunteerName}</span>
                         </span>
                         <PhaseBadge phase={simStatus[d.id]?.phase ?? "waiting"} />
                       </div>
                     ))}
-                    <p className="mt-1 text-[11.5px] text-ink-3">
+                    <p className="mt-1 text-[12.5px] text-ink-3">
                       {open.length === 0
                         ? "All approved supplies received."
                         : `Still needs ${open.map((d) => `${shortfall(d)} ${d.label.toLowerCase()}`).join(", ")}.`}
@@ -596,7 +597,7 @@ function VolunteerPage() {
         </div>
       </div>
 
-      <h2 className="mb-2.5 mt-6 text-[14px] font-bold text-ink">Roster</h2>
+      <h2 className="mb-2.5 mt-6 text-[15px] font-bold text-ink">Roster</h2>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {volunteers.map((v) => (
           <VolunteerCard key={v.id} volunteer={v} />

@@ -2,6 +2,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import {
   Activity,
   Boxes,
+  Compass,
   FlaskConical,
   Home,
   LayoutDashboard,
@@ -9,23 +10,28 @@ import {
   Menu,
   Moon,
   Mountain,
+  Sparkles,
   Sun,
   Truck,
   X,
 } from "lucide-react";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
+import { HelpMenu } from "@/components/tour/HelpMenu";
+import { useTourStore } from "@/components/tour/tour-store";
 import { DATA_SOURCE } from "@/data/data-source";
 import { normalizePath } from "@/lib/site";
 import { setTheme, useTheme } from "@/lib/theme";
+import { tourForPath } from "@/lib/tours";
 import { cn } from "@/lib/utils";
+import { rememberDashboardPath, saveViewPreference } from "@/lib/view-preference";
 import { useVillageStore } from "@/store/village-store";
 
+/** The dashboard workspaces. The 3D village is a separate full-screen experience. */
 export const NAV_ITEMS = [
-  { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/map", label: "Live Map", icon: MapIcon },
-  { href: "/village", label: "Village 3D", icon: Mountain },
   { href: "/inventory", label: "Inventory", icon: Boxes },
   { href: "/shelters", label: "Shelters & Demand", icon: Home },
   { href: "/volunteer", label: "Volunteers & Dispatch", icon: Truck },
@@ -33,25 +39,54 @@ export const NAV_ITEMS = [
   { href: "/activity", label: "Activity", icon: Activity },
 ] as const;
 
-/** Full-bleed workspaces manage their own layout and scrolling. */
-const FULL_BLEED = new Set(["/village", "/map"]);
+/** Pages that take the whole screen, with no sidebar or top bar. */
+const FULL_SCREEN = new Set(["/village", "/login"]);
+/** Pages inside the shell that manage their own height and scrolling. */
+const FULL_BLEED = new Set(["/map"]);
 
-function ThemeToggle({ className }: { className?: string }) {
+function ThemeToggle({ className, withLabel = false }: { className?: string; withLabel?: boolean }) {
   const theme = useTheme();
   const next = theme === "dark" ? "light" : "dark";
+  const label = next === "dark" ? "Switch to the Obsidian dark theme" : "Switch to the Frosted light theme";
   return (
     <button
       type="button"
       onClick={() => setTheme(next)}
       className={cn(
-        "tap inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-2 hover:bg-sunken hover:text-ink",
+        "tap inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-md text-ink-2 hover:bg-sunken hover:text-ink",
+        withLabel ? "px-2.5 text-[14px] font-semibold" : "w-9",
         className,
       )}
-      aria-label={`Switch to ${next} theme`}
-      title={`Switch to ${next} theme`}
+      aria-label={withLabel ? undefined : label}
+      title={label}
     >
-      {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+      {theme === "dark" ? <Sun className="size-4" aria-hidden /> : <Moon className="size-4" aria-hidden />}
+      {withLabel && (next === "dark" ? "Obsidian (dark)" : "Frosted (light)")}
     </button>
+  );
+}
+
+/** The switch into the full-screen village. Prominent on purpose. */
+function OpenVillageButton({ compact = false }: { compact?: boolean }) {
+  return (
+    <Link
+      to="/village"
+      data-tour="open-3d"
+      className={cn(
+        "tap inline-flex h-9 shrink-0 items-center gap-2 rounded-md bg-accent font-semibold text-accent-ink shadow-[var(--shadow-card)] transition-opacity hover:opacity-90",
+        compact ? "px-3 text-[13.5px]" : "px-3.5 text-[14px]",
+      )}
+    >
+      <Mountain className="size-4" aria-hidden />
+      {compact ? (
+        <>
+          <span aria-hidden>3D</span>
+          <span className="sr-only">Open 3D Village</span>
+        </>
+      ) : (
+        "Open 3D Village"
+      )}
+    </Link>
   );
 }
 
@@ -59,7 +94,7 @@ function OpenNoticeCount() {
   const open = useVillageStore((s) => s.notices.filter((n) => !n.acknowledged).length);
   if (open === 0) return null;
   return (
-    <span className="num ml-auto rounded bg-hold-soft px-1.5 text-[11px] font-bold text-hold">
+    <span className="num ml-auto rounded bg-hold-soft px-1.5 text-[12px] font-bold text-hold">
       {open}
       <span className="sr-only"> unread notices</span>
     </span>
@@ -78,13 +113,13 @@ function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () 
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "tap flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-semibold transition-colors",
+                "tap flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[14px] font-medium transition-colors",
                 active
-                  ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line)]"
+                  ? "bg-surface font-semibold text-ink shadow-[inset_2px_0_0_var(--accent),0_0_0_1px_var(--line)]"
                   : "text-ink-2 hover:bg-sunken hover:text-ink",
               )}
             >
-              <Icon className={cn("size-4 shrink-0", active ? "text-route" : "text-ink-3")} aria-hidden />
+              <Icon className={cn("size-4 shrink-0", active ? "text-accent" : "text-ink-3")} aria-hidden />
               <span className="truncate">{label}</span>
               {href === "/volunteer" && <OpenNoticeCount />}
             </Link>
@@ -97,7 +132,7 @@ function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () 
 
 function DataSourceNote({ className }: { className?: string }) {
   return (
-    <p className={cn("text-[11px] leading-snug text-ink-3", className)}>
+    <p className={cn("text-[12.5px] leading-snug text-ink-3", className)}>
       <span className="mb-0.5 flex items-center gap-1.5 font-semibold text-ink-2">
         <span className="size-1.5 rounded-full bg-hold" aria-hidden />
         {DATA_SOURCE.label}
@@ -107,23 +142,153 @@ function DataSourceNote({ className }: { className?: string }) {
   );
 }
 
+function DataSourcePill() {
+  return (
+    <span
+      data-tour="data-source"
+      className="mono inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-[12px] uppercase tracking-[0.08em] text-ink-2"
+      title={DATA_SOURCE.detail}
+    >
+      <span className="size-1.5 rounded-full bg-hold" aria-hidden />
+      {DATA_SOURCE.label} · not live
+    </span>
+  );
+}
+
+/** Mobile navigation drawer: modal, focus kept inside, Esc or the scrim closes it. */
+function MobileDrawer({ pathname, onClose }: { pathname: string; onClose: () => void }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const start = useTourStore((s) => s.start);
+  const pageTour = tourForPath(pathname);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    panel?.querySelector<HTMLElement>("button, a")?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab" || !panel) return;
+      const focusable = [...panel.querySelectorAll<HTMLElement>("a[href], button:not([disabled])")];
+      const first = focusable[0];
+      const last = focusable.at(-1);
+      if (!first || !last) return;
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [onClose]);
+
+  const tourButton =
+    "tap flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[14px] font-medium text-ink-2 hover:bg-sunken hover:text-ink";
+
+  return (
+    <div className="fixed inset-0 z-50 lg:hidden">
+      <div className="animate-fade-in absolute inset-0 bg-[rgb(8_14_28/0.42)]" onClick={onClose} aria-hidden />
+      <div
+        ref={panelRef}
+        id="mobile-nav"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Navigation"
+        className="animate-panel-in absolute inset-y-0 left-0 flex w-[min(320px,86vw)] flex-col overflow-y-auto border-r border-line bg-rail px-3 pb-5 pt-3 shadow-[var(--shadow-pop)]"
+      >
+        <div className="mb-4 flex items-center justify-between px-1">
+          <Link to="/" onClick={onClose} className="flex items-center gap-2 text-ink">
+            <BrandIcon className="size-7" />
+            <BrandWordmark className="text-[15px]" />
+          </Link>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close navigation"
+            className="tap inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-ink-2 hover:bg-sunken"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+        <nav aria-label="Primary">
+          <NavLinks pathname={pathname} onNavigate={onClose} />
+        </nav>
+        <div className="mt-4 space-y-0.5 border-t border-line pt-3">
+          <p className="eyebrow px-2.5 pb-1">Help</p>
+          {pageTour && (
+            <button
+              type="button"
+              className={tourButton}
+              onClick={() => {
+                onClose();
+                start(pageTour);
+              }}
+            >
+              <Compass className="size-4 shrink-0 text-ink-3" aria-hidden />
+              Take a guided tour of this page
+            </button>
+          )}
+          <button
+            type="button"
+            className={tourButton}
+            onClick={() => {
+              onClose();
+              start("welcome");
+            }}
+          >
+            <Sparkles className="size-4 shrink-0 text-ink-3" aria-hidden />
+            Welcome tour
+          </button>
+          <ThemeToggle withLabel className="w-full justify-start" />
+        </div>
+        <DataSourceNote className="mt-auto px-2.5 pt-5" />
+      </div>
+    </div>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   // Hosting serves "/map/" as well as "/map": compare without the trailing slash.
   const pathname = normalizePath(useRouterState({ select: (s) => s.location.pathname }));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const fullScreen = FULL_SCREEN.has(pathname);
   const fullBleed = FULL_BLEED.has(pathname);
 
+  // Remember which experience was used last, and the dashboard page to return to.
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMobileMenuOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [mobileMenuOpen]);
+    if (pathname === "/login" || pathname === "/not-found") return;
+    saveViewPreference(pathname === "/village" ? "village" : "dashboard");
+    if (pathname !== "/village") rememberDashboardPath(pathname);
+  }, [pathname]);
+
+  useEffect(() => setMobileMenuOpen(false), [pathname]);
+
+  const closeMenu = React.useCallback(() => {
+    setMobileMenuOpen(false);
+    menuButtonRef.current?.focus();
+  }, [setMobileMenuOpen]);
+
+  if (fullScreen) {
+    return (
+      <main id="main" tabIndex={-1} className="h-dvh w-full outline-none">
+        {children}
+      </main>
+    );
+  }
 
   return (
-    <div className="min-h-dvh w-full bg-canvas text-ink lg:grid lg:grid-cols-[228px_minmax(0,1fr)]">
+    <div className="min-h-dvh w-full text-ink lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
       <a
         href="#main"
         className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm font-semibold text-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
@@ -131,65 +296,77 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      {/* Desktop sidebar */}
+      {/* Desktop sidebar: fixed to the viewport, scrolls on its own if it ever overflows. */}
       <aside
         data-app-chrome
         className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-rail px-3 pb-4 pt-4 lg:flex"
       >
         <Link to="/" className="mb-6 flex items-center gap-2.5 px-1.5 text-ink">
           <BrandIcon className="size-8" />
-          <BrandWordmark className="text-[15px]" />
+          <BrandWordmark className="text-[16px]" />
         </Link>
-        <nav aria-label="Primary" className="flex-1 overflow-y-auto">
+        <nav aria-label="Primary" data-tour="nav" className="-mx-1 flex-1 overflow-y-auto px-1">
           <NavLinks pathname={pathname} />
         </nav>
-        <div className="space-y-3 border-t border-line pt-3">
+        <div className="border-t border-line pt-3">
           <DataSourceNote className="px-1.5" />
-          <ThemeToggle />
         </div>
       </aside>
 
-      {/* Mobile and tablet top bar */}
-      <header data-app-chrome className="sticky top-0 z-40 border-b border-line bg-rail/95 backdrop-blur lg:hidden">
-        <div className="flex h-14 items-center justify-between gap-3 px-3">
-          <Link to="/" className="flex items-center gap-2 text-ink">
-            <BrandIcon className="size-7" />
-            <BrandWordmark className="text-[14px]" />
-          </Link>
-          <div className="flex items-center gap-1">
+      <div className="flex min-w-0 flex-col">
+        {/* Desktop top bar */}
+        <header
+          data-app-chrome
+          className="sticky top-0 z-40 hidden h-14 items-center gap-3 border-b border-line bg-canvas/85 px-6 backdrop-blur-md lg:flex"
+        >
+          <DataSourcePill />
+          <div className="ml-auto flex items-center gap-1.5">
+            <HelpMenu />
             <ThemeToggle />
-            <button
-              type="button"
-              className="tap inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-ink-2 hover:bg-sunken"
-              aria-label={mobileMenuOpen ? "Close navigation" : "Open navigation"}
-              aria-expanded={mobileMenuOpen}
-              aria-controls="mobile-nav"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-            >
-              {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
-            </button>
+            <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+            <OpenVillageButton />
           </div>
-        </div>
-        {mobileMenuOpen && (
-          <nav id="mobile-nav" aria-label="Primary" className="animate-fade-in border-t border-line px-2 py-2">
-            <NavLinks pathname={pathname} onNavigate={() => setMobileMenuOpen(false)} />
-            <DataSourceNote className="px-2.5 pb-1 pt-3" />
-          </nav>
-        )}
-      </header>
+        </header>
 
-      <main
-        id="main"
-        tabIndex={-1}
-        className={cn(
-          "min-w-0 outline-none",
-          fullBleed
-            ? "h-[calc(100dvh-3.5rem)] lg:h-dvh"
-            : "mx-auto w-full max-w-[1240px] px-4 pb-16 pt-6 sm:px-6 lg:px-8",
-        )}
-      >
-        {children}
-      </main>
+        {/* Phone and tablet top bar */}
+        <header data-app-chrome className="sticky top-0 z-40 border-b border-line bg-rail/95 backdrop-blur lg:hidden">
+          <div className="flex h-14 items-center justify-between gap-2 px-3">
+            <Link to="/" className="flex min-w-0 items-center gap-2 text-ink">
+              <BrandIcon className="size-7" />
+              <BrandWordmark className="text-[15px]" />
+            </Link>
+            <div className="flex items-center gap-1.5">
+              <OpenVillageButton compact />
+              <button
+                ref={menuButtonRef}
+                type="button"
+                data-tour="nav"
+                className="tap inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-ink-2 hover:bg-sunken"
+                aria-label="Open navigation"
+                aria-expanded={mobileMenuOpen}
+                aria-controls="mobile-nav"
+                onClick={() => setMobileMenuOpen(true)}
+              >
+                <Menu className="size-5" />
+              </button>
+            </div>
+          </div>
+        </header>
+        {mobileMenuOpen && <MobileDrawer pathname={pathname} onClose={closeMenu} />}
+
+        <main
+          id="main"
+          tabIndex={-1}
+          className={cn(
+            "min-w-0 outline-none",
+            fullBleed
+              ? "md:h-[calc(100dvh-3.5rem)]"
+              : "mx-auto w-full max-w-[1320px] px-4 pb-16 pt-6 sm:px-6 lg:px-8 lg:pt-7",
+          )}
+        >
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

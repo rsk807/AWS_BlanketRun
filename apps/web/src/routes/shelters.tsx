@@ -70,7 +70,7 @@ function useFeedback() {
   const node = msg ? (
     <p
       role={msg.ok ? "status" : "alert"}
-      className={cn("mt-2 text-[12px] font-semibold", msg.ok ? "text-ok" : "text-short")}
+      className={cn("mt-2 text-[13px] font-semibold", msg.ok ? "text-ok" : "text-short")}
     >
       {msg.text}
     </p>
@@ -132,7 +132,7 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
             inputMode="numeric"
             value={qty}
             onChange={(e) => setQty(e.target.value)}
-            className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[12.5px] text-ink"
+            className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink"
           />
           <Button type="submit" variant="primary">
             Save
@@ -176,11 +176,11 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
 function RequirementTable({ shelter, need }: { shelter: Shelter; need: NeedRecord }) {
   const band = DEFAULT_DEMAND_POLICY.bands.find((b) => b.id === need.band);
   return (
-    <div className="-mx-4 overflow-x-auto px-4">
-      <table className="w-full min-w-[720px] text-[12.5px]">
+    <div className="relative -mx-4 overflow-x-auto px-4">
+      <table className="w-full min-w-[720px] text-[13.5px]">
         <caption className="sr-only">Tonight&apos;s requirement at {shelter.name}</caption>
         <thead>
-          <tr className="text-left text-[11px] text-ink-3">
+          <tr className="text-left text-[12px] text-ink-3">
             <th scope="col" className="py-1.5 pr-3 font-medium">
               Item
             </th>
@@ -225,12 +225,12 @@ function RequirementTable({ shelter, need }: { shelter: Shelter; need: NeedRecor
                 <td className="py-2 pr-3">
                   <StatusText tone={st.tone}>{st.label}</StatusText>
                   {row.approved !== null && row.status !== "REJECTED" && (
-                    <span className="num block text-[11.5px] text-ink-3">
+                    <span className="num block text-[12.5px] text-ink-3">
                       {row.approved} approved, {row.deliveredAgainstApproval} delivered
                     </span>
                   )}
                   {changed && (
-                    <span className="block text-[11.5px] text-hold">
+                    <span className="block text-[12.5px] text-hold">
                       Suggestion is now {row.suggested} (was {row.suggestedAtDecision} when decided)
                     </span>
                   )}
@@ -238,7 +238,7 @@ function RequirementTable({ shelter, need }: { shelter: Shelter; need: NeedRecor
                 <td className="num py-2 pr-3 text-right font-semibold text-ink">
                   {out.approved}
                   {out.pending > 0 && (
-                    <span className="block text-[11px] font-normal text-hold">{out.pending} pending</span>
+                    <span className="block text-[12px] font-normal text-hold">{out.pending} pending</span>
                   )}
                 </td>
                 <td className="py-2">
@@ -249,7 +249,7 @@ function RequirementTable({ shelter, need }: { shelter: Shelter; need: NeedRecor
           })}
         </tbody>
       </table>
-      <p className="mt-1 text-[11px] text-ink-3">
+      <p className="mt-1 text-[12px] text-ink-3">
         Required = occupancy ({need.occupancy}) × per person. Suggested = required − at shelter, never below 0.
         Decisions are kept when the forecast or counts change; a changed suggestion is flagged instead.
       </p>
@@ -269,14 +269,14 @@ function CountField({
   onChange: (v: string) => void;
 }) {
   return (
-    <label htmlFor={id} className="flex flex-col gap-1 text-[11.5px] text-ink-3">
+    <label htmlFor={id} className="flex flex-col gap-1 text-[12.5px] text-ink-3">
       {label}
       <input
         id={id}
         inputMode="numeric"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="tap num h-8 w-24 rounded-md border border-line-strong bg-surface px-2 text-[12.5px] text-ink"
+        className="tap num h-8 w-24 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink"
       />
     </label>
   );
@@ -309,7 +309,7 @@ function CountsForm({ shelter }: { shelter: Shelter }) {
       </div>
       {fb.node}
       {shelter.stockVerifiedMinutesAgo !== undefined && (
-        <p className="mt-1.5 text-[11px] text-ink-3">
+        <p className="mt-1.5 text-[12px] text-ink-3">
           Stock last counted {shelter.stockVerifiedMinutesAgo} minutes before the sample scenario started.
         </p>
       )}
@@ -327,14 +327,14 @@ function ChangeReview({ change }: { change: RouteChange }) {
   const vanOf = (id: string) => reservations.find((r) => r.id === id)?.vehicleId ?? id;
   return (
     <div className="rounded-md border border-[color-mix(in_oklab,var(--change)_40%,var(--line))] bg-change-soft px-3 py-2.5">
-      <p className="text-[13px] font-bold text-ink">
+      <p className="text-[14px] font-bold text-ink">
         Proposed change: {label} approval {change.fromApproved} → {change.toApproved}
       </p>
-      <p className="mt-0.5 text-[12px] text-ink-2">
+      <p className="mt-0.5 text-[13px] text-ink-2">
         {p.allocated} already allocated against {p.newOutstanding} still needed, so {p.surplus} would be surplus.
         Nothing moves until you confirm.
       </p>
-      <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[12px] text-ink">
+      <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-[13px] text-ink">
         {p.holdAdjustments.map((h) => (
           <li key={h.reservationId}>
             Reduce the uncollected hold <span className="mono">{h.reservationId}</span> from {h.fromQuantity} to{" "}
@@ -354,7 +354,7 @@ function ChangeReview({ change }: { change: RouteChange }) {
         ))}
       </ul>
       {p.notifyVolunteers.length > 0 && (
-        <p className="mt-1 text-[11.5px] text-ink-3">The affected volunteers are notified and must acknowledge.</p>
+        <p className="mt-1 text-[12.5px] text-ink-3">The affected volunteers are notified and must acknowledge.</p>
       )}
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Button
@@ -387,10 +387,10 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
     <section aria-labelledby={titleId} className="min-w-0 rounded-lg border border-line bg-surface">
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
-          <h2 id={titleId} className="text-[15px] font-bold text-ink">
+          <h2 id={titleId} className="text-[16px] font-bold text-ink">
             {shelter.name}
           </h2>
-          <p className="text-[12px] text-ink-3">
+          <p className="text-[13px] text-ink-3">
             {shelter.district} · {shelter.occupancy} people tonight · {shelter.capacity} beds
           </p>
         </div>
@@ -400,9 +400,9 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
         </div>
       </header>
       <div className="space-y-3 px-4 py-3">
-        <p className="text-[12.5px] text-ink-2">{urgencyReason(shelter)}</p>
+        <p className="text-[13.5px] text-ink-2">{urgencyReason(shelter)}</p>
         {night && (
-          <p className="text-[12px] text-ink-3">
+          <p className="text-[13px] text-ink-3">
             Night {fmtLocalWallClock(night.startLocal)} to {fmtLocalWallClock(night.endLocal)} (shelter time):{" "}
             {night.minTemperatureC === null ? (
               <span className="text-hold">not enough forecast data</span>
@@ -418,7 +418,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
         {need ? (
           <RequirementTable shelter={shelter} need={need} />
         ) : (
-          <p className="rounded-md bg-sunken px-3 py-2 text-[12.5px] text-ink-2">
+          <p className="rounded-md bg-sunken px-3 py-2 text-[13.5px] text-ink-2">
             No suggestion tonight: the forecast is missing or too old. Approved requests stay as they are.
           </p>
         )}
@@ -428,10 +428,10 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
         <CountsForm key={`${shelter.occupancy}:${shelter.stock.BLANKET}:${shelter.stock.JACKET}`} shelter={shelter} />
         {need && (
           <details>
-            <summary className="tap inline-flex cursor-pointer items-center text-[12.5px] font-semibold text-ink-2">
+            <summary className="tap inline-flex cursor-pointer items-center text-[13.5px] font-semibold text-ink-2">
               History ({need.history.length})
             </summary>
-            <ol className="mt-1.5 space-y-1 text-[12px]">
+            <ol className="mt-1.5 space-y-1 text-[13px]">
               {need.history.map((h, i) => (
                 <li key={i} className="grid grid-cols-[4.5rem_1fr] gap-2">
                   <time className="mono text-ink-3" dateTime={h.at}>
@@ -474,15 +474,15 @@ function SheltersPage() {
         Uses a scripted sample forecast, not live weather. A planned backend would fetch the Open-Meteo forecast for
         each shelter every hour and run the same calculation shown here.
       </SourceNotice>
-      <div className="mb-5 space-y-3">
+      <div className="mb-5 space-y-3" data-tour="shelters-forecast">
         <ForecastProvenance />
         <ColdWaveAlert compact />
       </div>
       <div className="grid gap-5 xl:grid-cols-12">
-        <div className="min-w-0 space-y-5 xl:col-span-8">
+        <div id="pending" className="min-w-0 scroll-mt-20 space-y-5 xl:col-span-8" data-tour="shelters-list">
           {status !== "ready" ? (
             <Panel title="Shelters">
-              <p className="py-6 text-center text-[12.5px] text-ink-3">
+              <p className="py-6 text-center text-[13.5px] text-ink-3">
                 {status === "error" ? "Demand data could not be loaded." : "Loading tonight's demand…"}
               </p>
             </Panel>
@@ -490,8 +490,17 @@ function SheltersPage() {
             [...shelters].toSorted(byUrgency).map((s) => <ShelterSection key={s.id} shelter={s} />)
           )}
         </div>
-        <div className="min-w-0 xl:col-span-4">
-          <DemandSupplyPanel className="xl:sticky xl:top-4" />
+        <div className="min-w-0 space-y-5 xl:col-span-4">
+          <DemandSupplyPanel />
+          <Panel id="register" title="Register a shelter">
+            <p className="text-[14px] leading-relaxed text-ink-2">
+              New shelters are registered by a platform administrator once accounts are connected. Each one needs a
+              name, an address with a map location, its bed capacity, and the manager who will confirm deliveries.
+            </p>
+            <p className="mt-2 text-[13px] text-ink-3">
+              Not available in this sample build: there is no backend to store a new shelter yet.
+            </p>
+          </Panel>
         </div>
       </div>
     </div>

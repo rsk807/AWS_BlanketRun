@@ -1,12 +1,16 @@
+import geistLatin from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { HeadContent, Link, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
 
 import { INTRO_GATE_SCRIPT } from "@/components/brand/brand-assets";
 import { IntroReveal } from "@/components/brand/IntroReveal";
 import { AppShell } from "@/components/layout/AppShell";
 import { LiveAnnouncer, OperationsRunner } from "@/components/ops/OperationsRunner";
+import { TourHost } from "@/components/tour/TourHost";
+import { TourOffer } from "@/components/tour/TourOffer";
 import { useLocalClockDriver } from "@/lib/local-clock";
 import { NOT_FOUND_GATE_SCRIPT, SITE_DESCRIPTION, SITE_NAME, SITE_URL } from "@/lib/site";
 import { THEME_SCRIPT } from "@/lib/theme";
+import { VIEW_GATE_SCRIPT } from "@/lib/view-preference";
 import { SimulationRunner } from "@/simulation/SimulationRunner";
 import appCss from "@/styles/app.css?url";
 
@@ -19,8 +23,8 @@ export const Route = createRootRoute({
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: `${SITE_NAME} | Winter relief operations` },
       { name: "description", content: SITE_DESCRIPTION },
-      { name: "theme-color", content: "#f6f5f1", media: "(prefers-color-scheme: light)" },
-      { name: "theme-color", content: "#111216", media: "(prefers-color-scheme: dark)" },
+      { name: "theme-color", content: "#e9f1f8", media: "(prefers-color-scheme: light)" },
+      { name: "theme-color", content: "#0f1115", media: "(prefers-color-scheme: dark)" },
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: SITE_NAME },
       { property: "og:image", content: `${SITE_URL}/branding/blanket-run-primary.png` },
@@ -31,6 +35,8 @@ export const Route = createRootRoute({
       { name: "twitter:image", content: `${SITE_URL}/branding/blanket-run-primary.png` },
     ],
     links: [
+      // The interface face is needed on every page; the others load only when used.
+      { rel: "preload", href: geistLatin, as: "font", type: "font/woff2", crossOrigin: "anonymous" },
       { rel: "stylesheet", href: appCss },
       // Shelter mark (Logo 1) is the application icon.
       { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
@@ -39,8 +45,14 @@ export const Route = createRootRoute({
       { rel: "manifest", href: "/site.webmanifest" },
     ],
     // All decide before first paint: unknown paths go to the not-found page,
-    // then the theme class, then whether the opening reveal plays.
-    scripts: [{ children: NOT_FOUND_GATE_SCRIPT }, { children: THEME_SCRIPT }, { children: INTRO_GATE_SCRIPT }],
+    // a fresh load of "/" goes to the village if that was used last, then the
+    // theme class, then whether the opening reveal plays.
+    scripts: [
+      { children: NOT_FOUND_GATE_SCRIPT },
+      { children: VIEW_GATE_SCRIPT },
+      { children: THEME_SCRIPT },
+      { children: INTRO_GATE_SCRIPT },
+    ],
   }),
   component: RootComponent,
   notFoundComponent: NotFound,
@@ -58,6 +70,8 @@ function RootComponent() {
       <AppShell>
         <Outlet />
       </AppShell>
+      <TourHost />
+      <TourOffer />
     </RootDocument>
   );
 }
@@ -70,7 +84,7 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
       <head>
         <HeadContent />
       </head>
-      <body className="bg-canvas font-sans text-ink antialiased selection:bg-route-soft">
+      <body className="font-sans text-ink antialiased selection:bg-route-soft">
         {children}
         <Scripts />
       </body>
@@ -85,7 +99,7 @@ export function NotFound() {
       <h1 className="mt-2 text-2xl font-bold text-ink">Page not found</h1>
       <p className="mt-2 text-sm text-ink-2">The page you followed does not exist or has moved.</p>
       <Link to="/" className="tap mt-5 inline-flex items-center text-sm font-semibold text-route hover:underline">
-        Back to the overview
+        Back to the dashboard
       </Link>
     </div>
   );

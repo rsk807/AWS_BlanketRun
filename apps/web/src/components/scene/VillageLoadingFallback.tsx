@@ -37,7 +37,7 @@ export function VillageLoadingFallback({ error, onRetry }: { error?: string | nu
           <span className="relative block h-px w-28 overflow-hidden bg-white/10">
             <span className="absolute inset-y-0 left-0 w-1/3 bg-sky-300/70 motion-safe:animate-[loading-bar_1.4s_ease-in-out_infinite]" />
           </span>
-          <p className="text-[11px] tracking-wide text-slate-400">Preparing the village</p>
+          <p className="text-[12px] tracking-wide text-slate-400">Preparing the village</p>
         </div>
       )}
     </div>

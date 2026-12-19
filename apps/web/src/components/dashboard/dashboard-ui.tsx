@@ -26,8 +26,8 @@ export function ViewHeader({ title, purpose, actions }: { title: string; purpose
       <div className="flex items-center gap-3">
         {actions}
         <span className="flex flex-col items-end leading-none">
-          <LiveClock className="num text-[13px] font-bold text-ink" />
-          <span className="mt-1 text-[10.5px] text-ink-3">Your local time</span>
+          <LiveClock className="num text-[14px] font-bold text-ink" />
+          <span className="mt-1 text-[11.5px] text-ink-3">Your local time</span>
         </span>
       </div>
     </header>
@@ -42,6 +42,7 @@ export function Panel({
   className,
   bodyClassName,
   id,
+  tour,
 }: {
   title: ReactNode;
   meta?: ReactNode;
@@ -49,17 +50,21 @@ export function Panel({
   className?: string;
   bodyClassName?: string;
   id?: string;
+  /** `data-tour` anchor for guided tours. */
+  tour?: string;
 }) {
   return (
     <section
+      id={id}
+      data-tour={tour}
       aria-labelledby={id ? `${id}-title` : undefined}
-      className={cn("flex min-w-0 flex-col rounded-lg border border-line bg-surface", className)}
+      className={cn("flex min-w-0 scroll-mt-20 flex-col rounded-lg border border-line bg-surface", className)}
     >
       <div className="flex min-h-11 items-center justify-between gap-3 border-b border-line px-4 py-2">
-        <h2 id={id ? `${id}-title` : undefined} className="text-[13.5px] font-bold text-ink">
+        <h2 id={id ? `${id}-title` : undefined} className="text-[14.5px] font-bold text-ink">
           {title}
         </h2>
-        {meta && <div className="text-[12px] text-ink-3">{meta}</div>}
+        {meta && <div className="text-[13px] text-ink-3">{meta}</div>}
       </div>
       <div className={cn("min-w-0 flex-1 px-4 py-3", bodyClassName)}>{children}</div>
     </section>
@@ -108,9 +113,9 @@ export function Metric({
 }) {
   return (
     <div className="min-w-0 px-4 py-3">
-      <p className="truncate text-[12px] font-medium text-ink-3">{label}</p>
+      <p className="truncate text-[13px] font-medium text-ink-3">{label}</p>
       <p className={cn("num mt-0.5 text-[1.4rem] font-extrabold leading-tight", TONE_TEXT[tone])}>{value}</p>
-      {sub && <p className="truncate text-[11.5px] text-ink-3">{sub}</p>}
+      {sub && <p className="truncate text-[12.5px] text-ink-3">{sub}</p>}
     </div>
   );
 }
@@ -140,7 +145,7 @@ export function StatusText({ tone, children, className }: { tone: Tone; children
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] font-semibold",
+        "inline-flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold",
         TONE_TEXT[tone],
         className,
       )}
@@ -213,11 +218,26 @@ export function useShowInVillage() {
 export function ShowInVillage({
   entity,
   label = "Show in the 3D village",
+  withText = false,
 }: {
   entity: NonNullable<SelectedEntity>;
   label?: string;
+  /** Show a visible "3D village" label next to the icon. */
+  withText?: boolean;
 }) {
   const show = useShowInVillage();
+  if (withText)
+    return (
+      <button
+        type="button"
+        onClick={() => show(entity)}
+        aria-label={label}
+        className="tap inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-2.5 text-[13px] font-semibold text-ink hover:bg-sunken"
+      >
+        <Box className="size-3.5" aria-hidden />
+        Show in 3D
+      </button>
+    );
   return (
     <button
       type="button"
@@ -242,7 +262,7 @@ export function Avatar({ name, color, size = "md" }: { name: string; color: stri
     <span
       className={cn(
         "flex shrink-0 items-center justify-center rounded-full bg-sunken font-bold text-ink ring-2",
-        size === "lg" ? "size-11 text-sm" : "size-8 text-[11px]",
+        size === "lg" ? "size-11 text-sm" : "size-8 text-[12px]",
       )}
       style={{ ["--tw-ring-color" as string]: color }}
       aria-hidden
@@ -263,7 +283,7 @@ export function Button({
       type="button"
       {...props}
       className={cn(
-        "tap inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        "tap inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-3 text-[13.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         variant === "primary" && "bg-route text-white hover:opacity-90 dark:text-[#0d1520]",
         variant === "secondary" && "border border-line-strong bg-surface text-ink hover:bg-sunken",
         variant === "ghost" && "text-ink-2 hover:bg-sunken hover:text-ink",
@@ -279,7 +299,7 @@ export function Button({
 /** Notice explaining where the numbers come from. Shown once per page, near the top. */
 export function SourceNotice({ children }: { children: ReactNode }) {
   return (
-    <p className="mb-5 flex items-start gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-[12px] leading-relaxed text-ink-2">
+    <p className="mb-5 flex items-start gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-[13px] leading-relaxed text-ink-2">
       <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-hold" aria-hidden />
       <span>{children}</span>
     </p>

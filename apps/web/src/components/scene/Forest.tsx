@@ -228,7 +228,21 @@ function TreeBatch({
   );
 }
 
-export function Forest() {
+/** Trees this close to the village centre are always drawn, so the village looks the same at every quality level. */
+const CORE_RADIUS = 24;
+
+/** Stable 0..1 value per position: the same trees are thinned on every load. */
+function positionHash(x: number, z: number) {
+  const v = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/**
+ * @param density share of outer-forest trees to draw (0..1). Lower graphics
+ * quality thins only the forest edge, which cuts triangles without changing
+ * the village itself.
+ */
+export function Forest({ density = 1 }: { density?: number }) {
   const centres = useVillageStore((s) => s.centres);
   const shelters = useVillageStore((s) => s.shelters);
   const volunteers = useVillageStore((s) => s.volunteers);
@@ -244,8 +258,10 @@ export function Forest() {
         return { x: bay.center[0], z: bay.center[1], r: TURN.bayHalfLength + 0.9 };
       }),
     ];
-    return scatterTrees(obstacles);
-  }, [centres, shelters, volunteers]);
+    const all = scatterTrees(obstacles);
+    if (density >= 1) return all;
+    return all.filter((t) => Math.hypot(t.x, t.z) < CORE_RADIUS || positionHash(t.x, t.z) < density);
+  }, [centres, shelters, volunteers, density]);
 
   const batches = useMemo(
     () =>
