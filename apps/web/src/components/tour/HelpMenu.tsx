@@ -19,10 +19,13 @@ export function HelpMenu({
   tone = "page",
   extra,
   className,
+  compactLabel = false,
 }: {
   tone?: "page" | "scene";
   extra?: ReactNode;
   className?: string;
+  /** Icon only below 1700px, where the village toolbar is full. The name stays for assistive tech. */
+  compactLabel?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [resetDone, setResetDone] = useState(false);
@@ -83,7 +86,7 @@ export function HelpMenu({
         )}
       >
         <CircleHelp className="size-4" aria-hidden />
-        Help
+        <span className={cn(compactLabel && "max-[1699px]:sr-only")}>Help</span>
       </button>
       {open && (
         <div

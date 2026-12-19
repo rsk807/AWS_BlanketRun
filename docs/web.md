@@ -24,7 +24,7 @@ bun run --filter @blanketrun/web test    # store and routing tests
 | `/volunteer` | Volunteers & dispatch | Reserve stock, collect, hand over with the shelter PIN, notices, printable manifest |
 | `/concurrency` | Concurrency lab | Step-by-step model of two volunteers claiming the same stock |
 | `/activity` | Activity | Session log with filters |
-| `/login` | Sign-in preview | Design preview only. Sign-in is **off**: nothing is sent and nothing redirects here. The top bar's **Sign in** link and the mobile menu's **Account** section open it; it is not in the sitemap and it is `noindex`. See [Sign-in preview](#sign-in-preview) |
+| `/login` | Sign in and accounts | Sign in, create an account, volunteer request, invitation, recovery, MFA. Opened from **Sign in** in the top bar and the village toolbar, and the mobile menu's **Account** section; not in the sitemap, `noindex`. See [Sign-in and accounts](#sign-in-and-accounts) |
 
 The map and the 3D village share one selection. Pick a shelter in either and
 use **Show in 3D village** or **Geographic map**: the other view opens on the
@@ -140,14 +140,31 @@ The **Graphics quality** menu in the village toolbar offers Auto, Low, Balanced 
 Trees near the village centre are always drawn, so buildings, roads and
 people look the same at every level. The thinning is deterministic.
 
-**Forecast snow is data, not decoration.** In Forecast mode the village shows
-snow only if the forecast snapshot reports snowfall for tonight (the largest
-`snowfallCm` across shelters; under 2cm is light, more is heavy). It is never
-inferred from temperature. The sample forecast has no snowfall, so Forecast
-shows none, and the button's tooltip says so. Light and Heavy are labelled
-decorative. `frameloop="demand"` was not adopted: camera damping, glides and
-idle figures need continuous frames, and rendering already stops while the tab
-is hidden.
+`frameloop="demand"` was not adopted: camera damping, glides and idle figures
+need continuous frames, and rendering already stops while the tab is hidden.
+
+## Village time of day and snow
+
+There are no environment controls. **Light follows the visitor's local clock**
+(`src/lib/local-clock.ts`, the same clock as the clock tower and the HUD) through
+night, dawn, sunrise, morning, daytime, afternoon, sunset and dusk
+(`src/components/scene/lighting-presets.ts`). Neighbouring stages blend with a
+smoothstep, so dawn and dusk take about an hour and a minute never visibly
+jumps (a test checks this across all 1,440 minutes). Each clock tick reads the
+device time afresh, so nothing drifts in a long-open tab, and returning to a
+hidden tab ticks at once. Before the first client tick (the prerendered page)
+the village shows dusk.
+
+**Snow is always heavy** (`Snowfall.tsx`): four depths of flake, each flake
+with its own speed, sway and wind response under two slow, unrelated gusts, and
+re-entering at a random spot so no column repeats. It is visual atmosphere,
+**not weather**: the village does not claim it is snowing where the visitor is,
+and the forecast drives only demand. Graphics quality scales the flake count
+(table above) and reduced motion holds the flakes still.
+
+The bottom bar shows the local time and the stage. On sample data it also has
+**Pause** for the delivery simulation (moving content needs a way to stop it);
+**Restart** is in development builds only.
 
 Auto picks a level from the device (memory, cores, touch, reduced motion) and
 steps down once if the frame rate stays low. It never steps back up, to avoid
@@ -170,38 +187,74 @@ style, and a hosted extract, which is a separate decision. No new tile or
 routing service has been added; the app still uses OpenStreetMap standard
 tiles and the public OSRM demo server.
 
-## Sign-in preview
+## Sign-in and accounts
 
-Sign-in is **off** (`AUTH_ENABLED = false` in `src/lib/auth-mode.ts`). `/login`
-previews every screen of the intended Cognito flow, chosen with the preview
-**Screen** select: sign in, request access, forgotten password, reset code,
-invitation, set password, MFA code, MFA setup, pending approval, **Session
-expired** and **Access denied**. `/login?reason=expired` and
-`/login?reason=denied` open the last two directly (where an app would
-redirect), and `/login?screen=request` opens the access request.
+Sign-in switches on only when the build sets `VITE_AUTH_MODE=cognito` and
+`VITE_API_BASE_URL` (`src/lib/auth-mode.ts`; see
+[infra-backend.md](infra-backend.md), "Deployment order"). Until then the
+screens validate in the browser and send nothing, and the panel says
+"Accounts open when Blanket Run goes live".
 
-There is no self sign-up (the pool is invitation-only). **Request access** is
-the volunteer's way in: name, email and an optional note, sent through
-`requestAccess` to the public `POST /auth/access-request`, which records a
-pending request for a coordinator to approve and always answers the same way.
-The screen then shows pending approval.
+**Screens** (`src/routes/login.tsx`): sign in, create an account, volunteer
+request, invitation and first password, forgotten password and reset code,
+MFA code and first-time TOTP setup, pending approval, account not active,
+session expired and access denied. `?screen=create|request` and
+`?reason=expired|denied` open those directly; `?next=/village` (or any page
+inside the app) is where a successful sign-in returns, checked by `safeNext`.
 
-The screens talk only to an `AuthAdapter` (`src/lib/auth-adapter.ts`), which
-`authAdapter()` in `auth-mode.ts` returns. This build returns
-`previewAuthAdapter`: every call resolves to "Preview only: sign-in is not
-connected yet, so nothing was sent." and makes no network request (a test
-checks this). Results map to screens: a `NEW_PASSWORD_REQUIRED` challenge to
-set password, `SOFTWARE_TOKEN_MFA` to the MFA code, `MFA_SETUP` to TOTP setup
-showing the `secretCode`, `code-sent` to the reset screen, `error` to an alert,
-and a signed-in user awaiting approval to the pending screen. The Cognito
-adapter comes with the backend; tokens will never be stored in `localStorage`
-(see [`docs/security/auth-design.md`](security/auth-design.md)).
+**There is no self sign-up and no role picker.** The pool is invitation-only.
+**Create an account** offers the two real ways in: a volunteer sends a request
+(name, email, optional note: `POST /auth/access-request`, which records a
+pending request and always answers the same way), or someone with an
+invitation sets their password. Managers are told a coordinator sets up their
+account and site. Roles, shelters and centres are assigned by an admin and
+enforced by the API on every request; nothing the browser sends can raise them.
+An account the API reports as `PENDING` or `SUSPENDED` gets its own screen
+instead of a form error. There is no email-verification screen: Cognito marks
+invited addresses verified, and the invitation itself proves the address.
+
+**Development controls.** In `bun run dev` only, a bar steps through every
+screen and the loading and error states
+(`src/components/auth/LoginPreviewControls.tsx`, loaded behind
+`import.meta.env.DEV`, so production bundles do not contain it).
+
+**Session.** The access token stays in memory and the refresh token behind the
+API's HttpOnly cookie (`src/lib/api-session.ts`); nothing is put in
+`localStorage`. On load the app renews the session once. Signed in, the top bar
+and the village toolbar show the account (initials, role) with **Sign out**, and
+the navigation lists the pages for that role (`pageAllowed` in
+`src/lib/auth-session.ts`). That only tidies the interface; the API checks
+every request.
+
+## Live entities in the village
+
+Signed in and active, the app reads centres and shelters from the API every
+minute while visible (`src/services/live-sync.ts`) and replaces the sample
+dataset entirely: no sample people, vans, deliveries or simulation run beside
+real records, and the in-browser workflow actions are refused with "This
+change isn't connected to the Blanket Run API yet". The data label reads
+**Live data · updated 14:05**, or **stale** after a failed read (what is shown
+stays).
+
+Placement (`src/lib/live-entities.ts`): 12 building plots on the flat valley
+floor, each facing a road; the first five are the plots the village was
+composed around. A new record takes a plot chosen by a hash of its id, so the
+same records always land in the same places; the assignment is then
+remembered on the device (`localStorage` `br-plots`, ids only), so adding or
+removing others never moves it. Records beyond the last plot are listed in the
+directory, not drawn. Repeated ids are drawn once, inactive centres not at all.
+Unchanged records keep their objects on refresh, so only what changed
+re-renders and the scene is never rebuilt.
+
+Not shown, because the API doesn't provide it yet: volunteers and vans,
+shelter capacity and district. See [backend.md](backend.md), "Village
+entities".
 
 ## Data: what is sample, simulated or real
 
 | Source | Kind | Notes |
 |---|---|---|
-| Centres, shelters, stock, volunteers, vans | Sample | `src/data/initial-village.ts`. Locations are sample points in Delhi |
+| Centres, shelters, stock, volunteers, vans | Sample | `src/data/initial-village.ts`. Locations are sample points in Delhi. Signed in with the API configured, centres and shelters come from the API instead (see above) |
 | Weather | Sample | `src/services/demand-service.ts` builds a scripted forecast, labelled "Sample forecast (not live weather)" |
 | Demand, urgency, cold wave | Calculated | `@blanketrun/domain` runs on the sample forecast and counts |
 | Van movement | Simulated | Scripted runs in the 3D village. Vans have **no GPS**; the map shows planned routes only |

@@ -7,6 +7,7 @@ import {
   Home,
   LayoutDashboard,
   LogIn,
+  LogOut,
   Map as MapIcon,
   Menu,
   Moon,
@@ -19,15 +20,18 @@ import {
 } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 
+import { AccountMenu } from "@/components/auth/AccountMenu";
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
 import { PanelEdgeToggle } from "@/components/layout/WorkspacePanel";
 import { HelpMenu } from "@/components/tour/HelpMenu";
 import { useTourStore } from "@/components/tour/tour-store";
-import { DATA_SOURCE } from "@/data/data-source";
+import { signOutSession } from "@/lib/api-session";
+import { pageAllowed, ROLE_LABEL, useAuthUser } from "@/lib/auth-session";
 import { usePanelOpen } from "@/lib/panel-state";
 import { normalizePath } from "@/lib/site";
 import { setTheme, useTheme } from "@/lib/theme";
 import { tourForPath } from "@/lib/tours";
+import { useDataSource } from "@/lib/use-data-source";
 import { cn } from "@/lib/utils";
 import { rememberDashboardPath, saveViewPreference } from "@/lib/view-preference";
 import { useVillageStore } from "@/store/village-store";
@@ -94,19 +98,6 @@ function OpenVillageButton({ compact = false }: { compact?: boolean }) {
   );
 }
 
-/** The way into the sign-in screens. A quiet text link, never a second button. */
-function SignInLink() {
-  return (
-    <Link
-      to="/login"
-      data-tour="sign-in"
-      className="tap inline-flex h-9 items-center rounded-md px-2.5 text-[14px] font-medium text-ink-2 transition-colors hover:bg-sunken hover:text-ink"
-    >
-      Sign in
-    </Link>
-  );
-}
-
 function OpenNoticeCount({ rail = false }: { rail?: boolean }) {
   const open = useVillageStore((s) => s.notices.filter((n) => !n.acknowledged).length);
   if (open === 0) return null;
@@ -134,9 +125,10 @@ function NavLinks({
   /** Icon-only rail: the label stays as the accessible name and the tooltip. */
   rail?: boolean;
 }) {
+  const user = useAuthUser();
   return (
     <ul className="space-y-0.5">
-      {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+      {NAV_ITEMS.filter(({ href }) => pageAllowed(user, href)).map(({ href, label, icon: Icon }) => {
         const active = pathname === href;
         return (
           <li key={href}>
@@ -165,6 +157,7 @@ function NavLinks({
 }
 
 function DataSourceNote({ className }: { className?: string }) {
+  const DATA_SOURCE = useDataSource();
   return (
     <p className={cn("text-[13px] leading-snug text-ink-3", className)}>
       <span className="mb-0.5 flex items-center gap-1.5 font-medium text-ink-2">
@@ -177,6 +170,7 @@ function DataSourceNote({ className }: { className?: string }) {
 }
 
 function DataSourcePill() {
+  const DATA_SOURCE = useDataSource();
   return (
     <span
       data-tour="data-source"
@@ -184,7 +178,7 @@ function DataSourcePill() {
       title={DATA_SOURCE.detail}
     >
       <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
-      {DATA_SOURCE.label} · not live
+      {DATA_SOURCE.short}
     </span>
   );
 }
@@ -194,6 +188,7 @@ function MobileDrawer({ pathname, onClose }: { pathname: string; onClose: () => 
   const panelRef = useRef<HTMLDivElement>(null);
   const start = useTourStore((s) => s.start);
   const pageTour = tourForPath(pathname);
+  const user = useAuthUser();
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -259,14 +254,36 @@ function MobileDrawer({ pathname, onClose }: { pathname: string; onClose: () => 
         </nav>
         <div className="mt-4 space-y-0.5 border-t border-line pt-3">
           <p className="eyebrow px-2.5 pb-1">Account</p>
-          <Link to="/login" onClick={onClose} className={tourButton}>
-            <LogIn className="size-4 shrink-0 text-ink-3" aria-hidden />
-            Sign in
-          </Link>
-          <Link to="/login" search={{ screen: "request" }} onClick={onClose} className={tourButton}>
-            <UserPlus className="size-4 shrink-0 text-ink-3" aria-hidden />
-            Request access as a volunteer
-          </Link>
+          {user ? (
+            <>
+              <p className="px-2.5 py-1 text-[14px] text-ink">
+                <span className="block truncate font-medium">{user.email}</span>
+                <span className="text-[13px] text-ink-3">{ROLE_LABEL[user.role]}</span>
+              </p>
+              <button
+                type="button"
+                className={tourButton}
+                onClick={() => {
+                  onClose();
+                  void signOutSession();
+                }}
+              >
+                <LogOut className="size-4 shrink-0 text-ink-3" aria-hidden />
+                Sign out
+              </button>
+            </>
+          ) : (
+            <>
+              <Link to="/login" search={{ next: pathname }} onClick={onClose} className={tourButton}>
+                <LogIn className="size-4 shrink-0 text-ink-3" aria-hidden />
+                Sign in
+              </Link>
+              <Link to="/login" search={{ screen: "create" }} onClick={onClose} className={tourButton}>
+                <UserPlus className="size-4 shrink-0 text-ink-3" aria-hidden />
+                Create an account
+              </Link>
+            </>
+          )}
         </div>
         <div className="mt-4 space-y-0.5 border-t border-line pt-3">
           <p className="eyebrow px-2.5 pb-1">Help</p>
@@ -303,6 +320,7 @@ function MobileDrawer({ pathname, onClose }: { pathname: string; onClose: () => 
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const DATA_SOURCE = useDataSource();
   // Hosting serves "/map/" as well as "/map": compare without the trailing slash.
   const pathname = normalizePath(useRouterState({ select: (s) => s.location.pathname }));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -403,7 +421,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="ml-auto flex items-center gap-1.5">
             <HelpMenu />
             <ThemeToggle />
-            <SignInLink />
+            <AccountMenu returnTo={pathname} />
             <span className="mx-1 h-5 w-px bg-line" aria-hidden />
             <OpenVillageButton />
           </div>

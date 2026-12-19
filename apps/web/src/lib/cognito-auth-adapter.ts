@@ -30,7 +30,7 @@ export function toAuthResult(reply: AuthServiceReply): AuthResult {
     case "request-received":
       return { kind: "code-sent" };
     case "error":
-      return { kind: "error", message: reply.message };
+      return { kind: "error", message: reply.message, code: reply.code };
   }
 }
 

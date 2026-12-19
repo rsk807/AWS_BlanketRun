@@ -151,7 +151,7 @@ export const TOURS: Record<TourId, Tour> = {
   },
   village: {
     id: "village",
-    version: 2,
+    version: 3,
     title: "3D village",
     path: "/village",
     steps: [
@@ -183,12 +183,12 @@ export const TOURS: Record<TourId, Tour> = {
       {
         target: "village-layers",
         title: "Layers",
-        body: "Hide centres, shelters, people, vans, the selected route or weather effects to declutter the scene.",
+        body: "Hide centres, shelters, people, vans or the selected route to declutter the scene.",
       },
       {
         target: "village-scene-controls",
-        title: "Snow, light and time",
-        body: "Snow follows the forecast by default; the light and heavy options are decorative. Lighting follows your local time unless you pick day, sunset or night, and the simulation can be paused.",
+        title: "Time and light",
+        body: "The village follows your local time, from morning light to night, with snow always falling. The clock shows your time, and the delivery simulation can be paused.",
       },
       {
         target: "village-quality",
@@ -294,14 +294,14 @@ export const TOURS: Record<TourId, Tour> = {
   },
   login: {
     id: "login",
-    version: 1,
-    title: "Sign-in preview",
+    version: 2,
+    title: "Signing in",
     path: "/login",
     steps: [
       {
         target: "login-panel",
-        title: "Sign-in, coming soon",
-        body: "This is a preview of the sign-in screen. Accounts are not connected yet, so nothing you type is sent anywhere.",
+        title: "Accounts by invitation",
+        body: "Coordinators, managers and approved volunteers sign in here. New volunteers can ask to join with Create an account; a coordinator approves each request and sends an invitation.",
       },
     ],
   },

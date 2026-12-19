@@ -15,6 +15,7 @@ import {
   Warehouse,
 } from "lucide-react";
 
+import { AccountMenu } from "@/components/auth/AccountMenu";
 import { HelpMenu } from "@/components/tour/HelpMenu";
 import { useEntityOptions } from "@/lib/entities";
 import { QUALITY_SETTINGS, setQualitySetting, useQualitySetting, type QualitySetting } from "@/lib/graphics-quality";
@@ -40,7 +41,6 @@ const LAYER_LABELS: Record<LayerId, string> = {
   volunteers: "Volunteers and staff",
   deliveries: "Delivery vans",
   routes: "Selected route",
-  weather: "Weather effects",
 };
 
 function IconButton({
@@ -87,7 +87,7 @@ function QualityMenu() {
         aria-label={`Graphics quality: ${QUALITY_LABELS[setting].label}`}
       >
         <Gauge className="size-4" aria-hidden />
-        <span className="hidden xl:inline">{QUALITY_LABELS[setting].label}</span>
+        <span className="hidden min-[1700px]:inline">{QUALITY_LABELS[setting].label}</span>
       </summary>
       <fieldset className="absolute right-0 top-[calc(100%+6px)] z-50 w-72 rounded-md border border-white/10 bg-[#0e1a2e] p-2 text-slate-100 shadow-xl">
         <legend className="px-2 pb-1 pt-0.5 text-[12.5px] font-semibold text-slate-300">Graphics quality</legend>
@@ -144,7 +144,7 @@ function LayersMenu() {
         aria-label="Layers"
       >
         <Layers className="size-4" aria-hidden />
-        <span className="hidden xl:inline">Layers</span>
+        <span className="hidden min-[1700px]:inline">Layers</span>
       </summary>
       <fieldset className="absolute right-0 top-[calc(100%+6px)] z-50 w-56 rounded-md border border-white/10 bg-[#0e1a2e] p-2 text-slate-100 shadow-xl">
         <legend className="sr-only">Show in the 3D village</legend>
@@ -217,7 +217,12 @@ export function VillageToolbar({ onToggleHelp }: { onToggleHelp: () => void }) {
         <MapIcon className="size-4" aria-hidden />
         <span className="max-md:sr-only">Geographic map</span>
       </Link>
-      <div data-tour="village-search" className="order-last w-full sm:order-none sm:w-64">
+      {/* Account: beside Dashboard on phones (row one has room), last on wider screens. */}
+      <div className="flex items-center max-sm:ml-auto sm:order-last">
+        <span className="mx-1 h-5 w-px bg-white/10 max-sm:hidden" aria-hidden />
+        <AccountMenu tone="scene" returnTo="/village" />
+      </div>
+      <div data-tour="village-search" className="order-last w-full sm:order-none sm:w-56">
         <EntitySearch
           tone="scene"
           options={options}
@@ -245,14 +250,15 @@ export function VillageToolbar({ onToggleHelp }: { onToggleHelp: () => void }) {
           </button>
         ))}
       </div>
-      <div className="ml-auto flex items-center gap-0.5">
+      {/* On the narrowest phones this group may wrap (right-aligned) rather than run off the screen. */}
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-0.5">
         <IconButton label="Previous location" onClick={() => focusAdjacent(-1)}>
           <ChevronLeft className="size-4" />
         </IconButton>
         <IconButton label="Next location" onClick={() => focusAdjacent(1)}>
           <ChevronRight className="size-4" />
         </IconButton>
-        <span className="mx-1 h-5 w-px bg-white/10" aria-hidden />
+        <span className="mx-1 h-5 w-px bg-white/10 max-sm:hidden" aria-hidden />
         <div className="flex items-center gap-0.5" data-tour="village-zoom">
           <IconButton label="Zoom in" onClick={() => zoom(0.72)}>
             <Plus className="size-4" />
@@ -264,11 +270,12 @@ export function VillageToolbar({ onToggleHelp }: { onToggleHelp: () => void }) {
             <RotateCcw className="size-4" />
           </IconButton>
         </div>
-        <span className="mx-1 h-5 w-px bg-white/10" aria-hidden />
+        <span className="mx-1 h-5 w-px bg-white/10 max-sm:hidden" aria-hidden />
         <LayersMenu />
         <QualityMenu />
         <HelpMenu
           tone="scene"
+          compactLabel
           extra={
             <button
               type="button"

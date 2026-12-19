@@ -29,7 +29,8 @@ export type AuthResult =
   | { kind: "signed-in"; user: AuthUser }
   | { kind: "challenge"; challenge: ChallengeName; session: string; secretCode?: string }
   | { kind: "code-sent" }
-  | { kind: "error"; message: string }
+  /** `code` is the auth service's reason, e.g. PENDING or SUSPENDED for an account that can't sign in yet. */
+  | { kind: "error"; message: string; code?: string }
   | { kind: "preview"; message: string };
 
 /**
@@ -63,7 +64,7 @@ export interface AuthAdapter {
   signOut(): Promise<void>;
 }
 
-export const PREVIEW_MESSAGE = "Preview only: sign-in is not connected yet, so nothing was sent.";
+export const PREVIEW_MESSAGE = "Accounts aren't open yet, so nothing was sent.";
 
 const preview = async (): Promise<AuthResult> => ({ kind: "preview", message: PREVIEW_MESSAGE });
 

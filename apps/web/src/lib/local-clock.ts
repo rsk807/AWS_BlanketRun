@@ -4,7 +4,10 @@ import { create } from "zustand";
 /**
  * The single time source for the whole app: the visitor's own device clock.
  *
- * One interval, aligned to the next whole second, updates this store. The
+ * One timer, re-aligned to the next whole second on every tick, updates this
+ * store. Each tick reads the device clock afresh, so nothing accumulates: a
+ * throttled background tab, a sleeping laptop or a clock change is corrected
+ * on the next tick, and returning to the tab ticks at once. The
  * clock tower, the HUD clock, lighting and event timestamps all read from it,
  * so they always agree. Nothing is requested from a server.
  *
@@ -23,21 +26,33 @@ let running = 0;
 let timer: number | undefined;
 
 function tick() {
+  if (timer !== undefined) window.clearTimeout(timer);
   const now = Date.now();
   useClockStore.setState((s) => ({ now, loadedAt: s.loadedAt ?? now }));
   // Re-align to the next whole second so displayed seconds never drift.
   timer = window.setTimeout(tick, 1000 - (now % 1000) + 5);
 }
 
+/** Browsers throttle timers in hidden tabs: catch up the moment the tab is visible again. */
+function onVisible() {
+  if (document.visibilityState === "visible") tick();
+}
+
 /** Starts the shared clock while mounted (safe under StrictMode double-mounts). */
 export function useLocalClockDriver() {
   useEffect(() => {
     running++;
-    if (running === 1) tick();
+    if (running === 1) {
+      tick();
+      document.addEventListener("visibilitychange", onVisible);
+      window.addEventListener("pageshow", onVisible);
+    }
     return () => {
       running--;
-      if (running === 0 && timer !== undefined) {
-        window.clearTimeout(timer);
+      if (running === 0) {
+        document.removeEventListener("visibilitychange", onVisible);
+        window.removeEventListener("pageshow", onVisible);
+        if (timer !== undefined) window.clearTimeout(timer);
         timer = undefined;
       }
     };

@@ -1,9 +1,26 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft, Clock3, Eye, EyeOff, Info, KeyRound, Loader2, Lock, MailCheck, ShieldCheck } from "lucide-react";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Clock3,
+  Eye,
+  EyeOff,
+  HandHeart,
+  Info,
+  KeyRound,
+  Loader2,
+  Lock,
+  MailCheck,
+  MailOpen,
+  ShieldCheck,
+  UserX,
+} from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
+import { Lit } from "@/components/dashboard/dashboard-ui";
 import { AUTH_ENABLED, authAdapter } from "@/lib/auth-mode";
+import { safeNext, screenFromSearch, type ForcedState, type Screen } from "@/lib/auth-screens";
 import { passwordProblems } from "@/lib/password-policy";
 import { SITE_NAME } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -11,10 +28,11 @@ import { cn } from "@/lib/utils";
 import type { AuthResult, ChallengeName } from "@/lib/auth-adapter";
 
 /**
- * Sign-in design preview. Authentication is off (see lib/auth-mode.ts): these
- * screens validate input in the browser and never send it anywhere. They
- * show the intended Cognito flows: sign in, a volunteer's access request
- * (there is no self sign-up), forgotten password, invitation
+ * Sign-in, account requests and recovery. While authentication is off (see
+ * lib/auth-mode.ts) these screens validate input in the browser and never
+ * send it anywhere. They cover the Cognito flows: sign in, create an account
+ * (by role: a volunteer's access request, or an invitation; there is no
+ * self sign-up), forgotten password, invitation
  * with a first password, MFA (code and first-time setup), a volunteer
  * awaiting approval, an expired session and a denied page.
  *
@@ -24,45 +42,16 @@ import type { AuthResult, ChallengeName } from "@/lib/auth-adapter";
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
-      { title: AUTH_ENABLED ? `Sign in | ${SITE_NAME}` : `Sign in (preview) | ${SITE_NAME}` },
-      {
-        name: "description",
-        content: AUTH_ENABLED
-          ? "Sign in to Blanket Run."
-          : "Preview of the Blanket Run sign-in screen. Sign-in is not connected yet.",
-      },
+      { title: `Sign in | ${SITE_NAME}` },
+      { name: "description", content: "Sign in to Blanket Run, or ask to join as a volunteer." },
       { name: "robots", content: "noindex" },
     ],
   }),
   component: LoginPage,
 });
 
-type Screen =
-  | "signin"
-  | "request"
-  | "forgot"
-  | "reset"
-  | "invite"
-  | "new-password"
-  | "mfa"
-  | "mfa-setup"
-  | "pending"
-  | "expired"
-  | "denied";
-
-const SCREENS: { id: Screen; label: string }[] = [
-  { id: "signin", label: "Sign in" },
-  { id: "request", label: "Request access" },
-  { id: "forgot", label: "Forgot password" },
-  { id: "reset", label: "Reset code" },
-  { id: "invite", label: "Invitation" },
-  { id: "new-password", label: "Set password" },
-  { id: "mfa", label: "MFA code" },
-  { id: "mfa-setup", label: "MFA setup" },
-  { id: "pending", label: "Pending approval" },
-  { id: "expired", label: "Session expired" },
-  { id: "denied", label: "Access denied" },
-];
+/** Development builds only: step through every screen and state. Absent from production bundles. */
+const LoginPreviewControls = import.meta.env.DEV ? lazy(() => import("@/components/auth/LoginPreviewControls")) : null;
 
 /** What carries over between screens: the email, and a Cognito challenge in progress. */
 interface Flow {
@@ -77,18 +66,6 @@ const CHALLENGE_SCREEN: Record<ChallengeName, Screen> = {
   SOFTWARE_TOKEN_MFA: "mfa",
   MFA_SETUP: "mfa-setup",
 };
-
-/**
- * `?reason=expired|denied` opens those screens (where an app would redirect to),
- * and `?screen=request` opens the access request linked from the app menu.
- */
-function screenFromReason(search: string): Screen | null {
-  const params = new URLSearchParams(search);
-  const reason = params.get("reason");
-  if (reason === "expired") return "expired";
-  if (reason === "denied") return "denied";
-  return params.get("screen") === "request" ? "request" : null;
-}
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -197,6 +174,34 @@ function TextLink({ onClick, children }: { onClick: () => void; children: ReactN
   );
 }
 
+/** One way into an account on the Create account screen. */
+function ChoiceRow({
+  icon: Icon,
+  title,
+  detail,
+  onClick,
+}: {
+  icon: typeof HandHeart;
+  title: string;
+  detail: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="tap flex w-full cursor-pointer items-start gap-3 px-4 py-3.5 text-left transition-colors hover:bg-sunken"
+    >
+      <Icon className="mt-0.5 size-[18px] shrink-0 text-ink-2" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block text-[16px] font-medium text-ink">{title}</span>
+        <span className="mt-0.5 block text-[14px] leading-snug text-ink-2">{detail}</span>
+      </span>
+      <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />
+    </button>
+  );
+}
+
 /** Shown instead of sending anything while authentication is off. */
 function PreviewResult({ text }: { text: string }) {
   return (
@@ -218,7 +223,7 @@ function AuthPanel({
 }: {
   screen: Screen;
   setScreen: (s: Screen) => void;
-  forcedState: "none" | "loading" | "error";
+  forcedState: ForcedState;
   flow: Flow;
   setFlow: (update: (f: Flow) => Flow) => void;
   notice: string | null;
@@ -257,12 +262,15 @@ function AuthPanel({
   const handle = (r: AuthResult, previewNext?: Screen, onDone?: () => void) => {
     switch (r.kind) {
       case "preview":
-        // Nothing was sent. Design-flow steps still move on so every screen can be reviewed.
-        if (previewNext) go(previewNext);
+        // Nothing was sent. In development the flow still moves on so every screen can be reviewed.
+        if (previewNext && import.meta.env.DEV) go(previewNext);
         else setResult(r.message);
         return;
       case "error":
-        setFailure(r.message);
+        // Accounts that exist but can't sign in yet get their own screen, not a form error.
+        if (r.code === "PENDING") go("pending");
+        else if (r.code === "SUSPENDED") go("suspended");
+        else setFailure(r.message);
         return;
       case "code-sent":
         if (onDone) onDone();
@@ -274,7 +282,8 @@ function AuthPanel({
         return;
       case "signed-in":
         if (r.user.status === "PENDING") go("pending");
-        else void navigate({ to: "/" });
+        else if (r.user.status === "SUSPENDED") go("suspended");
+        else void navigate({ to: safeNext(window.location.search) });
         return;
     }
   };
@@ -400,9 +409,44 @@ function AuthPanel({
             <TextLink onClick={() => go("invite")}>Have an invitation?</TextLink>
           </div>
           <p className="border-t border-line pt-4 text-[14px] text-ink-2">
-            New volunteer? <TextLink onClick={() => go("request")}>Request access</TextLink>
+            New to Blanket Run? <TextLink onClick={() => go("create")}>Create an account</TextLink>
           </p>
         </form>
+      );
+      break;
+    case "create":
+      body = (
+        <div className="space-y-4">
+          {heading(
+            "Create an account",
+            "Accounts are by invitation, so the way in depends on how you help. Roles and sites are set by a coordinator, never chosen here.",
+          )}
+          <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface/70">
+            <li>
+              <ChoiceRow
+                icon={HandHeart}
+                title="I want to volunteer"
+                detail="Send a short request. A coordinator reviews it and emails you an invitation."
+                onClick={() => go("request")}
+              />
+            </li>
+            <li>
+              <ChoiceRow
+                icon={MailOpen}
+                title="I have an invitation"
+                detail="Use the email and temporary password from your invitation to choose your own password."
+                onClick={() => go("invite")}
+              />
+            </li>
+          </ul>
+          <p className="text-[14px] leading-relaxed text-ink-2">
+            Running a shelter or collection centre? A coordinator sets up manager accounts and assigns your site. Ask
+            them for an invitation.
+          </p>
+          <p className="border-t border-line pt-4 text-[14px] text-ink-2">
+            Already have an account? <TextLink onClick={() => go("signin")}>Sign in</TextLink>
+          </p>
+        </div>
       );
       break;
     case "request":
@@ -457,9 +501,10 @@ function AuthPanel({
             </Field>
           </div>
           <Submit busy={busy}>Send request</Submit>
-          <p className="text-[14px] text-ink-2">
-            Already have an account? <TextLink onClick={() => go("signin")}>Sign in</TextLink>
-          </p>
+          <div className="flex flex-wrap justify-between gap-2 text-[14px]">
+            <TextLink onClick={() => go("create")}>Other ways in</TextLink>
+            <TextLink onClick={() => go("signin")}>Sign in instead</TextLink>
+          </div>
         </form>
       );
       break;
@@ -708,6 +753,21 @@ function AuthPanel({
         </div>
       );
       break;
+    case "suspended":
+      body = (
+        <div className="space-y-4">
+          <UserX className="size-7 text-ink-2" aria-hidden />
+          {heading(
+            "This account isn't active",
+            "It may not be approved yet, or a coordinator has paused it. Nothing about it is shown until it's active again.",
+          )}
+          <p className="text-[14px] leading-relaxed text-ink-2">
+            If you think this is a mistake, contact the coordinator who invited you.
+          </p>
+          <TextLink onClick={() => go("signin")}>Back to sign in</TextLink>
+        </div>
+      );
+      break;
     case "pending":
       body = (
         <div className="space-y-4">
@@ -716,8 +776,12 @@ function AuthPanel({
             "Thanks, your request is in",
             "A coordinator reviews every volunteer request. You'll get an email invitation once you're approved; until then there's nothing to sign in to.",
           )}
-          <p className="rounded-md bg-sunken px-3 py-2 text-[14px] text-ink-2">
-            Usually within a day. Questions? Contact the coordinator who shared this link with you.
+          <p className="flex items-center gap-2.5 rounded-md bg-sunken px-3 py-2.5 text-[14px] text-ink-2">
+            <Lit />
+            Waiting for a coordinator, usually within a day
+          </p>
+          <p className="text-[14px] leading-relaxed text-ink-2">
+            Questions? Contact the coordinator who shared this link with you.
           </p>
           <TextLink onClick={() => go("signin")}>Back to sign in</TextLink>
         </div>
@@ -745,21 +809,29 @@ function AuthPanel({
       )}
       {body}
       {result && <div className="mt-4">{<PreviewResult text={result} />}</div>}
+      {!AUTH_ENABLED && (
+        <p className="mt-6 flex items-start gap-2 border-t border-line pt-4 text-[13px] leading-snug text-ink-3">
+          <Info className="mt-px size-4 shrink-0" aria-hidden />
+          Accounts open when Blanket Run goes live. Until then, nothing you enter here is sent or stored.
+        </p>
+      )}
     </div>
   );
 }
 
 function LoginPage() {
   const [screen, setScreen] = useState<Screen>("signin");
-  const [forced, setForced] = useState<"none" | "loading" | "error">("none");
+  const [forced, setForced] = useState<ForcedState>("none");
+  const [backToVillage, setBackToVillage] = useState(false);
   const [flow, setFlowState] = useState<Flow>({ email: "", session: "", challenge: null });
   const [notice, setNotice] = useState<string | null>(null);
   const setFlow = (update: (f: Flow) => Flow) => setFlowState(update);
 
   // Arriving from an expired session or a denied page.
   useEffect(() => {
-    const fromReason = screenFromReason(window.location.search);
-    if (fromReason) setScreen(fromReason);
+    const fromLink = screenFromSearch(window.location.search);
+    if (fromLink) setScreen(fromLink);
+    setBackToVillage(safeNext(window.location.search).startsWith("/village"));
   }, []);
 
   return (
@@ -784,16 +856,21 @@ function LoginPage() {
           <BrandWordmark className="text-[16px]" />
         </Link>
         <Link
-          to="/"
+          to={backToVillage ? "/village" : "/"}
           className="tap inline-flex items-center gap-1.5 rounded-md bg-surface/80 px-3 py-2 text-[14px] font-medium text-ink backdrop-blur hover:bg-surface"
         >
           <ArrowLeft className="size-4" aria-hidden />
-          <span className="max-sm:hidden">Back to the dashboard</span>
-          <span className="sm:hidden">Dashboard</span>
+          <span className="max-sm:hidden">{backToVillage ? "Back to the village" : "Back to the dashboard"}</span>
+          <span className="sm:hidden">{backToVillage ? "Village" : "Dashboard"}</span>
         </Link>
       </header>
 
-      <main className="relative z-10 mx-auto grid w-full max-w-[1240px] flex-1 items-center gap-10 px-5 pb-28 pt-8 sm:px-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16">
+      <main
+        className={cn(
+          "relative z-10 mx-auto grid w-full max-w-[1240px] flex-1 items-center gap-10 px-5 pt-8 sm:px-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16",
+          import.meta.env.DEV ? "pb-28" : "pb-12",
+        )}
+      >
         <div className="max-w-[640px]">
           <p className="text-[14px] font-medium text-ink-2">Blanket Run · Winter relief</p>
           <h1 className="display-hero mt-4 max-w-[13ch] text-[clamp(2.5rem,5.6vw,4.5rem)] text-ink">
@@ -817,43 +894,10 @@ function LoginPage() {
         </div>
       </main>
 
-      {/* Reviewers can step through every screen and state; only when sign-in is off. */}
-      {!AUTH_ENABLED && (
-        <aside
-          aria-label="Design preview controls"
-          className="fixed inset-x-3 bottom-3 z-20 mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface/92 px-3 py-2 text-[13px] shadow-[var(--shadow-pop)] backdrop-blur"
-        >
-          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-2">
-            <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
-            Design preview · sign-in off
-          </span>
-          <label className="flex items-center gap-1.5 text-ink-2">
-            Screen
-            <select
-              value={screen}
-              onChange={(e) => setScreen(e.target.value as Screen)}
-              className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13px] text-ink"
-            >
-              {SCREENS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-1.5 text-ink-2">
-            State
-            <select
-              value={forced}
-              onChange={(e) => setForced(e.target.value as typeof forced)}
-              className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13px] text-ink"
-            >
-              <option value="none">Normal</option>
-              <option value="loading">Loading</option>
-              <option value="error">Error</option>
-            </select>
-          </label>
-        </aside>
+      {LoginPreviewControls && (
+        <Suspense fallback={null}>
+          <LoginPreviewControls screen={screen} setScreen={setScreen} forced={forced} setForced={setForced} />
+        </Suspense>
       )}
     </div>
   );

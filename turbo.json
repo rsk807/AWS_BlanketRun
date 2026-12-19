@@ -4,6 +4,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": ["VITE_AUTH_MODE", "VITE_API_BASE_URL"],
       "outputs": ["dist/**", ".output/**"]
     },
     "typecheck": {

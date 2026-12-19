@@ -22,7 +22,14 @@ export function SimulationRunner() {
   // Build the scenario once per reset; remounts reuse the running one.
   useEffect(() => {
     if (trafficRegistry.world && trafficRegistry.nonce === simNonce) return;
-    const { deliveries, centres, shelters, volunteers } = useVillageStore.getState();
+    const { deliveries, centres, shelters, volunteers, dataMode } = useVillageStore.getState();
+    // The demonstration only runs on sample data: API data never gets simulated activity.
+    if (dataMode === "live") {
+      trafficRegistry.world = null;
+      trafficRegistry.people = null;
+      trafficRegistry.nonce = simNonce;
+      return;
+    }
     const world = createTraffic(deliveries, centres, shelters);
     trafficRegistry.world = world;
     trafficRegistry.people = createPeople(world, volunteers, SHELTER_STAFF, deliveries, centres, shelters);

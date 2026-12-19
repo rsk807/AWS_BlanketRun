@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import React, { useState } from "react";
 
 import { EventTime } from "@/components/ui/local-time";
-import { DATA_SOURCE } from "@/data/data-source";
+import { useDataSource } from "@/lib/use-data-source";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
@@ -69,6 +69,7 @@ export function ActivityList({
  * village stays the focus; on smaller screens the list lives in the inspector.
  */
 export function ActivityFeed() {
+  const DATA_SOURCE = useDataSource();
   const [open, setOpen] = useState(false);
   const latest = useVillageStore((s) => s.events[0]);
 

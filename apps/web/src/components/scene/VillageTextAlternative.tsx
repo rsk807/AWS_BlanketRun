@@ -1,6 +1,6 @@
 import { URGENCY_TONE } from "@/components/dashboard/dashboard-ui";
 import { ITEM_LABEL, PHASE_META } from "@/components/hud/hud-utils";
-import { shelterUrgency, urgencyReason } from "@/lib/shelter-status";
+import { bedsText, shelterUrgency, urgencyReason } from "@/lib/shelter-status";
 import { useVillageStore } from "@/store/village-store";
 
 /**
@@ -30,8 +30,7 @@ export function VillageTextAlternative() {
       <ul>
         {shelters.map((s) => (
           <li key={s.id}>
-            {s.name}, {s.occupancy} of {s.capacity} beds, urgency {URGENCY_TONE[shelterUrgency(s)].label}.{" "}
-            {urgencyReason(s)}
+            {s.name}, {bedsText(s)}, urgency {URGENCY_TONE[shelterUrgency(s)].label}. {urgencyReason(s)}
           </li>
         ))}
       </ul>

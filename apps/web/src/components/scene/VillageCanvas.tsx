@@ -33,6 +33,7 @@ function VillageWorld({ qualityScale, shadowMapSize }: { qualityScale: number; s
   const volunteers = useVillageStore((s) => s.volunteers);
   const deliveries = useVillageStore((s) => s.deliveries);
   const layers = useVillageStore((s) => s.layers);
+  const live = useVillageStore((s) => s.dataMode === "live");
 
   return (
     <>
@@ -47,7 +48,9 @@ function VillageWorld({ qualityScale, shadowMapSize }: { qualityScale: number; s
       {layers.centres && centres.map((centre) => <DonationCentreNode key={centre.id} centre={centre} />)}
       {layers.shelters && shelters.map((shelter) => <ShelterNode key={shelter.id} shelter={shelter} />)}
       {layers.volunteers && volunteers.map((volunteer) => <VolunteerActor key={volunteer.id} volunteer={volunteer} />)}
+      {/* Shelter staff are part of the sample scenario; the API has no staff records. */}
       {layers.volunteers &&
+        !live &&
         SHELTER_STAFF.map((member) => <StaffActor key={member.id} id={member.id} coatColor={member.coatColor} />)}
       {layers.routes && <SelectedRoute />}
 

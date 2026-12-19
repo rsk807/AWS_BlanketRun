@@ -52,7 +52,8 @@ export interface Shelter {
   rotationY?: number;
   geo: LatLng | null;
   occupancy: number;
-  capacity: number;
+  /** Beds. Null when the source doesn't record it (the API has no capacity field). */
+  capacity: number | null;
   /** Blankets and jackets the shelter already holds (last verified count). */
   stock: { BLANKET: number; JACKET: number };
   /** Sample data: minutes before page load the stock was last counted. */
@@ -69,8 +70,8 @@ export interface Shelter {
     urgency: "NORMAL" | "ELEVATED" | "HIGH" | "CRITICAL";
     nightMinC: number;
     bandLabel: string;
-    /** Recommended additional units nothing covers yet (suggestion minus inbound). */
-    uncovered: { BLANKET: number; JACKET: number };
+    /** Recommended additional units nothing covers yet (suggestion minus inbound). Absent when not known. */
+    uncovered?: { BLANKET: number; JACKET: number };
   };
 }
 
