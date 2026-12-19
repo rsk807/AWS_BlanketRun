@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 
+import { SIGN, layoutSign, type SignLayout } from "@/lib/sign-layout";
+
 import { useLighting } from "./lighting-presets";
 
 /**
@@ -422,22 +424,22 @@ export function useShutterTexture() {
   }, []);
 }
 
-/**
- * Freestanding name sign: two posts and a board with the building's real name,
- * drawn once into a canvas texture after the brand font has loaded.
- */
-export function NameSign({
-  text,
-  accent,
-  position,
-  rotationY = 0,
-}: {
-  text: string;
-  accent: string;
-  position: [number, number, number];
-  rotationY?: number;
-}) {
-  const [texture, setTexture] = React.useState<THREE.CanvasTexture | null>(null);
+const SIGN_FONT_FAMILY = '"Manrope Variable", system-ui, sans-serif';
+/** Texture resolution of the board face. */
+const SIGN_PX_PER_M = 440;
+const BOARD_DEPTH = 0.05;
+const BOARD_BOTTOM = 0.36;
+const FRAME = 0.035;
+const POST = 0.07;
+
+interface DrawnSign {
+  layout: SignLayout;
+  texture: THREE.CanvasTexture;
+}
+
+/** Lays out and paints a board face once the brand font is available. */
+function useSignFace(text: string, accent: string, maxWidth: number) {
+  const [sign, setSign] = React.useState<DrawnSign | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -445,33 +447,46 @@ export function NameSign({
     const draw = () => {
       if (cancelled) return;
       const canvas = document.createElement("canvas");
-      canvas.width = 768;
-      canvas.height = 160;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.fillStyle = "#0e1828";
-      ctx.fillRect(0, 0, 768, 160);
+      ctx.font = `700 100px ${SIGN_FONT_FAMILY}`;
+      const layout = layoutSign(text, maxWidth, (line) => ctx.measureText(line).width / 100);
+
+      canvas.width = Math.ceil(layout.width * SIGN_PX_PER_M);
+      canvas.height = Math.ceil(layout.height * SIGN_PX_PER_M);
+      const w = canvas.width;
+      const h = canvas.height;
+      // Painted board with a thin accent rule along the top.
+      ctx.fillStyle = "#0f1a2b";
+      ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = accent;
-      ctx.fillRect(0, 0, 768, 10);
+      ctx.fillRect(0, 0, w, Math.round(0.028 * SIGN_PX_PER_M));
+
+      const fontPx = layout.font * SIGN_PX_PER_M;
+      ctx.font = `700 ${fontPx}px ${SIGN_FONT_FAMILY}`;
       ctx.fillStyle = "#f1f5f9";
-      ctx.font = '700 58px "Manrope Variable", system-ui, sans-serif';
       ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      let size = 58;
-      while (ctx.measureText(text).width > 700 && size > 30) {
-        size -= 2;
-        ctx.font = `700 ${size}px "Manrope Variable", system-ui, sans-serif`;
-      }
-      ctx.fillText(text, 384, 88);
+      ctx.textBaseline = "alphabetic";
+      // Centre the block on its real ink extents, not the font's em box.
+      const lineStep = fontPx * SIGN.lineHeight;
+      const m = ctx.measureText("Hg");
+      const ink = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+      const blockH = (layout.lines.length - 1) * lineStep + ink;
+      const accentH = 0.028 * SIGN_PX_PER_M;
+      const top = accentH + (h - accentH - blockH) / 2;
+      layout.lines.forEach((line, i) => {
+        ctx.fillText(line, w / 2, top + m.actualBoundingBoxAscent + i * lineStep);
+      });
+
       made = new THREE.CanvasTexture(canvas);
       made.colorSpace = THREE.SRGBColorSpace;
       made.anisotropy = 8;
-      setTexture(made);
+      setSign({ layout, texture: made });
     };
-    // Draw with the real brand font; fall back after a short wait.
-    const fonts = document.fonts;
+    // Measure and draw with the real brand font; fall back after a short wait.
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
     if (fonts?.load) {
-      Promise.race([fonts.load('700 58px "Manrope Variable"'), new Promise((r) => setTimeout(r, 1500))]).then(
+      Promise.race([fonts.load(`700 100px ${SIGN_FONT_FAMILY}`), new Promise((r) => setTimeout(r, 1500))]).then(
         draw,
         draw,
       );
@@ -480,31 +495,93 @@ export function NameSign({
       cancelled = true;
       made?.dispose();
     };
-  }, [text, accent]);
+  }, [text, accent, maxWidth]);
+
+  return sign;
+}
+
+/**
+ * Freestanding name board on two timber posts. The board is sized to the
+ * building's real name (see `layoutSign`), so long names widen or wrap rather
+ * than clip. `anchor` says which edge of the board sits at `position`, so a
+ * board can grow away from an entrance or a building instead of into it.
+ */
+export function NameSign({
+  text,
+  accent,
+  position,
+  rotationY = 0,
+  anchor = "center",
+  maxWidth = 2.2,
+}: {
+  text: string;
+  accent: string;
+  position: [number, number, number];
+  rotationY?: number;
+  anchor?: "center" | "left" | "right";
+  maxWidth?: number;
+}) {
+  const sign = useSignFace(text, accent, maxWidth);
+  if (!sign) return null;
+
+  const { width: w, height: h } = sign.layout;
+  const offsetX = anchor === "left" ? w / 2 + POST : anchor === "right" ? -(w / 2 + POST) : 0;
+  const cy = BOARD_BOTTOM + h / 2;
+  const top = BOARD_BOTTOM + h + FRAME;
+  const postH = top + 0.06 + 0.15; // sunk 15 cm into the ground
+  const postX = w / 2 + FRAME + POST / 2;
 
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
-      {[-0.62, 0.62].map((x) => (
-        <mesh key={x} position={[x, 0.42, 0]} castShadow>
-          <boxGeometry args={[0.06, 0.84, 0.06]} />
-          <meshStandardMaterial color={PALETTE.fascia} roughness={0.85} />
+      <group position={[offsetX, 0, 0]}>
+        {/* Posts, sunk into the snow, with small drifts at their feet */}
+        {[-postX, postX].map((x) => (
+          <group key={x} position={[x, 0, 0]}>
+            <mesh position={[0, postH / 2 - 0.15, 0]} castShadow>
+              <boxGeometry args={[POST, postH, POST]} />
+              <meshStandardMaterial color={PALETTE.timberDark} roughness={0.88} />
+            </mesh>
+            <mesh position={[0, postH - 0.15 + 0.015, 0]}>
+              <boxGeometry args={[POST + 0.03, 0.03, POST + 0.03]} />
+              <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
+            </mesh>
+            <mesh position={[0, 0, 0]} scale={[1, 0.32, 1]}>
+              <sphereGeometry args={[0.12, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2]} />
+              <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Board: the painted face is the box's front face, so the lettering can never z-fight */}
+        <mesh position={[0, cy, 0]} castShadow>
+          <boxGeometry args={[w, h, BOARD_DEPTH]} />
+          <meshStandardMaterial attach="material-0" color={PALETTE.fascia} roughness={0.85} />
+          <meshStandardMaterial attach="material-1" color={PALETTE.fascia} roughness={0.85} />
+          <meshStandardMaterial attach="material-2" color={PALETTE.fascia} roughness={0.85} />
+          <meshStandardMaterial attach="material-3" color={PALETTE.fascia} roughness={0.85} />
+          <meshStandardMaterial attach="material-4" map={sign.texture} roughness={0.6} />
+          <meshStandardMaterial attach="material-5" color={PALETTE.timberDark} roughness={0.85} />
         </mesh>
-      ))}
-      <mesh position={[0, 0.66, 0]} castShadow>
-        <boxGeometry args={[1.42, 0.32, 0.05]} />
-        <meshStandardMaterial color="#0e1828" roughness={0.7} />
-      </mesh>
-      {texture && (
-        <mesh position={[0, 0.66, 0.027]}>
-          <planeGeometry args={[1.38, 0.29]} />
-          <meshStandardMaterial map={texture} roughness={0.6} />
+
+        {/* Timber frame around the board */}
+        {[
+          { p: [0, BOARD_BOTTOM + h + FRAME / 2, 0], s: [w + 2 * FRAME, FRAME, BOARD_DEPTH + 0.02] },
+          { p: [0, BOARD_BOTTOM - FRAME / 2, 0], s: [w + 2 * FRAME, FRAME, BOARD_DEPTH + 0.02] },
+          { p: [-(w + FRAME) / 2, cy, 0], s: [FRAME, h, BOARD_DEPTH + 0.02] },
+          { p: [(w + FRAME) / 2, cy, 0], s: [FRAME, h, BOARD_DEPTH + 0.02] },
+        ].map(({ p, s }) => (
+          <mesh key={p.join()} position={p as [number, number, number]} castShadow>
+            <boxGeometry args={s as [number, number, number]} />
+            <meshStandardMaterial color={PALETTE.timberDark} roughness={0.85} />
+          </mesh>
+        ))}
+
+        {/* Snow lying along the top of the frame */}
+        <mesh position={[0, top + 0.018, 0]}>
+          <boxGeometry args={[w + 2 * FRAME + 0.02, 0.036, BOARD_DEPTH + 0.05]} />
+          <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
         </mesh>
-      )}
-      {/* Snow along the top of the board */}
-      <mesh position={[0, 0.835, 0]}>
-        <boxGeometry args={[1.46, 0.035, 0.09]} />
-        <meshStandardMaterial color={PALETTE.snow} roughness={0.95} />
-      </mesh>
+      </group>
     </group>
   );
 }

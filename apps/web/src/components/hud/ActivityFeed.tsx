@@ -10,22 +10,33 @@ import { EVENT_TONE } from "./hud-utils";
 
 import type { ActivityEvent } from "@/types/domain";
 
+const PAGE_DOT: Record<ActivityEvent["type"], string> = {
+  DISPATCH: "bg-hold",
+  ALERT: "bg-short",
+  RESERVATION: "bg-route",
+  DELIVERY: "bg-ok",
+};
+
 export function ActivityList({
   limit,
   className,
   events: given,
+  variant = "page",
 }: {
   limit?: number;
   className?: string;
   /** Show these events instead of the whole log (e.g. one depot's dispatches). */
   events?: ActivityEvent[];
+  /** "scene" for the night HUD over the 3D village, "page" for workspace pages. */
+  variant?: "scene" | "page";
 }) {
+  const scene = variant === "scene";
   const all = useVillageStore((s) => s.events);
   const events = given ?? all;
   const visible = limit ? events.slice(0, limit) : events;
 
   if (visible.length === 0) {
-    return <p className={cn("text-xs text-slate-400", className)}>No activity yet.</p>;
+    return <p className={cn("text-xs", scene ? "text-slate-400" : "text-ink-3", className)}>No activity yet.</p>;
   }
 
   return (
@@ -34,9 +45,15 @@ export function ActivityList({
         const tone = EVENT_TONE[evt.type];
         return (
           <li key={evt.id} className="grid grid-cols-[3.9rem_1fr] gap-x-2 text-xs leading-snug">
-            <EventTime event={evt} className="num pt-px text-[11px] text-slate-400" />
-            <p className="text-slate-300">
-              <span className={cn("mr-1.5 inline-block size-1.5 -translate-y-px rounded-full", tone.dot)} aria-hidden />
+            <EventTime event={evt} className={cn("mono pt-px text-[11px]", scene ? "text-slate-400" : "text-ink-3")} />
+            <p className={scene ? "text-slate-300" : "text-ink-2"}>
+              <span
+                className={cn(
+                  "mr-1.5 inline-block size-1.5 -translate-y-px rounded-full",
+                  scene ? tone.dot : PAGE_DOT[evt.type],
+                )}
+                aria-hidden
+              />
               <span className="sr-only">{tone.label}: </span>
               {evt.message}
             </p>
@@ -82,7 +99,9 @@ export function ActivityFeed() {
           <ChevronUp className="size-3.5 shrink-0 text-slate-400" />
         )}
       </button>
-      {open && <ActivityList limit={5} className="animate-fade-in border-t border-white/[0.06] px-3.5 py-3" />}
+      {open && (
+        <ActivityList variant="scene" limit={5} className="animate-fade-in border-t border-white/[0.06] px-3.5 py-3" />
+      )}
     </section>
   );
 }

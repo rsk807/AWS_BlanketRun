@@ -1,76 +1,118 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Menu, X } from "lucide-react";
+import {
+  Activity,
+  Boxes,
+  FlaskConical,
+  Home,
+  LayoutDashboard,
+  Map as MapIcon,
+  Menu,
+  Moon,
+  Mountain,
+  Sun,
+  Truck,
+  X,
+} from "lucide-react";
 import React, { useEffect, useState } from "react";
 
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
 import { DATA_SOURCE } from "@/data/data-source";
-import { shelterUrgency } from "@/lib/shelter-status";
+import { normalizePath } from "@/lib/site";
+import { setTheme, useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
 
-const NAV_ITEMS = [
-  { href: "/", label: "Village" },
-  { href: "/operations", label: "Operations" },
-  { href: "/volunteer", label: "Volunteers" },
-  { href: "/concurrency", label: "Concurrency" },
+export const NAV_ITEMS = [
+  { href: "/", label: "Overview", icon: LayoutDashboard },
+  { href: "/map", label: "Live Map", icon: MapIcon },
+  { href: "/village", label: "Village 3D", icon: Mountain },
+  { href: "/inventory", label: "Inventory", icon: Boxes },
+  { href: "/shelters", label: "Shelters & Demand", icon: Home },
+  { href: "/volunteer", label: "Volunteers & Dispatch", icon: Truck },
+  { href: "/concurrency", label: "Concurrency Lab", icon: FlaskConical },
+  { href: "/activity", label: "Activity", icon: Activity },
 ] as const;
 
-function Stat({ value, label, tone }: { value: number; label: string; tone?: "critical" }) {
+/** Full-bleed workspaces manage their own layout and scrolling. */
+const FULL_BLEED = new Set(["/village", "/map"]);
+
+function ThemeToggle({ className }: { className?: string }) {
+  const theme = useTheme();
+  const next = theme === "dark" ? "light" : "dark";
   return (
-    <div className="flex flex-col items-end leading-none">
-      <span
-        className={cn("num text-[13px] font-bold", tone === "critical" && value > 0 ? "text-red-300" : "text-white")}
-      >
-        {value}
-      </span>
-      <span className="mt-1 text-[10px] font-medium text-slate-400">{label}</span>
-    </div>
-  );
-}
-
-function HeaderStats() {
-  const centres = useVillageStore((s) => s.centres);
-  const shelters = useVillageStore((s) => s.shelters);
-  const simStatus = useVillageStore((s) => s.simStatus);
-
-  const blankets = centres
-    .flatMap((c) => c.inventory)
-    .filter((item) => item.itemType === "THERMAL_BLANKET")
-    .reduce((sum, item) => sum + item.availableQty, 0);
-  const vansOut = Object.values(simStatus).filter(
-    (s) => s.phase === "outbound" || s.phase === "unloading" || s.phase === "returning",
-  ).length;
-  const critical = shelters.filter((s) => shelterUrgency(s) === "CRITICAL").length;
-
-  return (
-    <div className="hidden items-center gap-5 lg:flex">
-      <Stat value={blankets} label="Blankets in stock" />
-      <span className="h-6 w-px bg-white/[0.08]" aria-hidden />
-      <Stat value={vansOut} label="Vans on the road" />
-      <span className="h-6 w-px bg-white/[0.08]" aria-hidden />
-      <Stat value={critical} label="Critical shelters" tone="critical" />
-    </div>
-  );
-}
-
-function DataSourceTag() {
-  return (
-    <span
-      title={DATA_SOURCE.detail}
-      className="hidden items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-300 sm:flex"
+    <button
+      type="button"
+      onClick={() => setTheme(next)}
+      className={cn(
+        "tap inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-2 hover:bg-sunken hover:text-ink",
+        className,
+      )}
+      aria-label={`Switch to ${next} theme`}
+      title={`Switch to ${next} theme`}
     >
-      <span className="size-1.5 rounded-full bg-slate-400" aria-hidden />
-      {DATA_SOURCE.label}
+      {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
+    </button>
+  );
+}
+
+function OpenNoticeCount() {
+  const open = useVillageStore((s) => s.notices.filter((n) => !n.acknowledged).length);
+  if (open === 0) return null;
+  return (
+    <span className="num ml-auto rounded bg-hold-soft px-1.5 text-[11px] font-bold text-hold">
+      {open}
+      <span className="sr-only"> unread notices</span>
     </span>
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const isSceneRoute = pathname === "/";
+function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+  return (
+    <ul className="space-y-0.5">
+      {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+        const active = pathname === href;
+        return (
+          <li key={href}>
+            <Link
+              to={href}
+              onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "tap flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-semibold transition-colors",
+                active
+                  ? "bg-surface text-ink shadow-[0_0_0_1px_var(--line)]"
+                  : "text-ink-2 hover:bg-sunken hover:text-ink",
+              )}
+            >
+              <Icon className={cn("size-4 shrink-0", active ? "text-route" : "text-ink-3")} aria-hidden />
+              <span className="truncate">{label}</span>
+              {href === "/volunteer" && <OpenNoticeCount />}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
-  // Close the mobile menu on Escape.
+function DataSourceNote({ className }: { className?: string }) {
+  return (
+    <p className={cn("text-[11px] leading-snug text-ink-3", className)}>
+      <span className="mb-0.5 flex items-center gap-1.5 font-semibold text-ink-2">
+        <span className="size-1.5 rounded-full bg-hold" aria-hidden />
+        {DATA_SOURCE.label}
+      </span>
+      {DATA_SOURCE.detail}
+    </p>
+  );
+}
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  // Hosting serves "/map/" as well as "/map": compare without the trailing slash.
+  const pathname = normalizePath(useRouterState({ select: (s) => s.location.pathname }));
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const fullBleed = FULL_BLEED.has(pathname);
+
   useEffect(() => {
     if (!mobileMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -81,104 +123,69 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [mobileMenuOpen]);
 
   return (
-    <div
-      className={cn(
-        "relative min-h-dvh w-full bg-navy-950 text-slate-100",
-        // Dashboard pages get a faint cold glow from above; the village is the backdrop otherwise.
-        !isSceneRoute && "winter-backdrop",
-      )}
-    >
-      <header
-        data-hud-panel
-        className="fixed inset-x-0 top-0 z-40 border-b border-white/[0.08] bg-[rgb(9_17_31/0.58)] shadow-[0_1px_0_rgb(255_255_255/0.03),0_12px_30px_-20px_rgb(2_6_23/0.9)] backdrop-blur-xl backdrop-saturate-150"
+    <div className="min-h-dvh w-full bg-canvas text-ink lg:grid lg:grid-cols-[228px_minmax(0,1fr)]">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm font-semibold text-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
       >
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-8">
-            <Link to="/" className="flex shrink-0 items-center gap-2.5 text-white">
-              <BrandIcon className="size-8" />
-              <BrandWordmark className="text-[15px]" />
-            </Link>
+        Skip to content
+      </a>
 
-            <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
-              {NAV_ITEMS.map(({ href, label }) => {
-                const active = pathname === href;
-                return (
-                  <Link
-                    key={href}
-                    to={href}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "relative rounded-md px-3 py-1.5 text-[13px] font-semibold transition-colors duration-150",
-                      active
-                        ? "bg-white/[0.08] text-white"
-                        : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-100",
-                    )}
-                  >
-                    {label}
-                    {active && (
-                      <span
-                        className="absolute inset-x-3 -bottom-[11px] h-[2px] rounded-full bg-amber-400"
-                        aria-hidden
-                      />
-                    )}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
+      {/* Desktop sidebar */}
+      <aside
+        data-app-chrome
+        className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-rail px-3 pb-4 pt-4 lg:flex"
+      >
+        <Link to="/" className="mb-6 flex items-center gap-2.5 px-1.5 text-ink">
+          <BrandIcon className="size-8" />
+          <BrandWordmark className="text-[15px]" />
+        </Link>
+        <nav aria-label="Primary" className="flex-1 overflow-y-auto">
+          <NavLinks pathname={pathname} />
+        </nav>
+        <div className="space-y-3 border-t border-line pt-3">
+          <DataSourceNote className="px-1.5" />
+          <ThemeToggle />
+        </div>
+      </aside>
 
-          <div className="flex items-center gap-5">
-            {/* Village-wide counts live on the map; each dashboard view shows its own. */}
-            {isSceneRoute && <HeaderStats />}
-            <DataSourceTag />
+      {/* Mobile and tablet top bar */}
+      <header data-app-chrome className="sticky top-0 z-40 border-b border-line bg-rail/95 backdrop-blur lg:hidden">
+        <div className="flex h-14 items-center justify-between gap-3 px-3">
+          <Link to="/" className="flex items-center gap-2 text-ink">
+            <BrandIcon className="size-7" />
+            <BrandWordmark className="text-[14px]" />
+          </Link>
+          <div className="flex items-center gap-1">
+            <ThemeToggle />
             <button
               type="button"
-              className="flex size-9 cursor-pointer items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white md:hidden"
+              className="tap inline-flex size-9 cursor-pointer items-center justify-center rounded-md text-ink-2 hover:bg-sunken"
               aria-label={mobileMenuOpen ? "Close navigation" : "Open navigation"}
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
+              onClick={() => setMobileMenuOpen((v) => !v)}
             >
-              {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+              {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
             </button>
           </div>
         </div>
-
         {mobileMenuOpen && (
-          <nav
-            id="mobile-nav"
-            aria-label="Primary"
-            className="animate-fade-in border-t border-white/[0.06] px-2 py-2 md:hidden"
-          >
-            {NAV_ITEMS.map(({ href, label }) => {
-              const active = pathname === href;
-              return (
-                <Link
-                  key={href}
-                  to={href}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={cn(
-                    "block rounded-md px-3 py-2.5 text-sm font-semibold transition-colors",
-                    active ? "bg-white/[0.08] text-white" : "text-slate-300 hover:bg-white/[0.04]",
-                  )}
-                >
-                  {label}
-                </Link>
-              );
-            })}
-            <p className="px-3 pb-1 pt-2 text-[11px] text-slate-400">
-              {DATA_SOURCE.label} · {DATA_SOURCE.detail}
-            </p>
+          <nav id="mobile-nav" aria-label="Primary" className="animate-fade-in border-t border-line px-2 py-2">
+            <NavLinks pathname={pathname} onNavigate={() => setMobileMenuOpen(false)} />
+            <DataSourceNote className="px-2.5 pb-1 pt-3" />
           </nav>
         )}
       </header>
 
       <main
+        id="main"
+        tabIndex={-1}
         className={cn(
-          "w-full",
-          // The village runs edge to edge behind the translucent header.
-          isSceneRoute ? "h-dvh overflow-hidden" : "mx-auto max-w-6xl px-4 pb-20 pt-24 sm:px-6",
+          "min-w-0 outline-none",
+          fullBleed
+            ? "h-[calc(100dvh-3.5rem)] lg:h-dvh"
+            : "mx-auto w-full max-w-[1240px] px-4 pb-16 pt-6 sm:px-6 lg:px-8",
         )}
       >
         {children}

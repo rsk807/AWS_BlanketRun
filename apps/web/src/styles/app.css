@@ -2,32 +2,44 @@
 @import "tailwindcss";
 
 /*
- * One type family throughout: Manrope. Headings use heavier weights and
- * tighter tracking; figures use tabular numerals so stock counts align.
+ * Type: Manrope for everything readable; tabular numerals for quantities.
+ * Identifiers and timestamps use the platform monospace (no extra download).
+ *
+ * Colour: semantic tokens with a calm warm-paper light theme by default and a
+ * zinc-midnight dark theme. Components use the tokens (bg-surface, text-ink,
+ * border-line, text-route ...), never raw hex, so both themes stay coherent.
+ *   route  cobalt / steel   active routes, links, selection
+ *   hold   amber            pending reservations, holds, things awaiting review
+ *   short  terracotta       shortages and critical needs
+ *   ok     spruce           verified, delivered, sufficient
+ *   change berry            mid-route demand changes
  */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: "Manrope Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Manrope Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
+  --color-canvas: var(--canvas);
+  --color-rail: var(--rail);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-route: var(--route);
+  --color-route-soft: var(--route-soft);
+  --color-hold: var(--hold);
+  --color-hold-soft: var(--hold-soft);
+  --color-short: var(--short);
+  --color-short-soft: var(--short-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-change: var(--change);
+  --color-change-soft: var(--change-soft);
 
   --color-navy-950: #060d19;
   --color-navy-900: #0a1426;
@@ -39,43 +51,66 @@
   --color-amber-400: #fbbf24;
   --color-amber-500: #f59e0b;
 
-  --radius-sm: calc(var(--radius) - 3px);
-  --radius-md: calc(var(--radius) - 1px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 3px);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
 }
 
+/* Hearth: warm daylight paper (default). Text colours meet WCAG AA on canvas and surface. */
 :root {
-  --radius: 0.5rem;
-  --background: #08111f;
-  --foreground: #e6eef8;
-  --card: #0b1527;
-  --card-foreground: #e6eef8;
-  --popover: #0a1426;
-  --popover-foreground: #e6eef8;
-  --primary: #f59e0b;
-  --primary-foreground: #060d19;
-  --secondary: rgba(56, 189, 248, 0.12);
-  --secondary-foreground: #bae6fd;
-  --muted: rgba(148, 163, 184, 0.1);
-  --muted-foreground: #8ea0b8;
-  --accent: rgba(56, 189, 248, 0.14);
-  --accent-foreground: #e0f2fe;
-  --destructive: #ef4444;
-  --destructive-foreground: #fef2f2;
-  --border: rgba(255, 255, 255, 0.08);
-  --input: rgba(255, 255, 255, 0.12);
-  --ring: #38bdf8;
+  color-scheme: light;
+  --canvas: #f6f5f1;
+  --rail: #efede7;
+  --surface: #ffffff;
+  --sunken: #f1efe9;
+  --line: #e1dfd5;
+  --line-strong: #cfccbf;
+  --ink: #1e2321;
+  --ink-2: #3f4642;
+  --ink-3: #5f6661;
+  --route: #0b5f99;
+  --route-soft: #e3eef6;
+  --hold: #8f5600;
+  --hold-soft: #f7ecd9;
+  --short: #b03f27;
+  --short-soft: #f8e5df;
+  --ok: #1d6a4c;
+  --ok-soft: #e1f0e8;
+  --change: #8a3554;
+  --change-soft: #f4e3ea;
+  --focus: #0b5f99;
 }
 
-* {
-  border-color: var(--border);
+/* Dusk: calibrated zinc midnight. */
+.dark {
+  color-scheme: dark;
+  --canvas: #111216;
+  --rail: #16171c;
+  --surface: #1b1c22;
+  --sunken: #15161b;
+  --line: #2c2e38;
+  --line-strong: #3a3d49;
+  --ink: #ededf0;
+  --ink-2: #c4c6ce;
+  --ink-3: #9a9da8;
+  --route: #7ab1e2;
+  --route-soft: #1c2a3a;
+  --hold: #e2a73a;
+  --hold-soft: #2e2517;
+  --short: #ec7b60;
+  --short-soft: #34201b;
+  --ok: #52c493;
+  --ok-soft: #17291f;
+  --change: #d97ea0;
+  --change-soft: #301d26;
+  --focus: #7ab1e2;
 }
 
 html,
 body {
-  background-color: var(--background);
-  color: var(--foreground);
+  background-color: var(--canvas);
+  color: var(--ink);
   min-height: 100%;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
@@ -90,7 +125,7 @@ body {
 h1,
 h2,
 h3 {
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
 }
 
 /* Numbers in tables, counters and badges line up column to column. */
@@ -100,13 +135,38 @@ h3 {
   letter-spacing: -0.01em;
 }
 
+/* Identifiers, request ids and timestamps. */
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
 /* Small uppercase section label. */
 .eyebrow {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: rgb(148 163 184 / 0.75);
+  color: var(--ink-3);
+}
+
+/* Over the 3D scene the HUD keeps its own night palette in both themes. */
+.scene-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgb(148 163 184 / 0.85);
+}
+
+/* Touch screens get 44 px targets (WCAG 2.5.5); mouse users keep compact controls. */
+@media (pointer: coarse) {
+  .tap {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 
 /*
@@ -125,33 +185,18 @@ h3 {
     0 18px 44px -20px rgb(2 6 23 / 0.75);
 }
 
+/* Text-heavy panels over the scene (the inspector) need a calmer ground so
+   bright snow behind them never fights the type. */
+.glass-dense {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.05), rgb(255 255 255 / 0) 40%), rgb(10 17 31 / 0.9);
+}
+
 .surface-panel {
   background: linear-gradient(180deg, rgb(255 255 255 / 0.035), rgb(255 255 255 / 0) 30%), rgb(13 23 41 / 0.72);
   border: 1px solid rgb(255 255 255 / 0.07);
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.04),
     0 12px 32px -22px rgb(2 6 23 / 0.9);
-}
-
-/*
- * Shared backdrop for the dashboard views: the village's navy night with a
- * cold glow from above and a very faint, static scatter of snow.
- */
-.winter-backdrop {
-  background-color: var(--background);
-  background-image:
-    radial-gradient(1200px 480px at 50% -120px, rgb(56 120 190 / 0.16), transparent),
-    radial-gradient(1.2px 1.2px at 20% 30%, rgb(226 236 248 / 0.22), transparent 60%),
-    radial-gradient(1px 1px at 70% 60%, rgb(226 236 248 / 0.18), transparent 60%),
-    radial-gradient(1.4px 1.4px at 45% 80%, rgb(226 236 248 / 0.14), transparent 60%),
-    radial-gradient(1px 1px at 85% 15%, rgb(226 236 248 / 0.2), transparent 60%);
-  background-size:
-    100% 100%,
-    230px 230px,
-    310px 310px,
-    270px 270px,
-    190px 190px;
-  background-attachment: fixed;
 }
 
 /* Gentle entrance for panels and swapped content. */
@@ -184,8 +229,13 @@ h3 {
 }
 
 :focus-visible {
-  outline: 2px solid rgba(125, 211, 252, 0.7);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* The night-scene HUD keeps an icy ring that reads against dark glass. */
+.scene :focus-visible {
+  outline-color: rgb(125 211 252 / 0.8);
 }
 
 /* Gentle opacity breathing for the loading mark; no scaling or spinning. */
@@ -436,4 +486,78 @@ html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
   to {
     opacity: 0;
   }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Leaflet map                                                               */
+/* ------------------------------------------------------------------------ */
+
+.ops-map .leaflet-container {
+  font: inherit;
+  background: var(--sunken);
+}
+.ops-map .leaflet-control-attribution {
+  font-size: 10.5px;
+  background: rgb(255 255 255 / 0.85);
+  color: #3f4642;
+}
+.ops-map .leaflet-control-attribution a {
+  color: #0b5f99;
+}
+.dark .ops-map .leaflet-tile-pane {
+  /* Darkens the standard tiles for the dark theme without a second tile source. */
+  filter: brightness(0.78) contrast(1.05) saturate(0.7);
+}
+.ops-marker {
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+.ops-marker[data-selected="true"] {
+  outline: 3px solid var(--route);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Print: delivery manifests on paper                                        */
+/* ------------------------------------------------------------------------ */
+
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+  .no-print,
+  [data-app-chrome],
+  .intro-overlay {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+  }
+  .print-manifest {
+    border: 1px solid #000 !important;
+    break-inside: avoid;
+    box-shadow: none !important;
+  }
+  .print-manifest * {
+    color: #000 !important;
+  }
+}
+.print-only {
+  display: none;
 }

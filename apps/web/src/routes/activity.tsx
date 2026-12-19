@@ -1,0 +1,62 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
+
+import { Panel, SourceNotice, ViewHeader } from "@/components/dashboard/dashboard-ui";
+import { ActivityList } from "@/components/hud/ActivityFeed";
+import { pageHead } from "@/lib/site";
+import { cn } from "@/lib/utils";
+import { useVillageStore } from "@/store/village-store";
+
+import type { ActivityEvent } from "@/types/domain";
+
+export const Route = createFileRoute("/activity")({
+  head: () => pageHead("/activity", "Activity", "Every dispatch, reservation, delivery and alert in this session."),
+  component: ActivityPage,
+});
+
+const FILTERS: { id: ActivityEvent["type"] | "ALL"; label: string }[] = [
+  { id: "ALL", label: "All" },
+  { id: "ALERT", label: "Alerts" },
+  { id: "RESERVATION", label: "Stock and approvals" },
+  { id: "DISPATCH", label: "Dispatches" },
+  { id: "DELIVERY", label: "Deliveries" },
+];
+
+function ActivityPage() {
+  const events = useVillageStore((s) => s.events);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("ALL");
+  const shown = filter === "ALL" ? events : events.filter((e) => e.type === filter);
+  return (
+    <div>
+      <ViewHeader
+        title="Activity"
+        purpose="What happened, newest first. Aggregate only: no donor or resident details."
+      />
+      <SourceNotice>Session log for the sample scenario. It resets when the scenario restarts.</SourceNotice>
+      <Panel
+        id="activity"
+        title={`${shown.length} event${shown.length === 1 ? "" : "s"}`}
+        meta={
+          <div role="group" aria-label="Filter events" className="flex flex-wrap gap-1">
+            {FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={filter === f.id}
+                onClick={() => setFilter(f.id)}
+                className={cn(
+                  "tap h-7 cursor-pointer rounded px-2 text-[12px] font-semibold",
+                  filter === f.id ? "bg-route-soft text-route" : "text-ink-2 hover:bg-sunken",
+                )}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        <ActivityList events={shown} />
+      </Panel>
+    </div>
+  );
+}

@@ -4,8 +4,10 @@ import React, { useEffect, useRef } from "react";
 import * as THREE from "three";
 
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
-import { findVehicle } from "@/simulation/registry";
+import { findVehicle, trafficRegistry } from "@/simulation/registry";
 import { useVillageStore } from "@/store/village-store";
+
+import { terrainHeight } from "./village-layout";
 
 import type { CameraPreset } from "@/types/domain";
 
@@ -18,7 +20,7 @@ interface View {
 
 // Framed for a 3/4 isometric read of the valley. Targets are the visual
 // centre of the subject; HUD compensation is applied on top (see below).
-const PRESET_VIEWS: Record<CameraPreset, View> = {
+const PRESET_VIEWS: Record<Exclude<CameraPreset, "deliveries">, View> = {
   overview: {
     position: new THREE.Vector3(33, 28, 31),
     target: new THREE.Vector3(2.2, 0, -1.2),
@@ -34,8 +36,38 @@ const PRESET_VIEWS: Record<CameraPreset, View> = {
 };
 
 const FOCUS_OFFSET = new THREE.Vector3(14, 13.5, 16);
+
+/** Frames every van that is out on a run; falls back to the overview when none are. */
+function deliveriesView(): View {
+  const active = (trafficRegistry.world?.vehicles ?? []).filter(
+    (v) => v.phase === "outbound" || v.phase === "unloading" || v.phase === "returning" || v.phase === "waiting",
+  );
+  if (active.length === 0) return PRESET_VIEWS.overview;
+  const centre = new THREE.Vector3();
+  for (const v of active) centre.add(new THREE.Vector3(v.x, 0.6, v.z));
+  centre.divideScalar(active.length);
+  const spread = Math.max(...active.map((v) => Math.hypot(v.x - centre.x, v.z - centre.z)), 6);
+  const offset = new THREE.Vector3(1, 0.9, 1.05).normalize().multiplyScalar(18 + spread * 1.6);
+  return { target: centre, position: centre.clone().add(offset) };
+}
+
+/** Keeps the look-at point inside the valley so the village can't be lost off-screen. */
+const TARGET_LIMIT = 26;
+
+/** Building footprints the camera must stay above (x, z, clearance radius, min height). */
+function buildingFloor(x: number, z: number) {
+  const { centres, shelters } = useVillageStore.getState();
+  let floor = 0;
+  for (const b of [...centres, ...shelters]) {
+    const d = Math.hypot(x - b.coordinates[0], z - b.coordinates[2]);
+    if (d < 5.5) floor = Math.max(floor, 7.5);
+  }
+  // Clock tower on the central island.
+  if (Math.hypot(x, z) < 3.5) floor = Math.max(floor, 9);
+  return floor;
+}
 /** Offset in a building's own frame: in front (+Z), slightly to one side, above. */
-const FRONT_OFFSET = new THREE.Vector3(7, 13.5, 18);
+const FRONT_OFFSET = new THREE.Vector3(6, 11.5, 15.5);
 
 // Footprint of the HUD panels in CSS px (kept in sync with VillageHudOverlay).
 const DESKTOP_INSPECTOR_PX = 344;
@@ -46,8 +78,20 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
  * Pans a view (camera and target together) so the subject is centred in the
  * part of the canvas not covered by HUD panels.
  */
+/** Presets were composed for a wide canvas; pull back on narrower ones so the same content fits. */
+const PRESET_ASPECT = 1.9;
+function fitAspect(view: View, width: number, height: number): View {
+  if (width === 0 || height === 0) return view;
+  const aspect = width / height;
+  if (aspect >= PRESET_ASPECT) return view;
+  const k = Math.min(1.8, Math.sqrt(PRESET_ASPECT / aspect));
+  const offset = view.position.clone().sub(view.target).multiplyScalar(k);
+  return { target: view.target, position: view.target.clone().add(offset) };
+}
+
 function compensateForHud(view: View, fovDeg: number, width: number, height: number, inspectorOpen: boolean): View {
-  if (!inspectorOpen || width === 0 || height === 0) return view;
+  // On desktop the inspector is docked beside the canvas, so nothing covers the scene.
+  if (!inspectorOpen || width === 0 || height === 0 || width >= 768) return view;
   const forward = view.target.clone().sub(view.position);
   const distance = forward.length();
   forward.normalize();
@@ -71,6 +115,13 @@ function compensateForHud(view: View, fovDeg: number, width: number, height: num
   };
 }
 
+/** Never let the camera sink into the hills or pass through a building or the tower. */
+function keepAboveTerrain(camera: THREE.Camera) {
+  const { x, z } = camera.position;
+  const floor = Math.max(terrainHeight(x, z) + 2.5, buildingFloor(x, z));
+  if (camera.position.y < floor) camera.position.y = floor;
+}
+
 export function CameraRig() {
   const controlsRef = useRef<OrbitControlsInstance>(null);
   const cameraCommand = useVillageStore((s) => s.cameraCommand);
@@ -85,6 +136,7 @@ export function CameraRig() {
   const desiredPos = useRef(PRESET_VIEWS.overview.position.clone());
   const desiredTarget = useRef(PRESET_VIEWS.overview.target.clone());
   const isTransitioning = useRef(false);
+  const handledZoom = useRef(-1);
   const initialised = useRef(false);
   /** Van being followed, and the HUD/framing offset kept while following. */
   const followId = useRef<string | null>(null);
@@ -99,9 +151,32 @@ export function CameraRig() {
 
   useEffect(() => {
     let view: View;
+    const controlsNow = controlsRef.current;
+    if (cameraCommand.kind === "zoom") {
+      // Dolly along the current view line, within the orbit limits. A resize
+      // re-runs this effect; the nonce check stops it zooming twice.
+      if (!controlsNow || handledZoom.current === cameraCommand.nonce) return;
+      handledZoom.current = cameraCommand.nonce;
+      const offset = camera.position.clone().sub(controlsNow.target);
+      const distance = THREE.MathUtils.clamp(offset.length() * cameraCommand.factor, 9, 95);
+      desiredTarget.current.copy(controlsNow.target);
+      desiredPos.current.copy(controlsNow.target).add(offset.setLength(distance));
+      if (followId.current) followOffset.current.copy(desiredPos.current).sub(desiredTarget.current);
+      if (prefersReducedMotion) {
+        camera.position.copy(desiredPos.current);
+        controlsNow.update();
+      } else {
+        isTransitioning.current = true;
+      }
+      return;
+    }
     followId.current = null;
     if (cameraCommand.kind === "preset") {
-      view = PRESET_VIEWS[cameraCommand.preset];
+      view = fitAspect(
+        cameraCommand.preset === "deliveries" ? deliveriesView() : PRESET_VIEWS[cameraCommand.preset],
+        sizeRef.current.width,
+        sizeRef.current.height,
+      );
     } else if (cameraCommand.kind === "follow") {
       const v = findVehicle(cameraCommand.vehicleId);
       const target = v ? new THREE.Vector3(v.x, 0.6, v.z) : PRESET_VIEWS.overview.target.clone();
@@ -169,11 +244,40 @@ export function CameraRig() {
         }
       }
     }
-    if (!isTransitioning.current) return;
+    if (!isTransitioning.current) {
+      // Panning may not carry the look-at point out of the valley.
+      const t = controls.target;
+      const r = Math.hypot(t.x, t.z);
+      if (r > TARGET_LIMIT) {
+        const k = TARGET_LIMIT / r;
+        const dx = t.x * k - t.x;
+        const dz = t.z * k - t.z;
+        t.x += dx;
+        t.z += dz;
+        camera.position.x += dx;
+        camera.position.z += dz;
+        controls.update();
+      }
+      keepAboveTerrain(camera);
+      return;
+    }
 
+    // Glide the look-at point, and swing the camera around it on a sphere
+    // (distance, height angle and bearing eased separately, bearing the short
+    // way round). A straight-line blend between two views would dip and
+    // twist the camera; this keeps every in-between view a sensible one.
     const alpha = 1 - Math.exp(-3.6 * Math.min(delta, 0.05));
-    camera.position.lerp(desiredPos.current, alpha);
     controls.target.lerp(desiredTarget.current, alpha);
+    const from = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+    const to = new THREE.Spherical().setFromVector3(desiredPos.current.clone().sub(desiredTarget.current));
+    let dTheta = to.theta - from.theta;
+    while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+    while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+    from.radius += (to.radius - from.radius) * alpha;
+    from.phi += (to.phi - from.phi) * alpha;
+    from.theta += dTheta * alpha;
+    camera.position.setFromSpherical(from).add(controls.target);
+    keepAboveTerrain(camera);
     controls.update();
 
     if (

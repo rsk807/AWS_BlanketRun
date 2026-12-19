@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { TURN, shelterTurningBay } from "@/simulation/turning-bay";
 import { useVillageStore } from "@/store/village-store";
 
 import { PLAZA_RADIUS, POND, distanceToRoadEdge, mulberry32, terrainHeight } from "./village-layout";
@@ -237,6 +238,11 @@ export function Forest() {
       ...centres.map((c) => ({ x: c.coordinates[0], z: c.coordinates[2], r: 4.6 })),
       ...shelters.map((s) => ({ x: s.coordinates[0], z: s.coordinates[2], r: 4.0 })),
       ...volunteers.map((v) => ({ x: v.coordinates[0], z: v.coordinates[2], r: 1.2 })),
+      // Keep the turning bays across from the shelters clear.
+      ...shelters.map((s) => {
+        const bay = shelterTurningBay(s.coordinates, s.rotationY);
+        return { x: bay.center[0], z: bay.center[1], r: TURN.bayHalfLength + 0.9 };
+      }),
     ];
     return scatterTrees(obstacles);
   }, [centres, shelters, volunteers]);

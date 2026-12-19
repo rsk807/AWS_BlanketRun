@@ -21,6 +21,12 @@ export const PEOPLE = {
   collectSeconds: 1.1,
   /** Seconds a driver spends opening the door and getting in or out. */
   boardSeconds: 0.6,
+  /**
+   * Walk-cycle phase per metre walked. One full cycle is two steps; with the
+   * figure's 0.5 m legs swinging ±0.55 rad a step covers about 0.52 m, so the
+   * planted foot keeps pace with the ground instead of sliding.
+   */
+  strideRadPerMetre: (2 * Math.PI) / (2 * 2 * 0.5 * Math.sin(0.55)),
 } as const;
 
 export type PersonActivity = {
@@ -30,8 +36,8 @@ export type PersonActivity = {
 
 type Leg = { to: Vec2; onArrive: "idle" | "board" | "collect" | "home" };
 
-/** Receivers wait on the entrance steps, clear of vans unloading at the kerb. */
-const ENTRANCE_DEPTH = 2.15;
+/** Receivers wait on the entrance steps, clear of vans unloading or turning round at the kerb. */
+const ENTRANCE_DEPTH = 2.0;
 
 export interface PersonState {
   id: string;
@@ -56,6 +62,8 @@ export interface PersonState {
   wait: number;
   /** Receiver: van currently being served, so each delivery is collected once. */
   serving: string | null;
+  /** Driver: climbing into this van; it may leave once they are inside. */
+  boardingVan: string | null;
 }
 
 export interface PeopleWorld {
@@ -90,6 +98,33 @@ function vanRear(v: Pick<VehicleState, "x" | "z" | "yaw">): Vec2 {
   return [v.x - Math.sin(v.yaw) * 1.45, v.z - Math.cos(v.yaw) * 1.45];
 }
 
+/**
+ * Walking route from `from` to the van's rear doors that stays outside the van
+ * body: along the near side of the van (the side facing `from`), round the
+ * rear corner, then to the doors. Corners are only added when the direct line
+ * would cut through the van.
+ */
+function routeToRear(v: Pick<VehicleState, "x" | "z" | "yaw">, from: Vec2): Vec2[] {
+  const fx = Math.sin(v.yaw);
+  const fz = Math.cos(v.yaw);
+  // Van-local coordinates of the start: along (forward) and across (right).
+  const dx = from[0] - v.x;
+  const dz = from[1] - v.z;
+  const along = dx * fx + dz * fz;
+  const across = dx * fz - dz * fx;
+  const side = across >= 0 ? 1 : -1;
+  const at = (a: number, c: number): Vec2 => [v.x + fx * a + fz * c, v.z + fz * a - fx * c];
+  const clear = 0.46 + 0.32; // half van width plus a shoulder's room
+  const route: Vec2[] = [];
+  if (Math.abs(across) < clear || along > -1.2) {
+    // Step out to the near side first if starting level with the van.
+    if (along > -1.2) route.push(at(Math.min(along, 1.2), side * Math.max(clear, Math.abs(across))));
+    route.push(at(-1.45, side * clear));
+  }
+  route.push(vanRear(v));
+  return route;
+}
+
 export function createPeople(
   traffic: TrafficWorld,
   volunteers: Volunteer[],
@@ -114,6 +149,7 @@ export function createPeople(
     path: [] as Leg[],
     wait: 0,
     serving: null,
+    boardingVan: null,
   });
 
   for (const vol of volunteers) {
@@ -220,13 +256,16 @@ export function stepPeople(world: PeopleWorld, traffic: TrafficWorld, dt: number
 
     if (role.kind === "receiver" && p.path.length === 0 && p.wait <= 0 && !p.serving) {
       const v = traffic.vehicles.find(
-        (veh) => veh.phase === "unloading" && veh.shelterId === role.shelterId && veh.served !== true,
+        (veh) => veh.phase === "unloading" && veh.shelterId === role.shelterId && !veh.served,
       );
       if (v) {
         v.served = true;
         p.serving = v.id;
+        const there = routeToRear(v, [p.x, p.z]);
+        const back = there.slice(0, -1).toReversed();
         p.path = [
-          { to: vanRear(v), onArrive: "collect" },
+          ...there.map((to, i): Leg => ({ to, onArrive: i === there.length - 1 ? "collect" : "idle" })),
+          ...back.map((to): Leg => ({ to, onArrive: "idle" })),
           { to: p.home, onArrive: "home" },
         ];
         p.activity = { state: "walking", label: "Meeting the delivery van" };
@@ -241,6 +280,13 @@ function advance(p: PersonState, dt: number, traffic: TrafficWorld) {
   if (p.wait > 0) {
     p.wait -= dt;
     p.walking = false;
+    if (p.wait <= 0 && p.boardingVan) {
+      // Inside and door shut: only now may the van pull away.
+      const v = traffic.vehicles.find((veh) => veh.id === p.boardingVan);
+      if (v) v.ready = true;
+      p.visible = false;
+      p.boardingVan = null;
+    }
     return;
   }
   const leg = p.path[0];
@@ -258,20 +304,20 @@ function advance(p: PersonState, dt: number, traffic: TrafficWorld) {
   if (dist > step) {
     p.x += (dx / dist) * step;
     p.z += (dz / dist) * step;
-    p.stride += step * 4.2;
+    p.stride += step * PEOPLE.strideRadPerMetre;
     return;
   }
 
   p.x = leg.to[0];
   p.z = leg.to[1];
   p.path.shift();
-  p.walking = false;
+  // Passing a corner on the way is not a stop: keep the gait going.
+  p.walking = leg.onArrive === "idle" && p.path.length > 0;
   switch (leg.onArrive) {
     case "board": {
       const role = p.role;
       if (role.kind !== "driver") break;
-      const v = traffic.vehicles.find((veh) => veh.id === role.vehicleId);
-      if (v) v.ready = true;
+      p.boardingVan = role.vehicleId;
       p.wait = PEOPLE.boardSeconds;
       p.activity = { state: "walking", label: `Boarding ${role.vehicleLabel}` };
       break;

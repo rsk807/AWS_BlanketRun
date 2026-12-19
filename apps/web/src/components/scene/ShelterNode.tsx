@@ -65,6 +65,8 @@ const SHELTER_STYLES: Record<string, Partial<ShelterStyle>> = {
 };
 
 const PLINTH_H = 0.2;
+/** Room for a name board between the entrance steps and the plinth corner. */
+const SIGN_MAX_WIDTH = 1.95;
 const ROOF_LABEL_CLEARANCE = 1.1;
 
 const URGENCY_COLOR: Record<ShelterUrgency, string> = {
@@ -124,8 +126,15 @@ export function ShelterNode({ shelter }: { shelter: Shelter }) {
         <SnowDrifts width={plinthW + 0.1} depth={hallD + 1.0} seed={shelter.coordinates[0]} skipFront={2} />
       </group>
 
-      {/* Name sign beside the entrance path */}
-      <NameSign text={shelter.name} accent="#7dd3fc" position={[-1.35, 0, front + 1.05]} />
+      {/* Name board beside the entrance steps, between the plinth and the kerb. Its
+          right edge sits just left of the steps, so it grows away from the door. */}
+      <NameSign
+        text={shelter.name}
+        accent="#7dd3fc"
+        position={[-0.78, 0, front + 0.95]}
+        anchor="right"
+        maxWidth={SIGN_MAX_WIDTH}
+      />
 
       {/* Cut-stone plinth and entrance steps */}
       <mesh position={[0, PLINTH_H / 2, 0.1]} receiveShadow castShadow>

@@ -3,10 +3,12 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 
 import { usePrefersReducedMotion } from "@/lib/use-reduced-motion";
-import { useVillageStore, type SnowIntensity } from "@/store/village-store";
+import { useEffectiveSnow } from "@/lib/weather-visual";
 
 import { useLighting } from "./lighting-presets";
 import { mulberry32 } from "./village-layout";
+
+import type { SnowIntensity } from "@/store/village-store";
 
 /** Snow volume around the camera target (x/z half-extent and height). */
 const HALF_EXTENT = 30;
@@ -43,7 +45,7 @@ interface LayerConfig {
   seed: number;
 }
 
-const LAYERS: Record<Exclude<SnowIntensity, "off">, LayerConfig[]> = {
+const LAYERS: Record<Exclude<SnowIntensity, "off" | "forecast">, LayerConfig[]> = {
   subtle: [
     { count: 900, size: 0.42, opacity: 0.75, fallSpeed: 0.9, sway: 0.35, seed: 7 },
     { count: 260, size: 0.7, opacity: 0.85, fallSpeed: 1.2, sway: 0.45, seed: 19 },
@@ -134,7 +136,7 @@ function SnowLayer({
 }
 
 export function Snowfall({ qualityScale = 1 }: { qualityScale?: number }) {
-  const snowIntensity = useVillageStore((s) => s.snowIntensity);
+  const snowIntensity = useEffectiveSnow();
   const prefersReducedMotion = usePrefersReducedMotion();
   const lighting = useLighting();
   const groupRef = useRef<THREE.Group>(null);

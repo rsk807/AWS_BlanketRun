@@ -33,7 +33,20 @@ export function demandUrgency(demand: ShelterDemand): ShelterUrgency {
   return "LOW";
 }
 
+const FROM_ENGINE: Record<NonNullable<Shelter["demandSignal"]>["urgency"], ShelterUrgency> = {
+  NORMAL: "LOW",
+  ELEVATED: "MEDIUM",
+  HIGH: "HIGH",
+  CRITICAL: "CRITICAL",
+};
+
+/**
+ * With a forecast, urgency is the cold-wave engine's: tonight's band and the
+ * recommended stock nothing covers yet. Without one, it falls back to the
+ * approved requests below.
+ */
 export function shelterUrgency(shelter: Shelter): ShelterUrgency {
+  if (shelter.demandSignal) return FROM_ENGINE[shelter.demandSignal.urgency];
   const occupancy = shelter.capacity > 0 ? shelter.occupancy / shelter.capacity : 0;
   const blankets = shelter.demands.find((d) => d.itemType === "THERMAL_BLANKET");
   if (
@@ -51,6 +64,17 @@ export function shelterUrgency(shelter: Shelter): ShelterUrgency {
 
 /** Plain-language reason for the current status, shown next to warnings. */
 export function urgencyReason(shelter: Shelter): string {
+  const signal = shelter.demandSignal;
+  if (signal) {
+    const gaps = [
+      signal.uncovered.BLANKET > 0 ? `${signal.uncovered.BLANKET} blankets` : null,
+      signal.uncovered.JACKET > 0 ? `${signal.uncovered.JACKET} jackets` : null,
+    ].filter(Boolean);
+    const night = `Tonight ${signal.nightMinC.toFixed(1)}°C (${signal.bandLabel})`;
+    return gaps.length
+      ? `${night}: ${gaps.join(" and ")} not yet covered`
+      : `${night}: stock and deliveries cover the need`;
+  }
   const level = shelterUrgency(shelter);
   const blankets = shelter.demands.find((d) => d.itemType === "THERMAL_BLANKET");
   if (level === "CRITICAL" && blankets) {

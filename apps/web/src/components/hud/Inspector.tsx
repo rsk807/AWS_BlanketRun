@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronUp, Crosshair, PanelRightClose, PanelRightOpen, X } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { ChevronDown, ChevronUp, Crosshair, Map as MapIcon, PanelRightClose, PanelRightOpen, X } from "lucide-react";
 import React from "react";
 
 import { DATA_SOURCE } from "@/data/data-source";
@@ -24,15 +25,54 @@ const KIND_LABEL: Record<EntityKind, string> = {
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <h3 className="px-4 pb-1.5 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">{children}</h3>
+    <h3 className="px-4 pb-1.5 pt-3.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">
+      {children}
+    </h3>
   );
 }
 
-function Meter({ value, tone = "bg-sky-400" }: { value: number; tone?: string }) {
+/** One titled block of the details view; blocks are separated by hairlines. */
+function Section({ title, aside, children }: { title?: string; aside?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
-      <div className={cn("h-full rounded-full", tone)} style={{ width: `${value}%` }} />
+    <section className="space-y-2.5 px-4 py-3.5">
+      {title && (
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">{title}</h3>
+          {aside && <span className="text-[10.5px] text-slate-500">{aside}</span>}
+        </div>
+      )}
+      {children}
+    </section>
+  );
+}
+
+function Meter({ value, tone = "bg-sky-400", label }: { value: number; tone?: string; label?: string }) {
+  return (
+    <div
+      className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
+      role={label ? "meter" : undefined}
+      aria-label={label}
+      aria-valuenow={label ? value : undefined}
+      aria-valuemin={label ? 0 : undefined}
+      aria-valuemax={label ? 100 : undefined}
+    >
+      <div className={cn("h-full rounded-full transition-[width] duration-500", tone)} style={{ width: `${value}%` }} />
     </div>
+  );
+}
+
+/** Small tinted status pill: dot plus label. */
+function StatusPill({ dot, text, children }: { dot: string; text: string; children: React.ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[10.5px] font-medium",
+        text,
+      )}
+    >
+      <span className={cn("size-1.5 rounded-full", dot)} aria-hidden />
+      {children}
+    </span>
   );
 }
 
@@ -49,25 +89,40 @@ function EntityLink({ entity, children }: { entity: NonNullable<SelectedEntity>;
   );
 }
 
-/** A van in a list, with its live simulation phase. */
-function VanRow({ delivery }: { delivery: Delivery }) {
-  const phase = PHASE_META[useVillageStore((s) => s.simStatus[delivery.id]?.phase ?? "waiting")];
+/**
+ * A van in a list: its live phase, where it is going (or coming from) and how
+ * far along the run it is.
+ */
+function VanRow({ delivery, routeLabel }: { delivery: Delivery; routeLabel: string }) {
+  const status = useVillageStore((s) => s.simStatus[delivery.id]);
+  const phase = PHASE_META[status?.phase ?? "waiting"];
+  const progress = Math.round((status?.progress ?? 0) * 100);
   return (
-    <div className="flex items-baseline justify-between gap-2 text-xs">
-      <EntityLink entity={{ kind: "delivery", id: delivery.id }}>{delivery.vehicleLabel}</EntityLink>
-      <span className={cn("flex items-center gap-1.5", phase.tone)}>
-        <span className={cn("size-1.5 rounded-full", phase.dot)} aria-hidden />
-        {phase.label}
-      </span>
-    </div>
+    <li className="space-y-1.5 rounded-lg border border-white/[0.06] bg-white/[0.03] px-3 py-2.5">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-medium">
+          <EntityLink entity={{ kind: "delivery", id: delivery.id }}>{delivery.vehicleLabel}</EntityLink>
+        </span>
+        <StatusPill dot={phase.dot} text={phase.tone}>
+          {phase.label}
+        </StatusPill>
+      </div>
+      <p className="text-[11px] leading-snug text-slate-400">
+        {delivery.quantity} {ITEM_LABEL[delivery.itemType]} · {routeLabel}
+      </p>
+      <div className="flex items-center gap-2">
+        <Meter value={progress} tone="bg-amber-400" label={`${delivery.vehicleLabel} progress`} />
+        <span className="num w-8 shrink-0 text-right text-[10.5px] text-slate-400">{progress}%</span>
+      </div>
+    </li>
   );
 }
 
 function FactRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1">
-      <dt className="text-slate-400">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-slate-200">{children}</dd>
+    <div className="flex items-baseline justify-between gap-4 py-1.5">
+      <dt className="shrink-0 text-slate-400">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-slate-200">{children}</dd>
     </div>
   );
 }
@@ -78,54 +133,73 @@ function FactRow({ label, children }: { label: string; children: React.ReactNode
 
 function ShelterDetail({ shelter }: { shelter: Shelter }) {
   const deliveries = useVillageStore((s) => s.deliveries);
-  const tone = urgencyTone(shelterUrgency(shelter));
+  const centres = useVillageStore((s) => s.centres);
+  const urgency = shelterUrgency(shelter);
+  const tone = urgencyTone(urgency);
   const inbound = deliveries.filter((d) => d.shelterId === shelter.id);
   const occ = pct(shelter.occupancy, shelter.capacity);
+  const centreName = (id: string) => centres.find((c) => c.id === id)?.name ?? id;
 
   return (
-    <div className="space-y-4 px-4 pb-4">
-      <p className={cn("rounded-md bg-white/[0.04] px-2.5 py-2 text-[11.5px] leading-snug", tone.text)}>
-        {urgencyReason(shelter)}
-      </p>
-      <div className="space-y-1.5">
-        <div className="flex items-baseline justify-between text-xs">
-          <span className="text-slate-400">Occupancy</span>
-          <span className="num  text-slate-200">
-            {shelter.occupancy}
-            <span className="text-slate-400"> / {shelter.capacity} beds</span>
-          </span>
+    <div className="divide-y divide-white/[0.06]">
+      <Section>
+        <p
+          className={cn(
+            "rounded-md border-l-2 bg-white/[0.04] px-3 py-2 text-[11.5px] leading-snug",
+            tone.text,
+            urgency === "CRITICAL" ? "border-red-400" : urgency === "HIGH" ? "border-amber-400" : "border-sky-400",
+          )}
+        >
+          {urgencyReason(shelter)}
+        </p>
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between text-xs">
+            <span className="text-slate-400">Occupancy</span>
+            <span className="num text-slate-200">
+              <span className="font-semibold text-white">{shelter.occupancy}</span>
+              <span className="text-slate-400"> / {shelter.capacity} beds</span>
+            </span>
+          </div>
+          <Meter value={occ} tone={occ >= 90 ? "bg-amber-400" : "bg-sky-400"} label="Occupancy" />
         </div>
-        <Meter value={occ} tone={occ >= 90 ? "bg-amber-400" : "bg-sky-400"} />
-      </div>
+      </Section>
 
-      <div className="space-y-3">
-        <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Open needs</p>
-        {shelter.demands.map((demand) => {
-          const remaining = Math.max(0, demand.requestedQty - demand.fulfilledQty);
-          return (
-            <div key={demand.id} className="space-y-1.5">
-              <div className="flex items-baseline justify-between gap-2 text-xs">
-                <span className="text-slate-200">{demand.label}</span>
-                <span className={cn("num ", remaining > 0 ? tone.text : "text-emerald-300")}>
-                  {remaining > 0 ? `${remaining} short` : "Met"}
-                </span>
-              </div>
-              <Meter value={pct(demand.fulfilledQty, demand.requestedQty)} tone={tone.bar} />
-              <p className="num text-[10px]  text-slate-400">
-                {demand.fulfilledQty} of {demand.requestedQty} received
-              </p>
-            </div>
-          );
-        })}
-      </div>
+      <Section title="Open needs" aside="received / requested">
+        <ul className="space-y-3">
+          {shelter.demands.map((demand) => {
+            const remaining = Math.max(0, demand.requestedQty - demand.fulfilledQty);
+            return (
+              <li key={demand.id} className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span className="text-slate-200">{demand.label}</span>
+                  <span className="num shrink-0">
+                    <span className="text-slate-300">
+                      {demand.fulfilledQty}/{demand.requestedQty}
+                    </span>
+                    <span className={cn("ml-2 font-medium", remaining > 0 ? tone.text : "text-emerald-300")}>
+                      {remaining > 0 ? `${remaining} short` : "Met"}
+                    </span>
+                  </span>
+                </div>
+                <Meter
+                  value={pct(demand.fulfilledQty, demand.requestedQty)}
+                  tone={remaining > 0 ? tone.bar : "bg-emerald-400"}
+                  label={`${demand.label} received`}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      </Section>
 
       {inbound.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Inbound vans</p>
-          {inbound.map((d) => (
-            <VanRow key={d.id} delivery={d} />
-          ))}
-        </div>
+        <Section title="Inbound vans" aside={`${inbound.length} assigned`}>
+          <ul className="space-y-2">
+            {inbound.map((d) => (
+              <VanRow key={d.id} delivery={d} routeLabel={`from ${centreName(d.centreId)}`} />
+            ))}
+          </ul>
+        </Section>
       )}
     </div>
   );
@@ -134,66 +208,65 @@ function ShelterDetail({ shelter }: { shelter: Shelter }) {
 function CentreDetail({ centre }: { centre: DonationCentre }) {
   const deliveries = useVillageStore((s) => s.deliveries);
   const volunteers = useVillageStore((s) => s.volunteers);
+  const shelters = useVillageStore((s) => s.shelters);
   const outbound = deliveries.filter((d) => d.centreId === centre.id);
   const crew = volunteers.filter((v) => v.assignedCentreId === centre.id);
   const events = useVillageStore((s) => s.events);
   const activity = events.filter((e) => e.message.includes(centre.name)).slice(0, 3);
+  const shelterName = (id: string) => shelters.find((s) => s.id === id)?.name ?? id;
 
   return (
-    <div className="space-y-4 px-4 pb-4">
-      <div>
-        <div className="flex items-baseline justify-between pb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">
-          <span>Inventory</span>
-          <span className="normal-case tracking-normal">available · reserved</span>
-        </div>
-        <div className="space-y-3">
+    <div className="divide-y divide-white/[0.06]">
+      <Section title="Inventory" aside="available · reserved">
+        <ul className="space-y-3">
           {centre.inventory.map((item) => {
             const total = item.availableQty + item.reservedQty;
             return (
-              <div key={item.itemType} className="space-y-1.5">
+              <li key={item.itemType} className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-xs text-slate-200">{item.label}</span>
-                  <span className="num text-xs ">
-                    <span className="text-base font-semibold text-white">{item.availableQty}</span>
+                  <span className="num text-xs">
+                    <span className="text-[15px] font-semibold text-white">{item.availableQty}</span>
                     <span className="text-slate-400"> · {item.reservedQty}</span>
                   </span>
                 </div>
-                <div className="flex h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                   <div className="h-full bg-sky-400" style={{ width: `${pct(item.availableQty, total)}%` }} />
                   <div className="h-full bg-amber-400/80" style={{ width: `${pct(item.reservedQty, total)}%` }} />
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
-      </div>
+        </ul>
+      </Section>
 
       {outbound.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Assigned vans</p>
-          {outbound.map((d) => (
-            <VanRow key={d.id} delivery={d} />
-          ))}
-        </div>
-      )}
-
-      {activity.length > 0 && (
-        <div className="space-y-1.5">
-          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Dispatch activity</p>
-          <ActivityList events={activity} className="space-y-1.5" />
-        </div>
+        <Section title="Assigned vans" aside={`${outbound.length} on this run`}>
+          <ul className="space-y-2">
+            {outbound.map((d) => (
+              <VanRow key={d.id} delivery={d} routeLabel={`to ${shelterName(d.shelterId)}`} />
+            ))}
+          </ul>
+        </Section>
       )}
 
       {crew.length > 0 && (
-        <div className="space-y-1">
-          <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-slate-400">Assigned volunteers</p>
-          {crew.map((v) => (
-            <div key={v.id} className="flex items-baseline justify-between gap-2 text-xs">
-              <EntityLink entity={{ kind: "volunteer", id: v.id }}>{v.name}</EntityLink>
-              <span className="text-slate-400">{VOLUNTEER_STATUS_LABEL[v.status]}</span>
-            </div>
-          ))}
-        </div>
+        <Section title="Assigned volunteers">
+          <ul className="space-y-1.5">
+            {crew.map((v) => (
+              <li key={v.id} className="flex items-baseline justify-between gap-2 text-xs">
+                <EntityLink entity={{ kind: "volunteer", id: v.id }}>{v.name}</EntityLink>
+                <span className="text-slate-400">{VOLUNTEER_STATUS_LABEL[v.status]}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+
+      {activity.length > 0 && (
+        <Section title="Dispatch activity">
+          <ActivityList variant="scene" events={activity} className="space-y-2" />
+        </Section>
       )}
     </div>
   );
@@ -205,50 +278,50 @@ function DeliveryDetail({ delivery }: { delivery: Delivery }) {
   const status = useVillageStore((s) => s.simStatus[delivery.id]);
   const centre = centres.find((c) => c.id === delivery.centreId);
   const shelter = shelters.find((s) => s.id === delivery.shelterId);
-  const phase = PHASE_META[status?.phase ?? "waiting"];
   const progress = Math.round((status?.progress ?? 0) * 100);
 
   return (
-    <div className="space-y-4 px-4 pb-4">
-      <div className="space-y-1.5">
-        <div className="flex items-baseline justify-between text-xs">
-          <span className={cn("flex items-center gap-1.5 font-semibold", phase.tone)}>
-            <span className={cn("size-1.5 rounded-full", phase.dot)} aria-hidden />
-            {phase.label}
-          </span>
-          <span className="num font-semibold text-slate-200">{progress}%</span>
+    <div className="divide-y divide-white/[0.06]">
+      <Section>
+        <div className="space-y-1.5">
+          <div className="flex items-baseline justify-between text-xs">
+            <span className="text-slate-400">Route progress</span>
+            <span className="num font-semibold text-white">{progress}%</span>
+          </div>
+          <Meter value={progress} tone="bg-amber-400" label="Route progress" />
         </div>
-        <Meter value={progress} tone="bg-amber-400" />
         <p className="text-[10.5px] leading-relaxed text-slate-400">
           Simulated route along the village roads. Not a live vehicle position.
         </p>
-      </div>
-      <dl className="text-xs">
-        <FactRow label="Driver">
-          <EntityLink entity={{ kind: "volunteer", id: delivery.volunteerId }}>{delivery.volunteerName}</EntityLink>
-        </FactRow>
-        <FactRow label="From">
-          {centre ? (
-            <EntityLink entity={{ kind: "centre", id: centre.id }}>{centre.name}</EntityLink>
-          ) : (
-            delivery.centreId
-          )}
-        </FactRow>
-        <FactRow label="To">
-          {shelter ? (
-            <EntityLink entity={{ kind: "shelter", id: shelter.id }}>{shelter.name}</EntityLink>
-          ) : (
-            delivery.shelterId
-          )}
-        </FactRow>
-        <FactRow label="Delivery">
-          {delivery.status === "DELIVERED" ? (
-            <span className="text-emerald-300">Completed</span>
-          ) : (
-            <span className="text-slate-300">Pending</span>
-          )}
-        </FactRow>
-      </dl>
+      </Section>
+      <Section title="Run">
+        <dl className="text-xs">
+          <FactRow label="Driver">
+            <EntityLink entity={{ kind: "volunteer", id: delivery.volunteerId }}>{delivery.volunteerName}</EntityLink>
+          </FactRow>
+          <FactRow label="From">
+            {centre ? (
+              <EntityLink entity={{ kind: "centre", id: centre.id }}>{centre.name}</EntityLink>
+            ) : (
+              delivery.centreId
+            )}
+          </FactRow>
+          <FactRow label="To">
+            {shelter ? (
+              <EntityLink entity={{ kind: "shelter", id: shelter.id }}>{shelter.name}</EntityLink>
+            ) : (
+              delivery.shelterId
+            )}
+          </FactRow>
+          <FactRow label="Delivery">
+            {delivery.status === "DELIVERED" ? (
+              <span className="text-emerald-300">Completed</span>
+            ) : (
+              <span className="text-slate-300">Pending</span>
+            )}
+          </FactRow>
+        </dl>
+      </Section>
     </div>
   );
 }
@@ -262,31 +335,37 @@ function VolunteerDetail({ volunteer }: { volunteer: Volunteer }) {
   const stationed = useVillageStore((s) => s.shelters.find((sh) => sh.id === volunteer.stationedAtShelterId));
 
   return (
-    <dl className="px-4 pb-4 text-xs">
-      <FactRow label="Now">
-        <span className="text-white">{activity?.label ?? "Starting shift"}</span>
-      </FactRow>
-      <FactRow label="Role">{volunteer.role}</FactRow>
-      {stationed && (
-        <FactRow label="Stationed at">
-          <EntityLink entity={{ kind: "shelter", id: stationed.id }}>{stationed.name}</EntityLink>
-        </FactRow>
-      )}
-      <FactRow label="Assigned to">
-        {centre ? (
-          <EntityLink entity={{ kind: "centre", id: centre.id }}>{centre.name}</EntityLink>
-        ) : (
-          <span className="text-slate-400">Standby</span>
-        )}
-      </FactRow>
-      <FactRow label="Current run">
-        {run ? (
-          <EntityLink entity={{ kind: "delivery", id: run.id }}>{run.vehicleLabel}</EntityLink>
-        ) : (
-          <span className="text-slate-400">None</span>
-        )}
-      </FactRow>
-    </dl>
+    <div className="divide-y divide-white/[0.06]">
+      <Section>
+        <p className="rounded-md bg-white/[0.04] px-3 py-2 text-xs leading-snug text-white">
+          {activity?.label ?? "Starting shift"}
+        </p>
+      </Section>
+      <Section title="Assignment">
+        <dl className="text-xs">
+          <FactRow label="Role">{volunteer.role}</FactRow>
+          {stationed && (
+            <FactRow label="Stationed at">
+              <EntityLink entity={{ kind: "shelter", id: stationed.id }}>{stationed.name}</EntityLink>
+            </FactRow>
+          )}
+          <FactRow label="Assigned to">
+            {centre ? (
+              <EntityLink entity={{ kind: "centre", id: centre.id }}>{centre.name}</EntityLink>
+            ) : (
+              <span className="text-slate-400">Standby</span>
+            )}
+          </FactRow>
+          <FactRow label="Current run">
+            {run ? (
+              <EntityLink entity={{ kind: "delivery", id: run.id }}>{run.vehicleLabel}</EntityLink>
+            ) : (
+              <span className="text-slate-400">None</span>
+            )}
+          </FactRow>
+        </dl>
+      </Section>
+    </div>
   );
 }
 
@@ -448,7 +527,11 @@ function useSelectedRecord() {
 function DeliveryPhaseBadge({ id }: { id: string }) {
   const phase = useVillageStore((s) => s.simStatus[id]?.phase ?? "waiting");
   const meta = PHASE_META[phase];
-  return <span className={meta.tone}>{meta.label}</span>;
+  return (
+    <StatusPill dot={meta.dot} text={meta.tone}>
+      {meta.label}
+    </StatusPill>
+  );
 }
 
 function SelectionHeader({ selection }: { selection: NonNullable<ReturnType<typeof useSelectedRecord>> }) {
@@ -464,17 +547,25 @@ function SelectionHeader({ selection }: { selection: NonNullable<ReturnType<type
       title = selection.record.name;
       subtitle = selection.record.district;
       status = (
-        <span className={cn("flex items-center gap-1.5", tone.text)}>
-          <span className={cn("size-1.5 rounded-full", tone.dot)} />
+        <StatusPill dot={tone.dot} text={tone.text}>
           {tone.label} need
-        </span>
+        </StatusPill>
       );
       break;
     }
     case "centre":
       title = selection.record.name;
       subtitle = selection.record.district;
-      status = <span className="text-slate-400">{selection.record.status === "LOW_STOCK" ? "Low stock" : "Open"}</span>;
+      status =
+        selection.record.status === "LOW_STOCK" ? (
+          <StatusPill dot="bg-amber-400" text="text-amber-300">
+            Low stock
+          </StatusPill>
+        ) : (
+          <StatusPill dot="bg-emerald-400" text="text-emerald-300">
+            Open
+          </StatusPill>
+        );
       break;
     case "delivery":
       title = selection.record.vehicleLabel;
@@ -484,20 +575,26 @@ function SelectionHeader({ selection }: { selection: NonNullable<ReturnType<type
     case "volunteer":
       title = selection.record.name;
       subtitle = selection.record.role;
-      status = <span className="text-slate-400">{VOLUNTEER_STATUS_LABEL[selection.record.status]}</span>;
+      status = (
+        <StatusPill dot={selection.record.onShift ? "bg-emerald-400" : "bg-slate-500"} text="text-slate-300">
+          {VOLUNTEER_STATUS_LABEL[selection.record.status]}
+        </StatusPill>
+      );
       break;
   }
 
   return (
-    <div className="px-4 pb-3 pt-4">
-      <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="font-medium text-slate-400">{KIND_LABEL[selection.kind]}</span>
+    <div className="border-b border-white/[0.06] px-4 pb-3.5 pt-4">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.09em] text-slate-400">
+          {KIND_LABEL[selection.kind]}
+        </span>
         {status}
       </div>
-      <div className="mt-1 flex items-start justify-between gap-2">
+      <div className="mt-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <h2 className="truncate font-display text-[15px] font-semibold leading-snug text-white">{title}</h2>
-          <p className="truncate text-xs text-slate-400">{subtitle}</p>
+          <h2 className="text-balance font-display text-base font-semibold leading-tight text-white">{title}</h2>
+          <p className="mt-0.5 text-xs text-slate-400">{subtitle}</p>
         </div>
         <div className="flex shrink-0 items-center gap-0.5 pt-0.5">
           <button
@@ -509,6 +606,17 @@ function SelectionHeader({ selection }: { selection: NonNullable<ReturnType<type
           >
             <Crosshair className="size-3.5" />
           </button>
+          {(selection.kind === "centre" || selection.kind === "shelter") && (
+            // The selection is shared, so the map opens centred on this place.
+            <Link
+              to="/map"
+              aria-label="Show on the geographic map"
+              title="Show on the geographic map"
+              className="rounded p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-white"
+            >
+              <MapIcon className="size-3.5" />
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => selectEntity(null)}
@@ -569,8 +677,9 @@ function TabButton({
   );
 }
 
-export function Inspector() {
-  const isHudOpen = useVillageStore((s) => s.isHudOpen);
+/** `docked`: always open beside the scene (desktop); otherwise a collapsible sheet. */
+export function Inspector({ docked = false }: { docked?: boolean }) {
+  const isHudOpen = useVillageStore((s) => s.isHudOpen) || docked;
   const setHudOpen = useVillageStore((s) => s.setHudOpen);
   const selectedEntity = useVillageStore((s) => s.selectedEntity);
   const selection = useSelectedRecord();
@@ -610,7 +719,10 @@ export function Inspector() {
     <aside
       aria-label="Inspector"
       data-hud-panel
-      className="glass animate-panel-in pointer-events-auto flex max-h-full w-full flex-col overflow-hidden rounded-xl"
+      className={cn(
+        "pointer-events-auto flex max-h-full w-full flex-col overflow-hidden",
+        docked ? "h-full" : "glass glass-dense animate-panel-in rounded-xl",
+      )}
     >
       <div className="flex items-center justify-between border-b border-white/[0.06] pl-4 pr-2">
         <div role="tablist" aria-label="Inspector views" className="flex items-center gap-4">
@@ -628,6 +740,7 @@ export function Inspector() {
         </div>
         <button
           type="button"
+          hidden={docked}
           onClick={() => setHudOpen(false)}
           aria-label="Collapse inspector"
           aria-expanded="true"
@@ -665,7 +778,7 @@ export function Inspector() {
             </div>
           ))}
         {tab === "directory" && <Directory />}
-        {tab === "activity" && <ActivityList limit={8} className="px-4 py-3.5" />}
+        {tab === "activity" && <ActivityList variant="scene" limit={8} className="px-4 py-3.5" />}
       </div>
 
       <div className="border-t border-white/[0.06] px-4 py-2 text-[10px] leading-relaxed text-slate-400">
