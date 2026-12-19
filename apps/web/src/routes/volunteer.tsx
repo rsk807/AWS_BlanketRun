@@ -20,8 +20,9 @@ import {
 } from "@/components/dashboard/dashboard-ui";
 import { ITEM_LABEL } from "@/components/hud/hud-utils";
 import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
-import { SAMPLE_HANDOVER_PINS, SHELTER_STAFF, VEHICLES } from "@/data/initial-village";
+import { SAMPLE_HANDOVER_PINS, SHELTER_STAFF } from "@/data/initial-village";
 import { formatLocalTime } from "@/lib/local-clock";
+import { useOpsActions } from "@/lib/ops-actions";
 import { byUrgency, shelterUrgency, shortfall } from "@/lib/shelter-status";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -83,14 +84,15 @@ function ClaimForm() {
   const centres = useVillageStore((s) => s.centres);
   const shelters = useVillageStore((s) => s.shelters);
   const volunteers = useVillageStore((s) => s.volunteers);
-  const claimStock = useVillageStore((s) => s.claimStock);
+  const vehicles = useVillageStore((s) => s.vehicles);
+  const ops = useOpsActions();
   const onShift = volunteers.filter((v) => v.onShift);
   const [volunteerId, setVolunteerId] = useState(onShift[0]?.id ?? "");
   const [centreId, setCentreId] = useState(centres[0]?.id ?? "");
   const [item, setItem] = useState<ItemType>("THERMAL_BLANKET");
   const [qty, setQty] = useState("10");
   const [shelterId, setShelterId] = useState(shelters[0]?.id ?? "");
-  const [vehicleId, setVehicleId] = useState(VEHICLES[0]?.id ?? "");
+  const [vehicleId, setVehicleId] = useState("");
   // Generated after hydration: a random id in the server HTML would never match.
   const [requestId, setRequestId] = useState("");
   useEffect(() => setRequestId(newRequestId()), []);
@@ -99,10 +101,11 @@ function ClaimForm() {
   const centre = centres.find((c) => c.id === centreId);
   const available = centre?.inventory.find((i) => i.itemType === item)?.availableQty ?? 0;
 
-  const submit = () => {
+  const submit = async () => {
     setBusy(true);
-    // The store answers like the API would: 201 reserved, 200 duplicate, 409 or 400.
-    const r = claimStock({
+    // Sample data answers like the API would: 201 reserved, 200 duplicate, 409 or 400.
+    // Signed in, this is the API's answer; nothing is shown as reserved before it.
+    const r = await ops.claim({
       requestId,
       centreId,
       item,
@@ -119,9 +122,15 @@ function ClaimForm() {
       setResult({ tone: "route", text: "Already reserved by this request (200). Nothing new was held." });
       setRequestId(newRequestId());
     } else if (r.kind === "conflict") {
-      setResult({ tone: "short", text: `Not reserved (409): only ${r.available} available now. Nothing was held.` });
+      setResult({
+        tone: "short",
+        text:
+          r.available === null
+            ? "Not reserved (409): not enough stock left for that quantity. Nothing was held."
+            : `Not reserved (409): only ${r.available} available now. Nothing was held.`,
+      });
     } else {
-      setResult({ tone: "short", text: `Not reserved (400): ${r.reason}` });
+      setResult({ tone: "short", text: `Not reserved: ${r.reason}` });
     }
   };
 
@@ -136,22 +145,33 @@ function ClaimForm() {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        submit();
+        void submit();
       }}
       aria-describedby="claim-help"
     >
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {label(
-          "claim-vol",
-          "Volunteer",
-          <select id="claim-vol" value={volunteerId} onChange={(e) => setVolunteerId(e.target.value)} className={field}>
-            {onShift.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>,
-        )}
+        {ops.live
+          ? label(
+              "claim-vol",
+              "Volunteer",
+              <p className="flex h-8 items-center text-[14px] text-ink">You (signed in)</p>,
+            )
+          : label(
+              "claim-vol",
+              "Volunteer",
+              <select
+                id="claim-vol"
+                value={volunteerId}
+                onChange={(e) => setVolunteerId(e.target.value)}
+                className={field}
+              >
+                {onShift.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>,
+            )}
         {label(
           "claim-centre",
           "From centre",
@@ -200,16 +220,17 @@ function ClaimForm() {
           "claim-van",
           "Van",
           <select id="claim-van" value={vehicleId} onChange={(e) => setVehicleId(e.target.value)} className={field}>
-            {VEHICLES.map((v) => (
+            <option value="">No van</option>
+            {vehicles.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.label} ({v.capacitySlots} slots)
+                {v.label} ({v.freeSlots ?? v.capacitySlots} slots free)
               </option>
             ))}
           </select>,
         )}
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="primary" disabled={busy || !volunteerId || !requestId}>
+        <Button type="submit" variant="primary" disabled={busy || (!ops.live && !volunteerId) || !requestId}>
           {busy ? "Reserving…" : "Reserve stock"}
         </Button>
         <span id="claim-help" className="text-[12px] text-ink-3">
@@ -238,17 +259,23 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
   const centres = useVillageStore((s) => s.centres);
   const shelters = useVillageStore((s) => s.shelters);
   const volunteers = useVillageStore((s) => s.volunteers);
-  const collect = useVillageStore((s) => s.collect);
-  const deliver = useVillageStore((s) => s.deliver);
-  const cancel = useVillageStore((s) => s.cancelReservation);
+  const ops = useOpsActions();
+  const [busy, setBusy] = useState(false);
   const [pin, setPin] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const st = STATUS_TONE[r.status];
   const centre = centres.find((c) => c.id === r.centreId)?.name ?? r.centreId;
   const toCentre = r.shelterId.startsWith("return:");
   const shelter = toCentre ? `back to ${centre}` : (shelters.find((s) => s.id === r.shelterId)?.name ?? r.shelterId);
-  const vol = volunteers.find((v) => v.id === r.volunteerId)?.name ?? r.volunteerId;
-  const show = (x: { ok: boolean; message: string }) => {
+  const vol =
+    volunteers.find((v) => v.id === r.volunteerId)?.name ??
+    (r as Reservation & { volunteerName?: string }).volunteerName ??
+    "Volunteer";
+  // Waits for the answer (the API's, when signed in) before showing anything.
+  const run = async (action: Promise<{ ok: boolean; message: string }>) => {
+    setBusy(true);
+    const x = await action;
+    setBusy(false);
     if (x.ok) {
       setMsg(null);
       onSuccess(x.message);
@@ -284,10 +311,10 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
       </p>
       {r.status === "HELD" && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          <Button variant="primary" onClick={() => show(collect(r.id))}>
+          <Button variant="primary" disabled={busy} onClick={() => void run(ops.collect(r.id))}>
             Mark collected
           </Button>
-          <Button variant="danger" onClick={() => show(cancel(r.id))}>
+          <Button variant="danger" disabled={busy} onClick={() => void run(ops.cancel(r.id))}>
             Cancel hold
           </Button>
         </div>
@@ -297,7 +324,7 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
           className="mt-2 flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            show(deliver(r.id, pin.trim()));
+            void run(ops.deliver(r.id, pin.trim()));
             setPin("");
           }}
         >
@@ -313,7 +340,7 @@ function ReservationRow({ r, onSuccess }: { r: Reservation; onSuccess: (message:
               className={cn(field, "mono w-28")}
             />
           </label>
-          <Button type="submit" variant="primary" disabled={pin.trim().length < 4}>
+          <Button type="submit" variant="primary" disabled={busy || pin.trim().length < 4}>
             Confirm handover
           </Button>
         </form>
@@ -406,6 +433,40 @@ function Manifest({ reservations }: { reservations: Reservation[] }) {
   );
 }
 
+/** A volunteer in live mode: their active runs from the API. No position is shown; there is no tracking. */
+function LiveVolunteerCard({ volunteer }: { volunteer: Volunteer }) {
+  const reservations = useVillageStore((s) => s.reservations);
+  const centres = useVillageStore((s) => s.centres);
+  const shelters = useVillageStore((s) => s.shelters);
+  const runs = reservations.filter(
+    (r) => r.volunteerId === volunteer.id && (r.status === "HELD" || r.status === "COLLECTED"),
+  );
+  return (
+    <article className="flex flex-col rounded-lg border border-line bg-surface p-4">
+      <div className="flex items-start gap-3">
+        <Avatar name={volunteer.name} color={volunteer.coatColor} size="lg" />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-[16px] font-medium text-ink">{volunteer.name}</h3>
+          <p className="text-[13px] text-ink-3">{volunteer.role}</p>
+        </div>
+      </div>
+      <div className="mt-2.5 flex-1 rounded-md bg-sunken px-3 py-2.5 text-[13px]">
+        {runs.length === 0 ? (
+          <p className="text-ink-3">No active run.</p>
+        ) : (
+          runs.map((r) => (
+            <p key={r.id} className="text-ink-2">
+              <StatusText tone={STATUS_TONE[r.status].tone}>{STATUS_TONE[r.status].label}</StatusText> {r.quantity}{" "}
+              {ITEM_LABEL[r.item as ItemType] ?? r.item}: {centres.find((c) => c.id === r.centreId)?.name ?? "Centre"} →{" "}
+              {shelters.find((x) => x.id === r.shelterId)?.name ?? "Shelter"}
+            </p>
+          ))
+        )}
+      </div>
+    </article>
+  );
+}
+
 function VolunteerCard({ volunteer }: { volunteer: Volunteer }) {
   const deliveries = useVillageStore((s) => s.deliveries);
   const centres = useVillageStore((s) => s.centres);
@@ -478,13 +539,17 @@ function VolunteerPage() {
   const reservations = useVillageStore((s) => s.reservations);
   const simStatus = useVillageStore((s) => s.simStatus);
   const peopleStatus = useVillageStore((s) => s.peopleStatus);
+  const live = useVillageStore((s) => s.dataMode === "live");
   const [showClosed, setShowClosed] = useState(false);
   const [lastResult, setLastResult] = useState<string | null>(null);
 
   const onShift = volunteers.filter((v) => v.onShift);
-  const driving = volunteers.filter((v) => peopleStatus[v.id]?.state === "driving").length;
   const held = reservations.filter((r) => r.status === "HELD");
   const collected = reservations.filter((r) => r.status === "COLLECTED");
+  // Live: people with collected stock, from the API. Sample: the simulation's drivers.
+  const driving = live
+    ? new Set(collected.map((r) => r.volunteerId)).size
+    : volunteers.filter((v) => peopleStatus[v.id]?.state === "driving").length;
   const listed = reservations.filter((r) => showClosed || r.status === "HELD" || r.status === "COLLECTED");
 
   return (
@@ -498,14 +563,26 @@ function VolunteerPage() {
           </Button>
         }
       />
-      <SourceNotice>
-        Sample roster and PINs (Pinecrest {SAMPLE_HANDOVER_PINS.pinecrest}, Cedarvale {SAMPLE_HANDOVER_PINS.cedarvale},
-        Frostbrook {SAMPLE_HANDOVER_PINS.frostbrook}). In a real deployment only the shelter would know its PIN and the
-        server would store only a hash.
-      </SourceNotice>
+      {live ? (
+        <SourceNotice>
+          Live data. Claims are recorded under your account. The handover PIN comes from the shelter; ask its manager.
+          Vans have no live position: Blanket Run doesn't track them.
+        </SourceNotice>
+      ) : (
+        <SourceNotice>
+          Sample roster and PINs (Pinecrest {SAMPLE_HANDOVER_PINS.pinecrest}, Cedarvale {SAMPLE_HANDOVER_PINS.cedarvale}
+          , Frostbrook {SAMPLE_HANDOVER_PINS.frostbrook}). In a real deployment only the shelter would know its PIN and
+          the server would store only a hash.
+        </SourceNotice>
+      )}
       <MetricStrip>
         <Metric label="On shift" value={onShift.length} sub={`of ${volunteers.length} volunteers`} />
-        <Metric label="Driving now" value={driving} sub="In a delivery van" tone="route" />
+        <Metric
+          label={live ? "With stock on board" : "Driving now"}
+          value={driving}
+          sub={live ? "Collected, not yet handed over" : "In a delivery van"}
+          tone="route"
+        />
         <Metric
           label="Holds awaiting pickup"
           value={held.length}
@@ -567,6 +644,11 @@ function VolunteerPage() {
                   const liaison = volunteers.find((v) => v.stationedAtShelterId === s.id);
                   const staff = SHELTER_STAFF.some((m) => m.shelterId === s.id);
                   const inbound = deliveries.filter((d) => d.shelterId === s.id);
+                  const liveInbound = live
+                    ? reservations.filter(
+                        (r) => r.shelterId === s.id && (r.status === "HELD" || r.status === "COLLECTED"),
+                      )
+                    : [];
                   const open = s.demands.filter((d) => shortfall(d) > 0);
                   return (
                     <div key={s.id} className="border-b border-line pb-3 last:border-0 last:pb-0">
@@ -584,6 +666,15 @@ function VolunteerPage() {
                               : "Nobody assigned"}
                         </span>
                       </p>
+                      {liveInbound.map((r) => (
+                        <div key={r.id} className="mt-1 flex items-center justify-between gap-2 text-[13px]">
+                          <span className="text-ink-2">
+                            {r.quantity} {ITEM_LABEL[r.item as ItemType] ?? r.item}
+                            {r.vehicleId ? ` · van ${r.vehicleId}` : ""}
+                          </span>
+                          <StatusText tone={STATUS_TONE[r.status].tone}>{STATUS_TONE[r.status].label}</StatusText>
+                        </div>
+                      ))}
                       {inbound.map((d) => (
                         <div key={d.id} className="mt-1 flex items-center justify-between gap-2 text-[13px]">
                           <span className="text-ink-2">
@@ -608,9 +699,12 @@ function VolunteerPage() {
 
       <h2 className="mb-2.5 mt-6 text-[16px] font-medium text-ink">Roster</h2>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {volunteers.map((v) => (
-          <VolunteerCard key={v.id} volunteer={v} />
-        ))}
+        {volunteers.length === 0 && live && (
+          <p className="text-[14px] text-ink-3">No volunteers yet. Approved volunteers appear here.</p>
+        )}
+        {volunteers.map((v) =>
+          live ? <LiveVolunteerCard key={v.id} volunteer={v} /> : <VolunteerCard key={v.id} volunteer={v} />,
+        )}
       </div>
       <Manifest reservations={reservations} />
     </div>

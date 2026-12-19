@@ -231,6 +231,7 @@ function CentreDetail({ centre }: { centre: DonationCentre }) {
   const shelters = useVillageStore((s) => s.shelters);
   const outbound = deliveries.filter((d) => d.centreId === centre.id);
   const crew = volunteers.filter((v) => v.assignedCentreId === centre.id);
+  const live = useVillageStore((s) => s.dataMode === "live");
   const events = useVillageStore((s) => s.events);
   const activity = events.filter((e) => e.message.includes(centre.name)).slice(0, 3);
   const shelterName = (id: string) => shelters.find((s) => s.id === id)?.name ?? id;
@@ -275,7 +276,11 @@ function CentreDetail({ centre }: { centre: DonationCentre }) {
           <ul className="space-y-1.5">
             {crew.map((v) => (
               <li key={v.id} className="flex items-baseline justify-between gap-2 text-xs">
-                <EntityLink entity={{ kind: "volunteer", id: v.id }}>{v.name}</EntityLink>
+                {live ? (
+                  <span className="text-slate-200">{v.name}</span>
+                ) : (
+                  <EntityLink entity={{ kind: "volunteer", id: v.id }}>{v.name}</EntityLink>
+                )}
                 <span className="text-slate-400">{VOLUNTEER_STATUS_LABEL[v.status]}</span>
               </li>
             ))}
@@ -443,6 +448,7 @@ function Directory() {
   const simStatus = useVillageStore((s) => s.simStatus);
   const live = useVillageStore((s) => s.dataMode === "live");
   const sync = useVillageStore((s) => s.liveSync);
+  const vehicles = useVillageStore((s) => s.vehicles);
   const isActive = (kind: EntityKind, id: string) => selected?.kind === kind && selected.id === id;
   const note = (text: string) => <p className="px-4 pb-2 text-[12px] leading-relaxed text-slate-400">{text}</p>;
 
@@ -489,9 +495,24 @@ function Directory() {
         note(`Registered but not drawn (the village has no free plot): ${sync?.unplaced.join(", ")}.`)}
       {live ? (
         <>
-          <SectionLabel>Volunteers and fleet</SectionLabel>
+          <SectionLabel>Volunteers</SectionLabel>
+          {volunteers.length === 0 ? (
+            note("No volunteers yet.")
+          ) : (
+            <ul className="space-y-1 px-3 pb-2 text-xs">
+              {volunteers.map((v) => (
+                <li key={v.id} className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-slate-200">{v.name}</span>
+                  <span className="text-slate-400">{VOLUNTEER_STATUS_LABEL[v.status]}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <SectionLabel>Vans</SectionLabel>
           {note(
-            "Volunteers and vans appear here once the API shares them. It has no volunteer or vehicle feed yet, so none are shown.",
+            vehicles.length === 0
+              ? "No vans in service."
+              : `${vehicles.length} in service: ${vehicles.map((v) => v.label).join(", ")}. Vans have no live position, so they aren't drawn.`,
           )}
         </>
       ) : (

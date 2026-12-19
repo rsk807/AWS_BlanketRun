@@ -12,6 +12,8 @@ import {
   ViewHeader,
 } from "@/components/dashboard/dashboard-ui";
 import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
+import { useAuthUser } from "@/lib/auth-session";
+import { useOpsActions } from "@/lib/ops-actions";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { ITEM_TYPE_LABEL } from "@/store/operations";
@@ -119,7 +121,8 @@ function StockTable() {
 
 /** One donation batch. Errors show on the row; the parent reports success, since the row changes to its checked view. */
 function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (message: string) => void }) {
-  const process = useVillageStore((s) => s.processIntake);
+  const ops = useOpsActions();
+  const [busy, setBusy] = useState(false);
   const centre = useVillageStore((s) => s.centres.find((c) => c.id === batch.centreId));
   const [accepted, setAccepted] = useState(String(batch.quantity));
   const [size, setSize] = useState<GarmentSize>("ADULT");
@@ -151,12 +154,16 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
       <form
         aria-labelledby={`${base}-title`}
         onSubmit={(e) => {
-          e.preventDefault();
-          const r = process(batch.id, Number(accepted), size, rejected > 0 ? reasons : []);
-          if (r.ok) {
-            setMsg(null);
-            onSuccess(r.message);
-          } else setMsg({ ok: false, text: r.message });
+          void (async () => {
+            e.preventDefault();
+            setBusy(true);
+            const r = await ops.processIntake(batch.id, Number(accepted), size, rejected > 0 ? reasons : []);
+            setBusy(false);
+            if (r.ok) {
+              setMsg(null);
+              onSuccess(r.message);
+            } else setMsg({ ok: false, text: r.message });
+          })();
         }}
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -166,8 +173,8 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
           <StatusText tone="hold">Awaiting checks</StatusText>
         </div>
         <p className="text-[13px] text-ink-3">
-          Donor ref <span className="mono">{batch.donorRef}</span> · received {batch.receivedMinutesAgo} min before the
-          scenario started. No donor personal details are stored.
+          Donor ref <span className="mono">{batch.donorRef || "none"}</span> · received {batch.receivedMinutesAgo} min{" "}
+          {ops.live ? "ago" : "before the scenario started"}. No donor personal details are stored.
         </p>
         <div className="mt-2 flex flex-wrap items-end gap-3">
           <label htmlFor={`${base}-acc`} className="flex flex-col gap-1 text-[13px] text-ink-3">
@@ -195,7 +202,7 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
               ))}
             </select>
           </label>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={busy}>
             Record checks
           </Button>
         </div>
@@ -234,9 +241,18 @@ const DONATION_ITEMS: ItemType[] = ["THERMAL_BLANKET", "WINTER_COAT", "SLEEPING_
 
 /** Logs a donation batch. It joins the intake queue; nothing is available until checked. */
 function AddDonation() {
-  const centres = useVillageStore((s) => s.centres);
-  const addDonation = useVillageStore((s) => s.addDonation);
-  const [centreId, setCentreId] = useState(centres[0]?.id ?? "");
+  const allCentres = useVillageStore((s) => s.centres);
+  const ops = useOpsActions();
+  const user = useAuthUser();
+  // Signed in, a centre manager logs donations only at their own centres (the API enforces it too).
+  const centres =
+    ops.live && user && user.role !== "PLATFORM_ADMIN"
+      ? allCentres.filter((c) => user.centreIds.includes(c.id))
+      : allCentres;
+  const [picked, setCentreId] = useState("");
+  // Live centres arrive after the first render, so fall back to the first one listed.
+  const centreId = centres.some((c) => c.id === picked) ? picked : (centres[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
   const [item, setItem] = useState<ItemType>("THERMAL_BLANKET");
   const [qty, setQty] = useState("20");
   const [donor, setDonor] = useState("");
@@ -248,10 +264,14 @@ function AddDonation() {
       <form
         className="grid gap-3 sm:grid-cols-2"
         onSubmit={(e) => {
-          e.preventDefault();
-          const r = addDonation(centreId, item, Number(qty), donor);
-          setMsg({ ok: r.ok, text: r.message });
-          if (r.ok) setDonor("");
+          void (async () => {
+            e.preventDefault();
+            setBusy(true);
+            const r = await ops.addDonation(centreId, item, Number(qty), donor);
+            setBusy(false);
+            setMsg({ ok: r.ok, text: r.message });
+            if (r.ok) setDonor("");
+          })();
         }}
       >
         <label className="text-[13px] font-medium text-ink-2">
@@ -298,8 +318,8 @@ function AddDonation() {
           />
         </label>
         <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
-          <Button type="submit" variant="primary" className="h-9 px-4 text-[14px]">
-            Log donation
+          <Button type="submit" variant="primary" className="h-9 px-4 text-[14px]" disabled={busy || !centreId}>
+            {busy ? "Saving…" : "Log donation"}
           </Button>
           {msg && (
             <p role={msg.ok ? "status" : "alert"} className={cn("text-[14px]", msg.ok ? "text-ok" : "text-short")}>
@@ -320,6 +340,7 @@ function InventoryPage() {
   const sum = (k: "availableQty" | "reservedQty" | "collectedQty" | "deliveredQty") =>
     all.reduce((n, i) => n + i[k], 0);
   const pending = intake.filter((b) => b.status === "PENDING").length;
+  const live = useVillageStore((s) => s.dataMode === "live");
 
   return (
     <div>
@@ -328,13 +349,19 @@ function InventoryPage() {
         purpose="Donated stock at each collection centre and where it is in its lifecycle."
       />
       <SourceNotice>
-        Sample stock. Quantities change as the scenario runs and as you claim, collect and deliver.
+        {live
+          ? "Live stock from Blanket Run. Intake checks show for centres you manage."
+          : "Sample stock. Quantities change as the scenario runs and as you claim, collect and deliver."}
       </SourceNotice>
       <MetricStrip>
         <Metric label="Available" value={sum("availableQty")} sub="Free to claim" tone="ok" />
         <Metric label="Held" value={sum("reservedQty")} sub="Claimed, awaiting pickup" tone="hold" />
         <Metric label="Collected" value={sum("collectedQty")} sub="On vans" tone="route" />
-        <Metric label="Delivered" value={sum("deliveredQty")} sub="Handed over this session" />
+        <Metric
+          label="Delivered"
+          value={sum("deliveredQty")}
+          sub={live ? "Handed over in total" : "Handed over this session"}
+        />
         <Metric label="Intake to check" value={pending} sub="Batches awaiting QA" tone={pending ? "hold" : "neutral"} />
       </MetricStrip>
       <div className="flex flex-col gap-5 xl:flex-row xl:gap-0">

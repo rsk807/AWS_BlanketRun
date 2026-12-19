@@ -3,11 +3,12 @@ import {
   SUPPLY_ITEMS,
   outstandingForItem,
   suggestionChangedSinceDecision,
+  type NeedDecision,
   type NeedItem,
   type NeedRecord,
   type SupplyItem,
 } from "@blanketrun/domain";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 
 import {
@@ -28,7 +29,10 @@ import {
   fmtLocalWallClock,
   fmtTemp,
 } from "@/components/ops/ops-ui";
+import { useAuthUser } from "@/lib/auth-session";
+import { setHandoverPinLive } from "@/lib/live-api";
 import { formatLocalTime } from "@/lib/local-clock";
+import { useOpsActions } from "@/lib/ops-actions";
 import { useTonight } from "@/lib/ops-selectors";
 import { byUrgency, shelterUrgency, urgencyReason } from "@/lib/shelter-status";
 import { pageHead } from "@/lib/site";
@@ -81,8 +85,8 @@ function useFeedback() {
 
 /** Accept, edit or reject one item's suggestion. */
 function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyItem; need: NeedRecord }) {
-  const decide = useVillageStore((s) => s.decideNeed);
-  const propose = useVillageStore((s) => s.proposeDemandChange);
+  const ops = useOpsActions();
+  const [busy, setBusy] = useState(false);
   const reservations = useVillageStore((s) => s.reservations);
   const [editing, setEditing] = useState(false);
   const row = need.items[item];
@@ -96,7 +100,15 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
       r.item === (item === "BLANKET" ? "THERMAL_BLANKET" : "WINTER_COAT"),
   );
 
-  const submitEdit = (e: FormEvent) => {
+  const decide = async (d: NeedDecision) => {
+    setBusy(true);
+    const r = await ops.decideNeed(shelter.id, item, d);
+    setBusy(false);
+    fb.show(r.ok, r.message);
+    return r;
+  };
+
+  const submitEdit = async (e: FormEvent) => {
     e.preventDefault();
     const n = Number(qty);
     if (!Number.isInteger(n) || n < 0) {
@@ -107,24 +119,23 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
     // route-change review instead of silently stranding the load.
     const outstanding = outstandingForItem(row).approved;
     if (decided && allocated && n - row.deliveredAgainstApproval < outstanding) {
-      const change = propose(shelter.id, item, n);
-      if (!change) fb.show(false, "Could not prepare a change for this quantity.");
-      else if (change.status === "DISMISSED") {
-        const r = decide(shelter.id, item, { kind: "edit", quantity: n });
-        fb.show(r.ok, r.message);
-      } else fb.show(true, "Stock is already allocated. Review the proposed change below before it takes effect.");
+      setBusy(true);
+      const change = await ops.proposeDemandChange(shelter.id, item, n);
+      setBusy(false);
+      if (!change) fb.show(false, "Could not prepare a change for this quantity. Nothing was saved.");
+      else if (change.status === "DISMISSED") await decide({ kind: "edit", quantity: n });
+      else fb.show(true, "Stock is already allocated. Review the proposed change below before it takes effect.");
       setEditing(false);
       return;
     }
-    const r = decide(shelter.id, item, { kind: "edit", quantity: n });
-    fb.show(r.ok, r.message);
+    const r = await decide({ kind: "edit", quantity: n });
     if (r.ok) setEditing(false);
   };
 
   return (
     <div>
       {editing ? (
-        <form onSubmit={submitEdit} className="flex flex-wrap items-center gap-1.5">
+        <form onSubmit={(e) => void submitEdit(e)} className="flex flex-wrap items-center gap-1.5">
           <label className="sr-only" htmlFor={`qty-${shelter.id}-${item}`}>
             Approved {SUPPLY_LABEL[item].many} for {shelter.name}
           </label>
@@ -135,7 +146,7 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
             onChange={(e) => setQty(e.target.value)}
             className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[14px] text-ink"
           />
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={busy}>
             Save
           </Button>
           <Button variant="ghost" onClick={() => setEditing(false)}>
@@ -147,23 +158,15 @@ function ItemDecision({ shelter, item, need }: { shelter: Shelter; item: SupplyI
           {row.status !== "ACCEPTED" && (
             <Button
               variant={row.status === "PENDING_REVIEW" ? "primary" : "secondary"}
-              onClick={() => {
-                const r = decide(shelter.id, item, { kind: "accept" });
-                fb.show(r.ok, r.message);
-              }}
+              disabled={busy}
+              onClick={() => void decide({ kind: "accept" })}
             >
               Accept {row.suggested}
             </Button>
           )}
           <Button onClick={() => setEditing(true)}>Edit</Button>
           {row.status !== "REJECTED" && (
-            <Button
-              variant="danger"
-              onClick={() => {
-                const r = decide(shelter.id, item, { kind: "reject" });
-                fb.show(r.ok, r.message);
-              }}
-            >
+            <Button variant="danger" disabled={busy} onClick={() => void decide({ kind: "reject" })}>
               Reject
             </Button>
           )}
@@ -284,7 +287,8 @@ function CountField({
 }
 
 function CountsForm({ shelter }: { shelter: Shelter }) {
-  const update = useVillageStore((s) => s.updateShelterCounts);
+  const ops = useOpsActions();
+  const [busy, setBusy] = useState(false);
   const [occ, setOcc] = useState(String(shelter.occupancy));
   const [b, setB] = useState(String(shelter.stock.BLANKET));
   const [j, setJ] = useState(String(shelter.stock.JACKET));
@@ -292,21 +296,27 @@ function CountsForm({ shelter }: { shelter: Shelter }) {
   return (
     <form
       onSubmit={(e) => {
-        e.preventDefault();
-        const [people, blankets, jackets] = [occ, b, j].map(Number) as [number, number, number];
-        if ([people, blankets, jackets].some((n) => !Number.isInteger(n) || n < 0)) {
-          fb.show(false, "Counts must be whole numbers of 0 or more.");
-          return;
-        }
-        const r = update(shelter.id, people, { BLANKET: blankets, JACKET: jackets });
-        fb.show(r.ok, r.message);
+        void (async () => {
+          e.preventDefault();
+          const [people, blankets, jackets] = [occ, b, j].map(Number) as [number, number, number];
+          if ([people, blankets, jackets].some((n) => !Number.isInteger(n) || n < 0)) {
+            fb.show(false, "Counts must be whole numbers of 0 or more.");
+            return;
+          }
+          setBusy(true);
+          const r = await ops.updateShelterCounts(shelter.id, people, { BLANKET: blankets, JACKET: jackets });
+          setBusy(false);
+          fb.show(r.ok, r.message);
+        })();
       }}
     >
       <div className="flex flex-wrap items-end gap-3">
         <CountField id={`occ-${shelter.id}`} label="People tonight" value={occ} onChange={setOcc} />
         <CountField id={`b-${shelter.id}`} label="Blankets on hand" value={b} onChange={setB} />
         <CountField id={`j-${shelter.id}`} label="Jackets on hand" value={j} onChange={setJ} />
-        <Button type="submit">Update counts</Button>
+        <Button type="submit" disabled={busy}>
+          {busy ? "Saving…" : "Update counts"}
+        </Button>
       </div>
       {fb.node}
       {shelter.stockVerifiedMinutesAgo !== undefined && (
@@ -318,9 +328,61 @@ function CountsForm({ shelter }: { shelter: Shelter }) {
   );
 }
 
+/**
+ * Live only: the shelter manager (or an admin) sets the PIN volunteers enter
+ * at handover. The API stores only a salted hash; the PIN is never shown again.
+ */
+function HandoverPinForm({ shelter }: { shelter: Shelter }) {
+  const live = useVillageStore((s) => s.dataMode === "live");
+  const user = useAuthUser();
+  const [pin, setPin] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fb = useFeedback();
+  const allowed =
+    !!user &&
+    (user.role === "PLATFORM_ADMIN" || (user.role === "SHELTER_MANAGER" && user.shelterIds.includes(shelter.id)));
+  if (!live || !allowed) return null;
+  return (
+    <form
+      onSubmit={(e) => {
+        void (async () => {
+          e.preventDefault();
+          setBusy(true);
+          const r = await setHandoverPinLive(shelter.id, pin.trim());
+          setBusy(false);
+          fb.show(r.ok, r.message);
+          if (r.ok) setPin("");
+        })();
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <label htmlFor={`pin-${shelter.id}`} className="flex flex-col gap-1 text-[13px] text-ink-3">
+          New handover PIN (4–8 digits)
+          <input
+            id={`pin-${shelter.id}`}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={8}
+            value={pin}
+            onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+            className="tap mono h-8 w-28 rounded-md border border-line-strong bg-surface px-2 text-[14px] text-ink"
+          />
+        </label>
+        <Button type="submit" disabled={busy || pin.length < 4}>
+          {busy ? "Saving…" : "Set PIN"}
+        </Button>
+      </div>
+      {fb.node}
+      <p className="mt-1.5 text-[12px] text-ink-3">
+        Share it only with volunteers at the door. Blanket Run keeps a hash, so it can't show it again.
+      </p>
+    </form>
+  );
+}
+
 function ChangeReview({ change }: { change: RouteChange }) {
-  const confirm = useVillageStore((s) => s.confirmRouteChange);
-  const dismiss = useVillageStore((s) => s.dismissRouteChange);
+  const ops = useOpsActions();
+  const [busy, setBusy] = useState(false);
   const reservations = useVillageStore((s) => s.reservations);
   const fb = useFeedback();
   const p = change.plan;
@@ -360,14 +422,19 @@ function ChangeReview({ change }: { change: RouteChange }) {
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Button
           variant="primary"
+          disabled={busy}
           onClick={() => {
-            const r = confirm(change.id);
-            fb.show(r.ok, r.message);
+            void (async () => {
+              setBusy(true);
+              const r = await ops.confirmRouteChange(change.id);
+              setBusy(false);
+              fb.show(r.ok, r.message);
+            })();
           }}
         >
           Confirm change (coordinator)
         </Button>
-        <Button variant="ghost" onClick={() => dismiss(change.id)}>
+        <Button variant="ghost" disabled={busy} onClick={() => ops.dismissRouteChange(change.id)}>
           Keep the current plan
         </Button>
       </div>
@@ -433,6 +500,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
           <ChangeReview key={c.id} change={c} />
         ))}
         <CountsForm key={`${shelter.occupancy}:${shelter.stock.BLANKET}:${shelter.stock.JACKET}`} shelter={shelter} />
+        <HandoverPinForm shelter={shelter} />
         {need && (
           <details>
             <summary className="tap inline-flex cursor-pointer items-center text-[14px] font-medium text-ink-2">
@@ -471,6 +539,7 @@ function ShelterSection({ shelter }: { shelter: Shelter }) {
 function SheltersPage() {
   const shelters = useVillageStore((s) => s.shelters);
   const status = useVillageStore((s) => s.opsStatus);
+  const live = useVillageStore((s) => s.dataMode === "live");
   return (
     <div>
       <ViewHeader
@@ -478,8 +547,9 @@ function SheltersPage() {
         purpose="Tonight's requirement per shelter from the overnight low, what the shelter already has, and what it approved."
       />
       <SourceNotice>
-        Uses a scripted sample forecast, not live weather. A planned backend would fetch the Open-Meteo forecast for
-        each shelter every hour and run the same calculation shown here.
+        {live
+          ? "Live demand. Blanket Run fetches the Open-Meteo forecast for each shelter every hour and suggests tonight's quantities; a shelter manager accepts, edits or rejects them."
+          : "Uses a scripted sample forecast, not live weather. Signed in, Blanket Run uses the Open-Meteo forecast for each shelter, fetched every hour, with the same calculation shown here."}
       </SourceNotice>
       <div className="mb-5 space-y-3" data-tour="shelters-forecast">
         <ForecastProvenance />
@@ -515,7 +585,13 @@ function SheltersPage() {
                 name, an address with a map location, its bed capacity, and the manager who will confirm deliveries.
               </p>
               <p className="mt-2 text-[13px] text-ink-3">
-                Not available in this sample build: there is no backend to store a new shelter yet.
+                {live ? (
+                  <>
+                    Administrators register shelters on the <Link to="/admin">Administration</Link> page.
+                  </>
+                ) : (
+                  "Sign in as an administrator to register a shelter."
+                )}
               </p>
             </Panel>
           </div>

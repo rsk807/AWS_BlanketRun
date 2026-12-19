@@ -47,7 +47,10 @@ function VillageWorld({ qualityScale, shadowMapSize }: { qualityScale: number; s
 
       {layers.centres && centres.map((centre) => <DonationCentreNode key={centre.id} centre={centre} />)}
       {layers.shelters && shelters.map((shelter) => <ShelterNode key={shelter.id} shelter={shelter} />)}
-      {layers.volunteers && volunteers.map((volunteer) => <VolunteerActor key={volunteer.id} volunteer={volunteer} />)}
+      {/* Live volunteers have no position (nothing tracks them), so only the sample cast walks the village. */}
+      {layers.volunteers &&
+        !live &&
+        volunteers.map((volunteer) => <VolunteerActor key={volunteer.id} volunteer={volunteer} />)}
       {/* Shelter staff are part of the sample scenario; the API has no staff records. */}
       {layers.volunteers &&
         !live &&

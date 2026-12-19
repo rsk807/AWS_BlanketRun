@@ -24,6 +24,7 @@ export const PRERENDERED_PATHS = [
   "/volunteer",
   "/concurrency",
   "/activity",
+  "/admin",
   "/login",
   "/not-found",
 ] as const;
