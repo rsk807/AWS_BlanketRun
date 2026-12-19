@@ -55,6 +55,7 @@ function memory() {
     setPinHash: async () => true,
     get: async (id) => profiles.get(id) ?? null,
     saveForecastSummary: async (id, s) => void summaries.set(id, s),
+    updateProfile: async () => true,
     updateCounts: async () => true,
   };
   const needRepo: NeedRepo = {
@@ -109,6 +110,9 @@ function shelter(id: string, lat: number | null, lng: number | null, occupancy =
   return {
     shelterId: id,
     name: id,
+    district: null,
+    capacity: null,
+    active: true,
     latitude: lat,
     longitude: lng,
     occupancy,

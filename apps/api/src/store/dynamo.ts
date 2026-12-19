@@ -76,6 +76,10 @@ function toProfile(item: Record<string, unknown>): ShelterProfile {
   return {
     shelterId: String(item.shelterId),
     name: String(item.name ?? item.shelterId),
+    district: typeof item.district === "string" && item.district ? item.district : null,
+    capacity:
+      typeof item.capacity === "number" && Number.isInteger(item.capacity) && item.capacity > 0 ? item.capacity : null,
+    active: item.active !== false,
     latitude: typeof item.latitude === "number" ? item.latitude : null,
     longitude: typeof item.longitude === "number" ? item.longitude : null,
     occupancy: n(item.occupancy),
@@ -119,6 +123,8 @@ export function dynamoShelterRepo(doc: Doc, table: string): ShelterRepo {
             Item: {
               ...keys.shelter(s.shelterId),
               ...s,
+              capacity: s.capacity ?? undefined,
+              active: true,
               stock_BLANKET: 0,
               stock_JACKET: 0,
               inbound_BLANKET: 0,
@@ -169,6 +175,41 @@ export function dynamoShelterRepo(doc: Doc, table: string): ShelterRepo {
         guard,
       );
       if (!written) throw new Error(`Shelter ${shelterId} no longer exists`);
+    },
+    async updateProfile(shelterId, patch, expectedVersion, nowIso) {
+      const set = ["updatedAt = :now", "version = version + :one"];
+      const remove: string[] = [];
+      const values: Record<string, unknown> = { ":now": nowIso, ":one": 1, ":v": expectedVersion };
+      if (patch.capacity !== undefined) {
+        if (patch.capacity === null) remove.push("capacity");
+        else {
+          set.push("capacity = :cap");
+          values[":cap"] = patch.capacity;
+        }
+      }
+      if (patch.district !== undefined) {
+        set.push("district = :district");
+        values[":district"] = patch.district;
+      }
+      if (patch.active !== undefined) {
+        set.push("active = :active");
+        values[":active"] = patch.active;
+      }
+      try {
+        await doc.send(
+          new UpdateCommand({
+            TableName: table,
+            Key: keys.shelter(shelterId),
+            UpdateExpression: `SET ${set.join(", ")}${remove.length ? ` REMOVE ${remove.join(", ")}` : ""}`,
+            ConditionExpression: "attribute_exists(pk) AND version = :v",
+            ExpressionAttributeValues: values,
+          }),
+        );
+        return true;
+      } catch (err) {
+        if (isConditionFailure(err)) return false;
+        throw err;
+      }
     },
     async updateCounts(shelterId, counts, expectedVersion, nowIso) {
       try {

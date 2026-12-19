@@ -45,6 +45,12 @@ export interface ShelterForecastSummary {
 export interface ShelterProfile {
   shelterId: string;
   name: string;
+  /** Set at registration; null for shelters registered without one. */
+  district: string | null;
+  /** Beds or sleeping places, set by the shelter or an admin; null until someone records it. */
+  capacity: number | null;
+  /** False when the shelter is closed: it takes no new deliveries. */
+  active: boolean;
   latitude: number | null;
   longitude: number | null;
   occupancy: number;
@@ -64,6 +70,7 @@ export interface NewShelter {
   latitude: number;
   longitude: number;
   occupancy: number;
+  capacity?: number | null;
 }
 
 export interface ShelterRepo {
@@ -75,6 +82,13 @@ export interface ShelterRepo {
   get(shelterId: string): Promise<ShelterProfile | null>;
   /** With a guard, the write commits only while the job's lease is current. */
   saveForecastSummary(shelterId: string, summary: ShelterForecastSummary, guard?: WriteGuard): Promise<void>;
+  /** Capacity, district or open/closed. Conditional on `expectedVersion`; false on a concurrent change. */
+  updateProfile(
+    shelterId: string,
+    patch: { capacity?: number | null; district?: string; active?: boolean },
+    expectedVersion: number,
+    nowIso: string,
+  ): Promise<boolean>;
   /** Conditional on `expectedVersion`; returns false on a concurrent change. */
   updateCounts(
     shelterId: string,

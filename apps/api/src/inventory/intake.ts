@@ -65,15 +65,22 @@ export async function getCentre(doc: Doc, table: string, centreId: string): Prom
 }
 
 export async function listCentres(doc: Doc, table: string): Promise<CentreProfile[]> {
-  const res = await doc.send(
-    new QueryCommand({
-      TableName: table,
-      IndexName: "gsi1",
-      KeyConditionExpression: "gsi1pk = :pk",
-      ExpressionAttributeValues: { ":pk": "CENTRES" },
-    }),
-  );
-  return (res.Items ?? []).map((i) => ({
+  const items: Record<string, unknown>[] = [];
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const page = await doc.send(
+      new QueryCommand({
+        TableName: table,
+        IndexName: "gsi1",
+        KeyConditionExpression: "gsi1pk = :pk",
+        ExpressionAttributeValues: { ":pk": "CENTRES" },
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    items.push(...(page.Items ?? []));
+    startKey = page.LastEvaluatedKey;
+  } while (startKey);
+  return items.map((i) => ({
     centreId: String(i.centreId),
     name: String(i.name ?? i.centreId),
     latitude: typeof i.latitude === "number" ? i.latitude : null,
