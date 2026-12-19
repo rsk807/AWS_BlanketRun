@@ -164,6 +164,24 @@ Reservation lifecycle, mapped to the product terms:
   (48 when the cold night is two days out), with projected extra demand and
   the forecast's age.
 
+## Known gaps
+
+- **Invitation is two systems.** `POST /v1/users` creates the Cognito user,
+  then the DynamoDB record. If the second step fails, the Cognito user exists
+  without a profile and is refused at sign-in ("not set up yet"). An admin
+  must delete it by hand. Approving an access request marks it APPROVED before
+  inviting, so a failed invitation leaves it approved with no user. Both need
+  a retryable reconciliation step.
+- `setScopes` replaces a user's scopes with a delete followed by puts, so two
+  admins editing one user at once can interleave. It is low risk (admins
+  only) and not stock-related.
+- The sweeper releases at most 100 expired holds per run, oldest first. A
+  larger backlog drains over the following minutes. Until then, those holds
+  can't be collected (collection checks expiry), but their stock isn't
+  available to new claims either.
+- The web pages still show labelled sample data. Only sign-in is wired to the
+  API in this PR, and only when the build enables it.
+
 ## First deployment runbook (after the infra PR is merged)
 
 1. Check that the outputs exist: `api_endpoint`, `cognito_bff_client_id`.

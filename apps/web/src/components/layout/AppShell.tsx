@@ -18,9 +18,11 @@ import {
 import React, { useEffect, useRef, useState } from "react";
 
 import { BrandIcon, BrandWordmark } from "@/components/brand/BrandIcon";
+import { PanelEdgeToggle } from "@/components/layout/WorkspacePanel";
 import { HelpMenu } from "@/components/tour/HelpMenu";
 import { useTourStore } from "@/components/tour/tour-store";
 import { DATA_SOURCE } from "@/data/data-source";
+import { usePanelOpen } from "@/lib/panel-state";
 import { normalizePath } from "@/lib/site";
 import { setTheme, useTheme } from "@/lib/theme";
 import { tourForPath } from "@/lib/tours";
@@ -90,9 +92,15 @@ function OpenVillageButton({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function OpenNoticeCount() {
+function OpenNoticeCount({ rail = false }: { rail?: boolean }) {
   const open = useVillageStore((s) => s.notices.filter((n) => !n.acknowledged).length);
   if (open === 0) return null;
+  if (rail)
+    return (
+      <span className="absolute right-1.5 top-1 size-2 rounded-full bg-hold">
+        <span className="sr-only">{open} unread notices</span>
+      </span>
+    );
   return (
     <span className="num ml-auto rounded bg-hold-soft px-1.5 text-[12px] font-bold text-hold">
       {open}
@@ -101,7 +109,16 @@ function OpenNoticeCount() {
   );
 }
 
-function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+function NavLinks({
+  pathname,
+  onNavigate,
+  rail = false,
+}: {
+  pathname: string;
+  onNavigate?: () => void;
+  /** Icon-only rail: the label stays as the accessible name and the tooltip. */
+  rail?: boolean;
+}) {
   return (
     <ul className="space-y-0.5">
       {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
@@ -112,16 +129,18 @@ function NavLinks({ pathname, onNavigate }: { pathname: string; onNavigate?: () 
               to={href}
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
+              title={rail ? label : undefined}
               className={cn(
-                "tap flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[14px] font-medium transition-colors",
+                "tap relative flex items-center gap-2.5 rounded-md py-2 text-[14px] font-medium transition-colors",
+                rail ? "justify-center px-0" : "px-2.5",
                 active
                   ? "bg-surface font-semibold text-ink shadow-[inset_2px_0_0_var(--accent),0_0_0_1px_var(--line)]"
                   : "text-ink-2 hover:bg-sunken hover:text-ink",
               )}
             >
               <Icon className={cn("size-4 shrink-0", active ? "text-accent" : "text-ink-3")} aria-hidden />
-              <span className="truncate">{label}</span>
-              {href === "/volunteer" && <OpenNoticeCount />}
+              <span className={rail ? "sr-only" : "truncate"}>{label}</span>
+              {href === "/volunteer" && <OpenNoticeCount rail={rail} />}
             </Link>
           </li>
         );
@@ -261,6 +280,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Hosting serves "/map/" as well as "/map": compare without the trailing slash.
   const pathname = normalizePath(useRouterState({ select: (s) => s.location.pathname }));
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = usePanelOpen("app-sidebar", true);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const fullScreen = FULL_SCREEN.has(pathname);
   const fullBleed = FULL_BLEED.has(pathname);
@@ -288,7 +308,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-dvh w-full text-ink lg:grid lg:grid-cols-[240px_minmax(0,1fr)]">
+    <div
+      className={cn(
+        "min-h-dvh w-full text-ink lg:grid lg:transition-[grid-template-columns] lg:duration-200 motion-reduce:transition-none",
+        sidebarOpen ? "lg:grid-cols-[240px_minmax(0,1fr)]" : "lg:grid-cols-[68px_minmax(0,1fr)]",
+      )}
+    >
       <a
         href="#main"
         className="sr-only z-50 rounded-md bg-surface px-3 py-2 text-sm font-semibold text-ink focus:not-sr-only focus:fixed focus:left-3 focus:top-3"
@@ -299,18 +324,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop sidebar: fixed to the viewport, scrolls on its own if it ever overflows. */}
       <aside
         data-app-chrome
-        className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-rail px-3 pb-4 pt-4 lg:flex"
+        data-panel="app-sidebar"
+        data-state={sidebarOpen ? "open" : "closed"}
+        className={cn(
+          "sticky top-0 z-30 hidden h-dvh flex-col border-r border-line bg-rail pb-4 pt-4 lg:flex",
+          sidebarOpen ? "px-3" : "px-2.5",
+        )}
       >
-        <Link to="/" className="mb-6 flex items-center gap-2.5 px-1.5 text-ink">
-          <BrandIcon className="size-8" />
-          <BrandWordmark className="text-[16px]" />
+        <Link
+          to="/"
+          className={cn("mb-6 flex items-center gap-2.5 text-ink", sidebarOpen ? "px-1.5" : "justify-center")}
+          aria-label={sidebarOpen ? undefined : "Blanket Run dashboard"}
+        >
+          <BrandIcon className="size-8 shrink-0" />
+          {sidebarOpen && <BrandWordmark className="text-[16px]" />}
         </Link>
-        <nav aria-label="Primary" data-tour="nav" className="-mx-1 flex-1 overflow-y-auto px-1">
-          <NavLinks pathname={pathname} />
+        <nav id="app-sidebar-nav" aria-label="Primary" data-tour="nav" className="-mx-1 flex-1 overflow-y-auto px-1">
+          <NavLinks pathname={pathname} rail={!sidebarOpen} />
         </nav>
         <div className="border-t border-line pt-3">
-          <DataSourceNote className="px-1.5" />
+          {sidebarOpen ? (
+            <DataSourceNote className="px-1.5" />
+          ) : (
+            <span
+              className="mx-auto block size-2 rounded-full bg-hold"
+              title={`${DATA_SOURCE.label}. ${DATA_SOURCE.detail}`}
+            >
+              <span className="sr-only">{DATA_SOURCE.label}</span>
+            </span>
+          )}
         </div>
+        <PanelEdgeToggle
+          side="left"
+          open={sidebarOpen}
+          label="sidebar"
+          expandVerb="Expand"
+          tone="page"
+          controls="app-sidebar-nav"
+          closedTab={false}
+          tour="sidebar-toggle"
+          onToggle={() => setSidebarOpen(!sidebarOpen)}
+        />
       </aside>
 
       <div className="flex min-w-0 flex-col">

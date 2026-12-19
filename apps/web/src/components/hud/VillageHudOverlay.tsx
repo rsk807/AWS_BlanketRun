@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
+import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
 import { NavigationHelp, VillageToolbar } from "@/components/navigation/VillageToolbar";
 import { VillageTextAlternative } from "@/components/scene/VillageTextAlternative";
 import { useVillageStore } from "@/store/village-store";
@@ -97,14 +98,22 @@ export function VillageWorkspace({ scene }: { scene: ReactNode }) {
             )}
           </div>
         </div>
-        {/* Desktop: inspector docked beside the scene. */}
+        {/* Desktop: inspector docked beside the scene, collapsible so the village can take the full width.
+            The canvas only resizes; it is never remounted. */}
         {desktop && (
-          <div
-            data-tour="village-inspector"
-            className="flex w-[340px] shrink-0 flex-col border-l border-white/[0.08] bg-[#0b1424] lg:w-[360px]"
+          <WorkspacePanel
+            id="village-inspector"
+            side="right"
+            label="inspector"
+            width={352}
+            tone="scene"
+            toggleTour="village-panel-toggle"
+            className="flex flex-col border-l border-white/[0.08] bg-[#0b1424]"
           >
-            <Inspector docked />
-          </div>
+            <div data-tour="village-inspector" className="flex h-full min-h-0 flex-col">
+              <Inspector docked />
+            </div>
+          </WorkspacePanel>
         )}
       </div>
     </div>

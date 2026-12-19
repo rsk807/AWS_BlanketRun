@@ -1,12 +1,19 @@
+import { apiBaseUrl } from "./api-session";
+import { previewAuthAdapter, type AuthAdapter } from "./auth-adapter";
+import { cognitoAuthAdapter } from "./cognito-auth-adapter";
+
 /**
- * Authentication is OFF in this build. The sign-in screens at /login are a
- * design preview only: they validate input locally and never send it
- * anywhere, nothing redirects to them, and every page stays open on sample
- * data.
- *
- * Turning sign-in on is a separate, reviewed change: it needs the Cognito
- * auth service and API from the backend and infrastructure phases (see
- * docs/security/auth-design.md). Until then this stays a constant, not a
- * build-time switch, so it cannot be enabled by accident.
+ * Sign-in is OFF unless the build sets both
+ *   VITE_AUTH_MODE=cognito
+ *   VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech   (https origin, no path)
+ * Without them, /login stays a design preview that sends nothing anywhere,
+ * and every page stays open on labelled sample data. Neither variable is set
+ * in this repository; turning sign-in on is a reviewed deployment change
+ * (docs/infra-backend.md, "Deployment order").
  */
-export const AUTH_ENABLED = false as const;
+export const AUTH_ENABLED: boolean = import.meta.env.VITE_AUTH_MODE === "cognito" && apiBaseUrl() !== null;
+
+/** The adapter the sign-in screens use. */
+export function authAdapter(): AuthAdapter {
+  return AUTH_ENABLED ? cognitoAuthAdapter : previewAuthAdapter;
+}

@@ -11,6 +11,7 @@ import {
   StatusText,
   ViewHeader,
 } from "@/components/dashboard/dashboard-ui";
+import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { ITEM_TYPE_LABEL } from "@/store/operations";
@@ -339,29 +340,39 @@ function InventoryPage() {
         <Metric label="Delivered" value={sum("deliveredQty")} sub="Handed over this session" />
         <Metric label="Intake to check" value={pending} sub="Batches awaiting QA" tone={pending ? "hold" : "neutral"} />
       </MetricStrip>
-      <div className="grid gap-5 xl:grid-cols-12">
-        <div className="min-w-0 space-y-5 xl:col-span-8" data-tour="inventory-stock">
+      <div className="flex flex-col gap-5 xl:flex-row xl:gap-0">
+        <div className="min-w-0 flex-1 space-y-5" data-tour="inventory-stock">
           <StockTable />
           <AddDonation />
         </div>
-        <div className="min-w-0 xl:col-span-4" data-tour="inventory-intake">
-          <Panel id="intake" title="Intake checks" meta="Only checked items become available">
-            {intake.length === 0 ? (
-              <p className="py-4 text-center text-[13.5px] text-ink-3">No donations waiting.</p>
-            ) : (
-              <>
-                <p role="status" className="text-[13px] font-semibold text-ok empty:hidden">
-                  {lastResult}
-                </p>
-                <ul className={cn("divide-y divide-line", lastResult ? "-mb-3" : "-my-3")}>
-                  {intake.map((b) => (
-                    <IntakeRow key={b.id} batch={b} onSuccess={setLastResult} />
-                  ))}
-                </ul>
-              </>
-            )}
-          </Panel>
-        </div>
+        <WorkspacePanel
+          id="inventory-intake"
+          side="right"
+          label="intake checks"
+          width={400}
+          breakpoint="xl"
+          togglePosition="top"
+          className="pl-6"
+        >
+          <div data-tour="inventory-intake">
+            <Panel id="intake" title="Intake checks" meta="Only checked items become available">
+              {intake.length === 0 ? (
+                <p className="py-4 text-center text-[13.5px] text-ink-3">No donations waiting.</p>
+              ) : (
+                <>
+                  <p role="status" className="text-[13px] font-semibold text-ok empty:hidden">
+                    {lastResult}
+                  </p>
+                  <ul className={cn("divide-y divide-line", lastResult ? "-mb-3" : "-my-3")}>
+                    {intake.map((b) => (
+                      <IntakeRow key={b.id} batch={b} onSuccess={setLastResult} />
+                    ))}
+                  </ul>
+                </>
+              )}
+            </Panel>
+          </div>
+        </WorkspacePanel>
       </div>
     </div>
   );

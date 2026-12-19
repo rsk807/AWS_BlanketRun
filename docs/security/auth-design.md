@@ -126,7 +126,7 @@ always returns `code-sent`.
 |---|---|---|---|---|---|
 | Read dashboards, map, shelters, centres, summary | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Update shelter counts, set handover PIN, decide demand, plan/confirm a route change | ✓ | | own shelters | | |
-| Record donations, process intake | ✓ | own centres | | | |
+| Record donations, process intake, see intake batches (they hold donor references) | ✓ | own centres | | | |
 | Confirm pickup or cancel a reservation | ✓ | own centres | | own reservation | |
 | Claim stock | ✓ | | | ✓ | |
 | Confirm handover (shelter PIN) | ✓ | | | own reservation | |
