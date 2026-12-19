@@ -3,8 +3,10 @@ locals {
   account_id = "466578118722"
   profile    = var.aws_profile == "" ? null : var.aws_profile
   tags = {
-    Project   = "BlanketRun"
-    ManagedBy = "opentofu"
+    Project     = "BlanketRun"
+    ManagedBy   = "opentofu"
+    Environment = "Hackathon"
+    Owner       = "WinterHack"
   }
 }
 

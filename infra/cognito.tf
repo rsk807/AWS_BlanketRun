@@ -11,6 +11,25 @@ resource "aws_cognito_user_pool" "main" {
     email_sending_account = "COGNITO_DEFAULT"
   }
 
+  # Invitation only: nobody can create their own account. Volunteers ask for
+  # access through the API, and an admin's approval sends the invitation.
+  admin_create_user_config {
+    allow_admin_create_user_only = true
+
+    invite_message_template {
+      email_subject = "You're invited to Blanket Run"
+      email_message = "You've been invited to coordinate winter relief with Blanket Run. Sign in at https://${var.app_domain}/login with the email {username} and this temporary password: {####} . You'll choose your own password when you first sign in. This invitation expires in 7 days."
+      sms_message   = "Blanket Run: sign in as {username} with temporary password {####}"
+    }
+  }
+
+  # Authenticator apps (TOTP). The API requires it for platform admins and
+  # offers it to everyone else.
+  mfa_configuration = "OPTIONAL"
+  software_token_mfa_configuration {
+    enabled = true
+  }
+
   password_policy {
     minimum_length    = 8
     require_lowercase = true
@@ -41,10 +60,11 @@ resource "aws_cognito_user_pool" "main" {
 # Roles from the project plan. They end up in the token's "cognito:groups" claim.
 resource "aws_cognito_user_group" "role" {
   for_each = {
-    admin           = "Runs the whole operation"
-    centre_manager  = "Manages a donation collection centre"
-    shelter_manager = "Manages a shelter and its requirements"
-    volunteer       = "Claims and delivers donations"
+    admin             = "Runs the whole operation"
+    centre_manager    = "Manages a donation collection centre"
+    shelter_manager   = "Manages a shelter and its requirements"
+    volunteer         = "Claims and delivers donations"
+    operations_viewer = "Read-only access to dashboards and the map"
   }
   user_pool_id = aws_cognito_user_pool.main.id
   name         = each.key
@@ -77,6 +97,38 @@ resource "aws_cognito_user_pool_client" "web" {
     "https://${var.app_domain}/",
     "http://localhost:3000/",
   ]
+
+  access_token_validity  = 60
+  id_token_validity      = 60
+  refresh_token_validity = 30
+  token_validity_units {
+    access_token  = "minutes"
+    id_token      = "minutes"
+    refresh_token = "days"
+  }
+}
+
+# Confidential client for the auth service (apps/api, handlers/auth-api).
+# Its secret never reaches the browser: the service signs in on the user's
+# behalf and keeps the refresh token server-side. See docs/security/auth-design.md.
+resource "aws_cognito_user_pool_client" "bff" {
+  name         = "bff"
+  user_pool_id = aws_cognito_user_pool.main.id
+
+  generate_secret               = true
+  explicit_auth_flows           = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+  prevent_user_existence_errors = "ENABLED"
+  enable_token_revocation       = true
+  supported_identity_providers  = ["COGNITO"]
+
+  # Each refresh returns a new refresh token and retires the old one.
+  refresh_token_rotation {
+    feature                    = "ENABLED"
+    retry_grace_period_seconds = 10
+  }
+
+  # Time allowed to finish a sign-in step such as choosing a password or MFA.
+  auth_session_validity = 10
 
   access_token_validity  = 60
   id_token_validity      = 60

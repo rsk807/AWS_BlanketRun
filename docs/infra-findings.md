@@ -1,8 +1,10 @@
 # Infrastructure findings for the next infra PR
 
 Notes from reviewing `infra/` on `main` (OpenTofu, contributed by `yashraj-n`).
-**Nothing here has been changed.** These are inputs for a future infrastructure
-PR, to be agreed with the infra owner.
+**Update:** the backend infrastructure PR acts on these findings. It switches
+off self-registration, adds MFA, scopes the apply role behind a toggle and adds
+the API. See [infra-backend.md](infra-backend.md) for what changes and the
+expected plan. The original notes follow.
 
 > Merging a PR that touches `infra/` runs `tofu apply` automatically
 > (`.github/workflows/infra.yml`). Merging is provisioning. Run `tofu plan`
