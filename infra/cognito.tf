@@ -115,8 +115,10 @@ resource "aws_cognito_user_pool_client" "bff" {
   name         = "bff"
   user_pool_id = aws_cognito_user_pool.main.id
 
-  generate_secret               = true
-  explicit_auth_flows           = ["ALLOW_USER_PASSWORD_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+  generate_secret = true
+  # No ALLOW_REFRESH_TOKEN_AUTH: Cognito refuses it when refresh-token rotation
+  # is on. The auth service refreshes with GetTokensFromRefreshToken instead.
+  explicit_auth_flows           = ["ALLOW_USER_PASSWORD_AUTH"]
   prevent_user_existence_errors = "ENABLED"
   enable_token_revocation       = true
   supported_identity_providers  = ["COGNITO"]
