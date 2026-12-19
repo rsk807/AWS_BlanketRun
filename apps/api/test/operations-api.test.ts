@@ -209,6 +209,62 @@ describe("shelter profile and demand", () => {
   });
 });
 
+describe("GET /v1/reservations", () => {
+  async function withRuns() {
+    const w = await withVolunteers();
+    for (const centre of ["harbor", "ridge"]) {
+      w.fake.put({
+        pk: `CENTRE#${centre}`,
+        sk: "ITEM#THERMAL_BLANKET",
+        available: 20,
+        held: 0,
+        collected: 0,
+        delivered: 0,
+        version: 0,
+      });
+    }
+    const runs = [
+      { requestId: "r-own", centreId: "harbor", shelterId: "pinecrest", volunteerId: "volunteer" },
+      { requestId: "r-asha", centreId: "harbor", shelterId: "cedarvale", volunteerId: "v-asha" },
+      { requestId: "r-ridge", centreId: "ridge", shelterId: "cedarvale", volunteerId: "v-asha" },
+    ];
+    for (const r of runs) {
+      const res = await claim(w.doc, "blanketrun", { ...r, item: "THERMAL_BLANKET", quantity: 2 }, NOW);
+      expect(res.status).toBe(201);
+    }
+    return w;
+  }
+  const ids = (res: { body: unknown }) =>
+    (res.body as { reservations: Body[] }).reservations
+      .map((r) => String(r.requestId))
+      .toSorted((x, y) => x.localeCompare(y));
+
+  test("each role sees only the active reservations in its scope", async () => {
+    const w = await withRuns();
+    expect(ids(await (await as(w, "admin"))("GET", "/v1/reservations"))).toEqual(["r-asha", "r-own", "r-ridge"]);
+    expect(ids(await (await as(w, "viewer"))("GET", "/v1/reservations"))).toEqual(["r-asha", "r-own", "r-ridge"]);
+    // Centre manager of harbor: not the ridge pickup.
+    expect(ids(await (await as(w, "centre"))("GET", "/v1/reservations"))).toEqual(["r-asha", "r-own"]);
+    // Shelter manager of pinecrest: only what is coming to pinecrest.
+    expect(ids(await (await as(w, "shelter"))("GET", "/v1/reservations"))).toEqual(["r-own"]);
+    // A volunteer: only their own.
+    expect(ids(await (await as(w, "volunteer"))("GET", "/v1/reservations"))).toEqual(["r-own"]);
+  });
+
+  test("volunteers appear by display name only, and finished reservations drop out", async () => {
+    const w = await withRuns();
+    const admin = await as(w, "admin");
+    const res = await admin("GET", "/v1/reservations");
+    expect(JSON.stringify(res.body)).not.toContain("Kumari");
+    expect(JSON.stringify(res.body)).not.toContain("@");
+    expect(
+      (res.body as { reservations: Body[] }).reservations.find((r) => r.requestId === "r-asha")?.volunteerName,
+    ).toBe("Asha R.");
+    expect((await admin("POST", "/v1/reservations/r-asha/cancel")).status).toBe(200);
+    expect(ids(await admin("GET", "/v1/reservations"))).toEqual(["r-own", "r-ridge"]);
+  });
+});
+
 describe("unauthenticated requests", () => {
   test("every new route needs a signed-in, active user", async () => {
     // The handler reads its configuration at load time; these are placeholders, nothing calls AWS.

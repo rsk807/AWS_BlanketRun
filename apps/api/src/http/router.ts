@@ -17,6 +17,7 @@ import {
   type DemandPolicy,
   type NeedDecision,
   type NeedRecord,
+  type Reservation,
   type SupplyItem,
 } from "@blanketrun/domain";
 import { randomUUID } from "node:crypto";
@@ -35,6 +36,7 @@ import {
   centreStock,
   getCentre,
   isDonationItem,
+  isGarmentSize,
   listCentres,
   listIntake,
   processIntake,
@@ -309,6 +311,17 @@ export async function route(
     return ok({ shelterId: body.shelterId }, 201);
   }
 
+  // GET /v1/shelters/{id}/forecast: the hourly forecast the cold-wave run
+  // stored for this shelter's location (never fetched on a user request).
+  // 404 when the shelter has no location or nothing is stored yet.
+  if (method === "GET" && a === "shelters" && isId(b) && c === "forecast" && !d) {
+    const profile = await deps.shelters.get(b);
+    if (!profile) return fail(404, "Unknown shelter.");
+    if (profile.latitude === null || profile.longitude === null) return fail(404, "This shelter has no location.");
+    const snapshot = await deps.forecasts.get(forecastCacheKey(profile.latitude, profile.longitude));
+    return snapshot ? ok({ forecast: snapshot }) : fail(404, "No forecast stored for this shelter yet.");
+  }
+
   // GET /v1/shelters/{id}/needs/{period}
   if (method === "GET" && a === "shelters" && isId(b) && c === "needs" && isPeriod(d) && !e) {
     const record = await deps.needs.get(b, d);
@@ -551,6 +564,7 @@ export async function route(
   if (method === "POST" && a === "centres" && isId(b) && c === "intake" && isId(d) && e === "process") {
     if (!can(caller, "centre.manage", { centreId: b })) return FORBIDDEN("process intake at this centre");
     const reasons = Array.isArray(body.reasons) ? body.reasons.filter((x): x is string => typeof x === "string") : [];
+    if (body.size !== undefined && !isGarmentSize(body.size)) return fail(400, "size must be ADULT, CHILD or MIXED.");
     const res = await processIntake(
       deps.doc,
       deps.table,
@@ -560,6 +574,7 @@ export async function route(
         accepted: Number(body.accepted),
         rejected: Number(body.rejected),
         reasons,
+        size: body.size,
         actor: caller.sub,
       },
       now,
@@ -570,6 +585,41 @@ export async function route(
   // ---------------------------------------------------------------- reservations and deliveries
   if (method === "GET" && a === "reservations" && b === "mine" && !c) {
     return ok({ reservations: await reservationsForVolunteer(deps.doc, deps.table, caller.sub) });
+  }
+
+  // GET /v1/reservations: active (HELD or COLLECTED) reservations the caller
+  // may see. Volunteers: their own. Shelter managers: allocated to their
+  // shelters. Centre managers: at their centres. Admins and viewers: all.
+  // Read from the per-shelter allocation pointers, which hold exactly the
+  // active set (release and delivery delete them). Volunteers appear by
+  // display name only.
+  if (method === "GET" && a === "reservations" && !b) {
+    let active: Reservation[];
+    if (caller.role === "VOLUNTEER") {
+      active = (await reservationsForVolunteer(deps.doc, deps.table, caller.sub)).filter(
+        (r) => r.status === "HELD" || r.status === "COLLECTED",
+      );
+    } else {
+      const shelterIds =
+        caller.role === "SHELTER_MANAGER"
+          ? [...caller.shelterIds]
+          : (await deps.shelters.list()).map((s) => s.shelterId);
+      const lists = await Promise.all(shelterIds.map((id) => activeAllocations(deps.doc, deps.table, id)));
+      active = lists.flat();
+      if (caller.role === "COLLECTION_CENTRE_MANAGER") active = active.filter((r) => caller.centreIds.has(r.centreId));
+    }
+    const names = new Map<string, string>();
+    await Promise.all(
+      [...new Set(active.map((r) => r.volunteerId))].map(async (sub) => {
+        const u = await deps.users.get(sub);
+        names.set(sub, u ? displayName(u.name) : "Volunteer");
+      }),
+    );
+    return ok({
+      reservations: active
+        .map((r) => ({ ...r, volunteerName: names.get(r.volunteerId) ?? "Volunteer" }))
+        .toSorted((x, y) => x.expiresAt - y.expiresAt),
+    });
   }
 
   // POST /v1/reservations  { requestId, centreId, item, quantity, shelterId, vehicleId? }
