@@ -24,7 +24,7 @@ Object.assign(process.env, {
 });
 
 let failed = 0;
-for (const name of ["http-api", "auth-api", "cold-wave-scheduled", "release-expired-holds"]) {
+for (const name of ["http-api", "auth-api", "cold-wave-scheduled", "release-expired-holds", "events-publisher"]) {
   try {
     const mod = load(name);
     if (typeof mod.handler !== "function") throw new Error("no handler export");

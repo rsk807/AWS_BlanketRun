@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const dist = path.join(__dirname, "..", "dist");
-for (const name of ["http-api", "auth-api", "cold-wave-scheduled", "release-expired-holds"]) {
+for (const name of ["http-api", "auth-api", "cold-wave-scheduled", "release-expired-holds", "events-publisher"]) {
   const dir = path.join(dist, "lambda", name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });

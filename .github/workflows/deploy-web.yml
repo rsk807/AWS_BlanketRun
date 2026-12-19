@@ -33,8 +33,10 @@ jobs:
         env:
           VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      # Uses the Amplify-only deploy role once the DEPLOY_WEB_ROLE_ARN repository
+      # variable is set (after infra creates the role); until then, the apply role.
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::466578118722:role/blanketrun-gha-apply
+          role-to-assume: ${{ vars.DEPLOY_WEB_ROLE_ARN || 'arn:aws:iam::466578118722:role/blanketrun-gha-apply' }}
           aws-region: ap-south-1
       - run: scripts/deploy-web.sh

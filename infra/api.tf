@@ -1,5 +1,6 @@
-# Backend API: four Lambda functions from apps/api, an HTTP API in front of
-# two of them, and schedules for the other two. Build the code first:
+# Backend API: five Lambda functions from apps/api, an HTTP API in front of
+# two of them, schedules for two more, and the live-update publisher on the
+# table's stream (realtime.tf). Build the code first:
 #   bun install && bun run --cwd apps/api build
 # CI does this before plan and apply (.github/workflows/infra.yml).
 
@@ -21,6 +22,9 @@ locals {
       dynamodb = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"]
       # Inviting users, setting their group, signing out a suspended user.
       cognito_admin = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminUserGlobalSignOut"]
+      # Tells browsers where to subscribe (GET /v1/config/realtime).
+      realtime_env = true
+      special      = []
     }
     "auth-api" = {
       description = "Auth service (/auth): sign-in, sessions, recovery"
@@ -31,14 +35,21 @@ locals {
       # The sign-in calls it makes are client-authenticated (client secret,
       # session or access token), not IAM-authorized.
       cognito_admin = []
+      realtime_env  = false
+      special       = []
     }
     "cold-wave-scheduled" = {
-      description   = "Hourly forecast and demand suggestions"
-      timeout       = 120
-      memory        = 512
-      cognito       = false
-      dynamodb      = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query"]
+      description = "Hourly forecast and demand suggestions"
+      # The run holds a renewed lease and stops starting new work 20 s before
+      # the timeout, so it can record PARTIAL instead of being cut off.
+      timeout  = 300
+      memory   = 512
+      cognito  = false
+      dynamodb = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"]
+      # Cold-wave alerts go to the ops alerts topic (alarms.tf).
       cognito_admin = []
+      realtime_env  = false
+      special       = ["sns-alerts"]
     }
     "release-expired-holds" = {
       description   = "Every minute: return expired 15-minute holds to stock"
@@ -47,7 +58,28 @@ locals {
       cognito       = false
       dynamodb      = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"]
       cognito_admin = []
+      realtime_env  = false
+      special       = []
     }
+    "events-publisher" = {
+      description = "Table stream to AppSync Events (live updates)"
+      timeout     = 30
+      memory      = 256
+      cognito     = false
+      # Reads only the stream, never the table.
+      dynamodb      = []
+      cognito_admin = []
+      realtime_env  = true
+      special       = ["stream", "appsync-publish", "events-dlq"]
+    }
+  }
+
+  # How each function is retried when invoked asynchronously (the schedules).
+  async_retries = {
+    # A PARTIAL or FAILED hour throws, so Lambda runs it again (safe: idempotent).
+    "cold-wave-scheduled" = 2
+    # The next minute's sweep is the retry.
+    "release-expired-holds" = 0
   }
 }
 
@@ -98,10 +130,49 @@ data "aws_iam_policy_document" "api_fn" {
     resources = ["${aws_cloudwatch_log_group.api_fn[each.key].arn}:*"]
   }
 
-  statement {
-    sid       = "Table"
-    actions   = each.value.dynamodb
-    resources = local.table_arns
+  dynamic "statement" {
+    for_each = length(each.value.dynamodb) > 0 ? [1] : []
+    content {
+      sid       = "Table"
+      actions   = each.value.dynamodb
+      resources = local.table_arns
+    }
+  }
+
+  dynamic "statement" {
+    for_each = contains(each.value.special, "stream") ? [1] : []
+    content {
+      sid       = "TableStream"
+      actions   = ["dynamodb:DescribeStream", "dynamodb:GetRecords", "dynamodb:GetShardIterator", "dynamodb:ListStreams"]
+      resources = [aws_dynamodb_table.main.stream_arn]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = contains(each.value.special, "appsync-publish") ? [1] : []
+    content {
+      sid       = "PublishVillageEvents"
+      actions   = ["appsync:EventPublish"]
+      resources = ["${aws_appsync_api.events.api_arn}/channelNamespace/${aws_appsync_channel_namespace.village.name}"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = contains(each.value.special, "events-dlq") ? [1] : []
+    content {
+      sid       = "EventsDeadLetters"
+      actions   = ["sqs:SendMessage"]
+      resources = [aws_sqs_queue.events_dlq.arn]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = contains(each.value.special, "sns-alerts") ? [1] : []
+    content {
+      sid       = "OpsAlerts"
+      actions   = ["sns:Publish"]
+      resources = [aws_sns_topic.ops_alerts.arn]
+    }
   }
 
   dynamic "statement" {
@@ -157,6 +228,13 @@ resource "aws_lambda_function" "api" {
         COGNITO_CLIENT_SECRET = aws_cognito_user_pool_client.bff.client_secret
         ALLOWED_ORIGINS       = join(",", local.app_origins)
         SESSION_DAYS          = "7"
+      } : {},
+      each.value.realtime_env ? {
+        EVENTS_HTTP_HOST     = aws_appsync_api.events.dns["HTTP"]
+        EVENTS_REALTIME_HOST = aws_appsync_api.events.dns["REALTIME"]
+      } : {},
+      contains(each.value.special, "sns-alerts") ? {
+        ALERT_TOPIC_ARN = aws_sns_topic.ops_alerts.arn
       } : {}
     )
   }
@@ -255,6 +333,13 @@ resource "aws_apigatewayv2_stage" "default" {
   }
 }
 
+resource "aws_lambda_function_event_invoke_config" "scheduled" {
+  for_each                     = local.async_retries
+  function_name                = aws_lambda_function.api[each.key].function_name
+  maximum_retry_attempts       = each.value
+  maximum_event_age_in_seconds = 3600
+}
+
 resource "aws_lambda_permission" "apigw" {
   for_each      = toset(["http-api", "auth-api"])
   statement_id  = "AllowHttpApi"
@@ -302,8 +387,9 @@ resource "aws_iam_role_policy" "scheduler" {
   })
 }
 
-# Hourly, five minutes past, India time. A repeated delivery is a no-op: the
-# run takes a lock for its hour bucket.
+# Hourly, five minutes past, India time. The run holds the cold-wave-demand
+# lease; a repeat delivery after a SUCCEEDED hour is a no-op, and a PARTIAL or
+# FAILED hour is retried.
 resource "aws_scheduler_schedule" "cold_wave" {
   name                         = "blanketrun-cold-wave-hourly"
   description                  = "Forecast and demand suggestions for every shelter"
@@ -327,8 +413,9 @@ resource "aws_scheduler_schedule" "cold_wave" {
   }
 }
 
-# Every minute. Releases are conditional, so overlap or retries never return
-# stock twice; a missed minute is caught by the next one.
+# Every minute, under the reservation-cleanup lease. Releases are conditional
+# (status and quantity), so overlap or retries never return stock twice; a
+# missed minute is caught by the next one.
 resource "aws_scheduler_schedule" "release_holds" {
   name                = "blanketrun-release-expired-holds"
   description         = "Return expired 15-minute holds to stock"

@@ -7,9 +7,16 @@ resource "aws_iam_openid_connect_provider" "github" {
 data "aws_iam_policy_document" "gha_trust" {
   for_each = {
     # Pull requests may only plan.
-    plan = "repo:${var.github_repo}:pull_request"
-    # Only the main branch may apply and deploy.
-    apply = "repo:${var.github_repo}:ref:refs/heads/main"
+    plan = ["repo:${var.github_repo}:pull_request"]
+    # Only the main branch may apply. With var.ci_apply_environment set, the
+    # GitHub Environment (with required reviewers) is accepted too; once the
+    # workflow uses it, drop the branch subject (docs/infra-backend.md, "CI roles").
+    apply = compact([
+      "repo:${var.github_repo}:ref:refs/heads/main",
+      var.ci_apply_environment == "" ? "" : "repo:${var.github_repo}:environment:${var.ci_apply_environment}",
+    ])
+    # Web deploys from main: Amplify uploads only, nothing else.
+    deploy-web = ["repo:${var.github_repo}:ref:refs/heads/main"]
   }
 
   statement {
@@ -26,7 +33,7 @@ data "aws_iam_policy_document" "gha_trust" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = [each.value]
+      values   = each.value
     }
   }
 }
@@ -71,6 +78,31 @@ resource "aws_iam_role_policy_attachment" "gha_apply_admin" {
 moved {
   from = aws_iam_role_policy_attachment.gha_apply_admin
   to   = aws_iam_role_policy_attachment.gha_apply_admin[0]
+}
+
+# deploy-web.yml: upload a build to the existing Amplify app and watch the job.
+data "aws_iam_policy_document" "gha_deploy_web" {
+  statement {
+    sid       = "FindApp"
+    actions   = ["amplify:ListApps"]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["ap-south-1"]
+    }
+  }
+  statement {
+    sid       = "DeployMainBranch"
+    actions   = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob"]
+    resources = ["${aws_amplify_app.web.arn}/branches/main", "${aws_amplify_app.web.arn}/branches/main/jobs/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "gha_deploy_web" {
+  name   = "amplify-deploy"
+  role   = aws_iam_role.gha["deploy-web"].id
+  policy = data.aws_iam_policy_document.gha_deploy_web.json
 }
 
 # Refreshing state needs to read everything in it.
@@ -174,6 +206,62 @@ data "aws_iam_policy_document" "gha_apply_scoped" {
       test     = "StringEquals"
       variable = "aws:RequestedRegion"
       values   = ["ap-south-1"]
+    }
+  }
+
+  # realtime.tf: the live-update dead-letter queue and the stream mapping.
+  statement {
+    sid       = "Queues"
+    actions   = ["sqs:*"]
+    resources = ["arn:aws:sqs:ap-south-1:${local.account_id}:blanketrun-*"]
+  }
+
+  # Event source mappings have generated ids, so they cannot be scoped by name.
+  statement {
+    sid = "StreamMappings"
+    actions = [
+      "lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping",
+      "lambda:DeleteEventSourceMapping", "lambda:ListEventSourceMappings",
+    ]
+    resources = ["*"]
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestedRegion"
+      values   = ["ap-south-1"]
+    }
+  }
+
+  # alarms.tf
+  statement {
+    sid       = "AlertsTopic"
+    actions   = ["sns:*"]
+    resources = ["arn:aws:sns:ap-south-1:${local.account_id}:blanketrun-*"]
+  }
+
+  statement {
+    sid = "Alarms"
+    actions = [
+      "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms",
+      "cloudwatch:TagResource", "cloudwatch:UntagResource", "cloudwatch:ListTagsForResource",
+    ]
+    resources = ["arn:aws:cloudwatch:ap-south-1:${local.account_id}:alarm:blanketrun-*"]
+  }
+
+  # The apply role manages blanketrun-* roles, including its own. It may never
+  # hand any of them AWS's broad managed policies (a path back to admin).
+  statement {
+    sid       = "NoBroadManagedPolicies"
+    effect    = "Deny"
+    actions   = ["iam:AttachRolePolicy"]
+    resources = ["*"]
+    condition {
+      test     = "ArnLike"
+      variable = "iam:PolicyARN"
+      values = [
+        "arn:aws:iam::aws:policy/AdministratorAccess",
+        "arn:aws:iam::aws:policy/IAMFullAccess",
+        "arn:aws:iam::aws:policy/PowerUserAccess",
+      ]
     }
   }
 

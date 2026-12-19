@@ -24,6 +24,14 @@ import { randomUUID } from "node:crypto";
 import { AuthError, type IdentityProvider } from "../auth/cognito";
 import { publicUser } from "../auth/routes";
 import {
+  VEHICLE_STATUSES,
+  createVehicle,
+  getVehicle,
+  listVehicles,
+  setVehicleStatus,
+  type VehicleStatus,
+} from "../fleet/vehicles";
+import {
   centreStock,
   getCentre,
   isDonationItem,
@@ -33,21 +41,23 @@ import {
   createCentre,
   recordDonation,
 } from "../inventory/intake";
+import { assignmentsOf, displayName, listVolunteers } from "../people/volunteers";
 import {
   activeAllocations,
   claim,
   collect,
   deliver,
   getReservation,
-  pinHash,
   reduceHeldReservation,
   release,
   reservationsForVolunteer,
 } from "../reservations/dynamo-reservations";
+import { hashPin } from "../security/pin";
 import { loadPolicy, savePolicy } from "../store/policy";
 import { listAudit, listMovements, writeAudit } from "../store/records";
-import { keys, type NeedRepo, type ShelterRepo } from "../store/types";
+import { keys, type NeedRepo, type ShelterProfile, type ShelterRepo } from "../store/types";
 import { GROUP_FOR_ROLE, isRole, type Caller } from "./auth";
+import { decodeCursor, encodeCursor, pageLimit } from "./paging";
 import { can } from "./permissions";
 
 import type { ForecastStore } from "../forecast/open-meteo";
@@ -64,6 +74,8 @@ export interface HttpDeps {
   requests: RequestRepo;
   idp: IdentityProvider;
   nowMs: () => number;
+  /** AppSync Events endpoints the browser subscribes to; null when not configured. */
+  realtime?: { httpHost: string; realtimeHost: string } | null;
 }
 
 export interface HttpResult {
@@ -118,6 +130,43 @@ async function recalculate(deps: HttpDeps, shelterId: string) {
   return null;
 }
 
+/**
+ * A shelter as the API returns it, with tonight's demand when the hourly run
+ * has produced one. `capacity` and `district` are null when never recorded:
+ * nothing is invented.
+ */
+async function shelterView(deps: HttpDeps, s: ShelterProfile) {
+  const need = s.forecast?.periodKey ? await deps.needs.get(s.shelterId, s.forecast.periodKey) : null;
+  return {
+    ...s,
+    demand: need
+      ? {
+          periodKey: need.periodKey,
+          revision: need.revision,
+          urgency: need.urgency,
+          bandLabel: need.bandLabel,
+          items: Object.fromEntries(
+            SUPPLY_ITEMS.map((item) => {
+              const it = need.items[item];
+              const out = outstandingForItem(it);
+              return [
+                item,
+                {
+                  required: it.required,
+                  suggested: it.suggested,
+                  approved: it.approved,
+                  status: it.status,
+                  outstandingApproved: out.approved,
+                  pendingReview: out.pending,
+                },
+              ];
+            }),
+          ),
+        }
+      : null,
+  };
+}
+
 /** Global demand against supply, from the same domain function the web app uses. */
 async function summary(deps: HttpDeps) {
   const shelters = await deps.shelters.list();
@@ -165,6 +214,7 @@ export async function route(
   method: string,
   path: string,
   body: Record<string, unknown>,
+  query: Record<string, string | undefined> = {},
 ): Promise<HttpResult> {
   const parts = path.replace(/^\/+|\/+$/g, "").split("/");
   if (parts[0] !== "v1") return fail(404, "Not found");
@@ -182,7 +232,43 @@ export async function route(
 
   // ---------------------------------------------------------------- shelters
   if (method === "GET" && a === "shelters" && !b) {
-    return ok({ shelters: await deps.shelters.list() });
+    const shelters = await deps.shelters.list();
+    return ok({ shelters: await Promise.all(shelters.map((s) => shelterView(deps, s))) });
+  }
+
+  // PUT /v1/shelters/{id}/profile  { capacity?: number|null, district?, active?, expectedVersion }
+  if (method === "PUT" && a === "shelters" && isId(b) && c === "profile" && !d) {
+    if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("update this shelter");
+    if (!isInt(body.expectedVersion, 0, Number.MAX_SAFE_INTEGER)) return fail(400, "expectedVersion is required.");
+    const patch: { capacity?: number | null; district?: string; active?: boolean } = {};
+    if (body.capacity !== undefined) {
+      if (body.capacity !== null && !isInt(body.capacity, 1, 5000)) {
+        return fail(400, "capacity must be a whole number from 1 to 5000, or null if unknown.");
+      }
+      patch.capacity = body.capacity;
+    }
+    if (body.district !== undefined) {
+      if (typeof body.district !== "string" || body.district.trim().length > 80) return fail(400, "Invalid district.");
+      patch.district = body.district.trim();
+    }
+    if (body.active !== undefined) {
+      if (typeof body.active !== "boolean") return fail(400, "active must be true or false.");
+      patch.active = body.active;
+    }
+    if (Object.keys(patch).length === 0) return fail(400, "Nothing to change.");
+    if (!(await deps.shelters.updateProfile(b, patch, body.expectedVersion, iso(now)))) {
+      return fail(409, "The shelter was updated by someone else, or does not exist. Reload and try again.");
+    }
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "shelter.profile",
+      target: `SHELTER#${b}`,
+      ref: randomUUID(),
+      nowMs: now,
+      detail: { ...patch },
+    });
+    const updated = await deps.shelters.get(b);
+    return ok({ shelter: updated ? await shelterView(deps, updated) : null });
   }
 
   // POST /v1/shelters  (admin registers a shelter)
@@ -197,6 +283,9 @@ export async function route(
       return fail(400, "A valid latitude and longitude are required: demand is calculated from them.");
     }
     if (!isInt(body.occupancy, 0, 5000)) return fail(400, "occupancy must be a whole number.");
+    if (body.capacity !== undefined && body.capacity !== null && !isInt(body.capacity, 1, 5000)) {
+      return fail(400, "capacity must be a whole number from 1 to 5000, or left out if unknown.");
+    }
     const created = await deps.shelters.create(
       {
         shelterId: body.shelterId,
@@ -205,6 +294,7 @@ export async function route(
         latitude: lat,
         longitude: lng,
         occupancy: body.occupancy,
+        capacity: isInt(body.capacity, 1, 5000) ? body.capacity : null,
       },
       iso(now),
     );
@@ -255,7 +345,7 @@ export async function route(
   if (method === "PUT" && a === "shelters" && isId(b) && c === "pin" && !d) {
     if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("set this shelter's handover PIN");
     if (typeof body.pin !== "string" || !/^\d{4,8}$/.test(body.pin)) return fail(400, "Use a 4–8 digit PIN.");
-    if (!(await deps.shelters.setPinHash(b, pinHash(b, body.pin)))) return fail(404, "Unknown shelter.");
+    if (!(await deps.shelters.setPinHash(b, await hashPin(body.pin)))) return fail(404, "Unknown shelter.");
     await writeAudit(deps.doc, deps.table, {
       actor: caller.sub,
       action: "shelter.pin_set",
@@ -533,9 +623,125 @@ export async function route(
       const result = await deliver(deps.doc, deps.table, r, body.pin, now, caller.sub);
       if (result === "ok") return ok({ status: "DELIVERED" });
       if (result === "pin-mismatch") return fail(403, "The shelter PIN does not match.");
+      if (result === "pin-locked") return fail(429, "Too many wrong PINs. Try again in 15 minutes.");
       if (result === "no-pin-set") return fail(409, "This shelter has not set a handover PIN.");
       return fail(409, "This reservation is not out for delivery.");
     }
+  }
+
+  // ---------------------------------------------------------------- volunteers and vans
+
+  // GET /v1/volunteers?limit=&cursor=
+  // Volunteers see only themselves. Managers and viewers see approved volunteers
+  // (ACTIVE, INVITED); admins also see SUSPENDED ones. Never emails or full names.
+  if (method === "GET" && a === "volunteers" && !b) {
+    const limit = pageLimit(query.limit);
+    const cursor = decodeCursor(query.cursor, { gsi1pk: "USERS" });
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    if (caller.role === "VOLUNTEER") {
+      const me = await deps.users.get(caller.sub);
+      const mine = await reservationsForVolunteer(deps.doc, deps.table, caller.sub);
+      return ok({
+        volunteers: me
+          ? [
+              {
+                volunteerId: me.sub,
+                displayName: displayName(me.name),
+                status: me.status,
+                activeAssignments: assignmentsOf(mine),
+              },
+            ]
+          : [],
+        nextCursor: null,
+      });
+    }
+    const statuses = new Set<"ACTIVE" | "INVITED" | "SUSPENDED">(
+      caller.role === "PLATFORM_ADMIN" ? ["ACTIVE", "INVITED", "SUSPENDED"] : ["ACTIVE", "INVITED"],
+    );
+    const page = await listVolunteers(deps.doc, deps.table, { limit, startKey: cursor, statuses });
+    return ok({ volunteers: page.volunteers, nextCursor: encodeCursor(page.next) });
+  }
+
+  // GET /v1/vehicles?limit=&cursor=
+  if (method === "GET" && a === "vehicles" && !b) {
+    const limit = pageLimit(query.limit);
+    const cursor = decodeCursor(query.cursor, { gsi1pk: "VEHICLES" });
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    const page = await listVehicles(deps.doc, deps.table, { limit, startKey: cursor });
+    return ok({ vehicles: page.vehicles, nextCursor: encodeCursor(page.next), tracking: "none" });
+  }
+
+  // POST /v1/vehicles  { vehicleId, label, capacitySlots, homeCentreId? }  (admin registers a van)
+  if (method === "POST" && a === "vehicles" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("register vans");
+    if (!isId(body.vehicleId) || typeof body.label !== "string" || !body.label.trim() || body.label.length > 80) {
+      return fail(400, "vehicleId and label are required.");
+    }
+    if (!isInt(body.capacitySlots, 1, 10_000)) return fail(400, "capacitySlots must be a whole number from 1.");
+    if (body.homeCentreId !== undefined && !isId(body.homeCentreId)) return fail(400, "Invalid homeCentreId.");
+    if (isId(body.homeCentreId) && !(await getCentre(deps.doc, deps.table, body.homeCentreId))) {
+      return fail(400, "Unknown collection centre.");
+    }
+    const created = await createVehicle(
+      deps.doc,
+      deps.table,
+      {
+        vehicleId: body.vehicleId,
+        label: body.label.trim(),
+        capacitySlots: body.capacitySlots,
+        homeCentreId: isId(body.homeCentreId) ? body.homeCentreId : null,
+      },
+      iso(now),
+    );
+    if (created === "exists") return fail(409, "A van with that id already exists.");
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "vehicle.register",
+      target: `VEHICLE#${body.vehicleId}`,
+      ref: randomUUID(),
+      nowMs: now,
+    });
+    return ok({ vehicleId: body.vehicleId }, 201);
+  }
+
+  // PATCH /v1/vehicles/{id}  { status: AVAILABLE|OUT_OF_SERVICE, expectedVersion }
+  // Admins, or managers of the van's home centre. Holds already on the van are unaffected.
+  if (method === "PATCH" && a === "vehicles" && isId(b) && !c) {
+    const vehicle = await getVehicle(deps.doc, deps.table, b);
+    if (!vehicle) return fail(404, "Unknown van.");
+    const allowed =
+      can(caller, "admin") ||
+      (vehicle.homeCentreId !== null && can(caller, "centre.manage", { centreId: vehicle.homeCentreId }));
+    if (!allowed) return FORBIDDEN("change this van");
+    if (!VEHICLE_STATUSES.includes(body.status as VehicleStatus)) {
+      return fail(400, "status must be AVAILABLE or OUT_OF_SERVICE.");
+    }
+    if (!isInt(body.expectedVersion, 0, Number.MAX_SAFE_INTEGER)) return fail(400, "expectedVersion is required.");
+    const done = await setVehicleStatus(
+      deps.doc,
+      deps.table,
+      b,
+      body.status as VehicleStatus,
+      body.expectedVersion,
+      iso(now),
+    );
+    if (!done) return fail(409, "The van was updated by someone else. Reload and try again.");
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "vehicle.status",
+      target: `VEHICLE#${b}`,
+      ref: randomUUID(),
+      nowMs: now,
+      detail: { status: body.status },
+    });
+    return ok({ vehicle: await getVehicle(deps.doc, deps.table, b) });
+  }
+
+  // GET /v1/config/realtime: where the browser subscribes for live updates.
+  if (method === "GET" && a === "config" && b === "realtime" && !c) {
+    return deps.realtime
+      ? ok({ ...deps.realtime, channel: "/village/*" })
+      : fail(404, "Live updates are not configured.");
   }
 
   // ---------------------------------------------------------------- administration

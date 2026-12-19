@@ -21,6 +21,10 @@ const deps: HttpDeps = {
   requests: dynamoRequestRepo(doc, config.tableName),
   idp: cognitoProvider(cognito),
   nowMs: () => Date.now(),
+  realtime:
+    process.env.EVENTS_HTTP_HOST && process.env.EVENTS_REALTIME_HOST
+      ? { httpHost: process.env.EVENTS_HTTP_HOST, realtimeHost: process.env.EVENTS_REALTIME_HOST }
+      : null,
 };
 
 const json = (status: number, body: unknown): APIGatewayProxyResultV2 => ({
@@ -51,7 +55,14 @@ export async function handler(event: APIGatewayProxyEventV2WithJWTAuthorizer): P
   try {
     const who = await resolveCaller(deps.users, claimsFrom(event));
     if (!who.ok) return json(who.status, { error: who.error });
-    const result = await route(deps, who.caller, event.requestContext.http.method, event.rawPath, body);
+    const result = await route(
+      deps,
+      who.caller,
+      event.requestContext.http.method,
+      event.rawPath,
+      body,
+      event.queryStringParameters ?? {},
+    );
     return json(result.status, result.body);
   } catch (err) {
     // Never return internal errors or stack traces to the client.

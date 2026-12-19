@@ -9,10 +9,15 @@
  *   - each call yields to the event loop first, so concurrent callers really
  *     interleave between calls (never inside one), as with the real service.
  *
- * Expression grammar supported: conditions are `AND`-joined clauses of
- * attribute_exists(p), attribute_not_exists(p), begins_with(p, :v) and
- * `operand OP operand` (=, <>, <, <=, >, >=); updates are SET (a = b, a = b + c,
- * a = b - c, if_not_exists(p, :v)), ADD and REMOVE clauses.
+ * Expression grammar supported: conditions are `OR` / `AND` combinations
+ * (with parentheses) of attribute_exists(p), attribute_not_exists(p),
+ * begins_with(p, :v) and `operand OP operand` (=, <>, <, <=, >, >=); updates are
+ * SET (a = b, a = b + c, a = b - c, if_not_exists(p, :v)), ADD and REMOVE
+ * clauses. Update supports ReturnValues ALL_NEW; Query supports Limit with
+ * LastEvaluatedKey / ExclusiveStartKey paging.
+ *
+ * Failure injection: `failNext(kind, error)` makes the next command of that
+ * kind throw, to test partial failures and lost leases.
  */
 
 import type { Doc } from "../src/store/dynamo";
@@ -33,6 +38,8 @@ interface Input {
   ExpressionAttributeNames?: Names;
   ExpressionAttributeValues?: Values;
   Limit?: number;
+  ReturnValues?: string;
+  ConsistentRead?: boolean;
   ScanIndexForward?: boolean;
   ExclusiveStartKey?: Item;
   TransactItems?: { Put?: Input; Update?: Input; Delete?: Input; ConditionCheck?: Input }[];
@@ -107,9 +114,29 @@ function compare(a: unknown, op: string, b: unknown): boolean {
   throw new Error(`Unsupported operator ${op}`);
 }
 
-export function evalCondition(expr: string | undefined, item: Item | undefined, names: Names, values: Values) {
+/** Strips one pair of parentheses that wraps the whole expression. */
+function unwrap(expr: string): string {
+  const t = expr.trim();
+  if (!t.startsWith("(") || !t.endsWith(")")) return t;
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "(") depth++;
+    if (t[i] === ")") depth--;
+    if (depth === 0 && i < t.length - 1) return t; // the first group closes early: not one wrapper
+  }
+  return unwrap(t.slice(1, -1));
+}
+
+export function evalCondition(expr: string | undefined, item: Item | undefined, names: Names, values: Values): boolean {
   if (!expr) return true;
-  for (const clause of splitTop(expr, " AND ")) {
+  const ors = splitTop(unwrap(expr), " OR ");
+  if (ors.length > 1) return ors.some((part) => evalCondition(part, item, names, values));
+  for (const raw of splitTop(unwrap(expr), " AND ")) {
+    const clause = unwrap(raw);
+    if (clause.includes(" OR ") || clause !== raw.trim()) {
+      if (!evalCondition(clause, item, names, values)) return false;
+      continue;
+    }
     let m = /^attribute_exists\(\s*([#\w]+)\s*\)$/.exec(clause);
     if (m) {
       if (item?.[name(m[1]!, names)] === undefined) return false;
@@ -170,6 +197,12 @@ export class FakeDynamo {
   readonly items = new Map<string, Item>();
   /** Every command, in order, for assertions. */
   readonly log: string[] = [];
+  private failures: { kind: string; error: Error }[] = [];
+
+  /** The next command of `kind` (Get, Put, Update, Delete, TransactWrite, Query) throws `error`. */
+  failNext(kind: string, error: Error = new FakeError("InternalServerError", "Injected failure")) {
+    this.failures.push({ kind, error });
+  }
 
   get(pk: string, sk: string) {
     return this.items.get(keyOf({ pk, sk }));
@@ -185,6 +218,11 @@ export class FakeDynamo {
     const kind = command.constructor.name.replace(/Command$/, "");
     const input = command.input;
     this.log.push(kind);
+    const injected = this.failures.findIndex((f) => f.kind === kind);
+    if (injected >= 0) {
+      const [f] = this.failures.splice(injected, 1);
+      throw f!.error;
+    }
     switch (kind) {
       case "Get": {
         const it = this.items.get(keyOf(input.Key!));
@@ -197,6 +235,9 @@ export class FakeDynamo {
           throw new FakeError("ConditionalCheckFailedException", "The conditional request failed");
         }
         this.apply({ [kind]: input });
+        if (kind === "Update" && input.ReturnValues === "ALL_NEW") {
+          return { Attributes: clone(this.items.get(keyOf(input.Key!))) };
+        }
         return {};
       }
       case "TransactWrite": {
@@ -267,8 +308,17 @@ export class FakeDynamo {
       )
       .toSorted((a, b) => String(a[skAttr]).localeCompare(String(b[skAttr])));
     if (input.ScanIndexForward === false) rows.reverse();
-    const limited = input.Limit ? rows.slice(0, input.Limit) : rows;
-    return { Items: limited.map(clone) };
+    let start = 0;
+    if (input.ExclusiveStartKey) {
+      const after = keyOf(input.ExclusiveStartKey);
+      start = rows.findIndex((r) => keyOf(r) === after) + 1;
+    }
+    const page = input.Limit ? rows.slice(start, start + input.Limit) : rows.slice(start);
+    const last = page.at(-1);
+    const more = input.Limit !== undefined && start + page.length < rows.length;
+    const lastKey =
+      more && last ? { pk: last.pk, sk: last.sk, [pkAttr]: last[pkAttr], [skAttr]: last[skAttr] } : undefined;
+    return { Items: page.map(clone), LastEvaluatedKey: lastKey };
   }
 }
 

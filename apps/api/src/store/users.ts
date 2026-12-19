@@ -106,15 +106,21 @@ export function dynamoUserRepo(doc: Doc, table: string): UserRepo {
       };
     },
     async list() {
-      const res = await doc.send(
-        new QueryCommand({
-          TableName: table,
-          IndexName: "gsi1",
-          KeyConditionExpression: "gsi1pk = :pk",
-          ExpressionAttributeValues: { ":pk": "USERS" },
-        }),
-      );
-      const subs = (res.Items ?? []).map((i) => String(i.sub));
+      const subs: string[] = [];
+      let startKey: Record<string, unknown> | undefined;
+      do {
+        const page = await doc.send(
+          new QueryCommand({
+            TableName: table,
+            IndexName: "gsi1",
+            KeyConditionExpression: "gsi1pk = :pk",
+            ExpressionAttributeValues: { ":pk": "USERS" },
+            ExclusiveStartKey: startKey,
+          }),
+        );
+        subs.push(...(page.Items ?? []).map((i) => String(i.sub)));
+        startKey = page.LastEvaluatedKey;
+      } while (startKey);
       const users = await Promise.all(subs.map((s) => this.get(s)));
       return users.filter((u): u is UserRecord => !!u);
     },
