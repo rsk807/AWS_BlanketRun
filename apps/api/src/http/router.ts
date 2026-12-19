@@ -1,0 +1,697 @@
+import { PutCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  SUPPLY_ITEMS,
+  INVENTORY_ITEM_FOR_SUPPLY,
+  NeedDecisionError,
+  computeSupplyGap,
+  decideNeed,
+  forecastCacheKey,
+  haversineKm,
+  isValidLatLng,
+  outstandingForItem,
+  planDemandChange,
+  runShelterEngine,
+  supplyItemFor,
+  tonightPeriod,
+  validatePolicy,
+  type DemandPolicy,
+  type NeedDecision,
+  type NeedRecord,
+  type SupplyItem,
+} from "@blanketrun/domain";
+import { randomUUID } from "node:crypto";
+
+import { AuthError, type IdentityProvider } from "../auth/cognito";
+import { publicUser } from "../auth/routes";
+import {
+  centreStock,
+  getCentre,
+  isDonationItem,
+  listCentres,
+  listIntake,
+  processIntake,
+  putCentre,
+  recordDonation,
+} from "../inventory/intake";
+import {
+  activeAllocations,
+  claim,
+  collect,
+  deliver,
+  getReservation,
+  pinHash,
+  reduceHeldReservation,
+  release,
+  reservationsForVolunteer,
+} from "../reservations/dynamo-reservations";
+import { loadPolicy, savePolicy } from "../store/policy";
+import { listAudit, listMovements, writeAudit } from "../store/records";
+import { keys, type NeedRepo, type ShelterRepo } from "../store/types";
+import { GROUP_FOR_ROLE, isRole, type Caller } from "./auth";
+import { can } from "./permissions";
+
+import type { ForecastStore } from "../forecast/open-meteo";
+import type { Doc } from "../store/dynamo";
+import type { RequestRepo, UserRepo } from "../store/users";
+
+export interface HttpDeps {
+  doc: Doc;
+  table: string;
+  shelters: ShelterRepo;
+  needs: NeedRepo;
+  forecasts: ForecastStore;
+  users: UserRepo;
+  requests: RequestRepo;
+  idp: IdentityProvider;
+  nowMs: () => number;
+}
+
+export interface HttpResult {
+  status: number;
+  body: unknown;
+}
+
+const ok = (body: unknown, status = 200): HttpResult => ({ status, body });
+const fail = (status: number, error: string): HttpResult => ({ status, body: { error } });
+const FORBIDDEN = (what: string) => fail(403, `You don't have permission to ${what}.`);
+
+const isInt = (v: unknown, min = 0, max = 100_000): v is number =>
+  typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+const isId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+const isSupply = (v: unknown): v is SupplyItem => typeof v === "string" && (SUPPLY_ITEMS as string[]).includes(v);
+const isPeriod = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const isEmail = (v: unknown): v is string =>
+  typeof v === "string" && /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/.test(v);
+const idList = (v: unknown): string[] | null =>
+  v === undefined ? [] : Array.isArray(v) && v.length <= 20 && v.every(isId) ? [...new Set(v)] : null;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** Recalculates one shelter from its stored forecast (no external call on a user request). */
+async function recalculate(deps: HttpDeps, shelterId: string) {
+  const profile = await deps.shelters.get(shelterId);
+  if (!profile || profile.latitude === null || profile.longitude === null) return null;
+  const snapshot = await deps.forecasts.get(forecastCacheKey(profile.latitude, profile.longitude));
+  if (!snapshot) return null;
+  const policy = await loadPolicy(deps.doc, deps.table);
+  const now = deps.nowMs();
+  const night = tonightPeriod(snapshot, now, policy);
+  if (!night) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const previous = await deps.needs.get(shelterId, night.periodKey);
+    const result = runShelterEngine({
+      shelterId,
+      occupancy: profile.occupancy,
+      existing: profile.stock,
+      inbound: profile.inbound,
+      snapshot,
+      previous,
+      nowMs: now,
+      policy,
+    });
+    if (result.kind === "skipped" || result.kind === "unchanged") return result;
+    const written =
+      result.kind === "created"
+        ? (await deps.needs.create(result.record)) === "ok"
+        : (await deps.needs.replace(result.record, previous!.revision)) === "ok";
+    if (written) return result;
+  }
+  return null;
+}
+
+/** Global demand against supply, from the same domain function the web app uses. */
+async function summary(deps: HttpDeps) {
+  const shelters = await deps.shelters.list();
+  const needs = (
+    await Promise.all(
+      shelters.map(async (s) => (s.forecast?.periodKey ? deps.needs.get(s.shelterId, s.forecast.periodKey) : null)),
+    )
+  ).filter((n): n is NeedRecord => !!n);
+  const centres = await listCentres(deps.doc, deps.table);
+  const stock = await Promise.all(
+    centres.map(async (c) => {
+      const lines = await centreStock(deps.doc, deps.table, c.centreId);
+      const pick = (item: SupplyItem, k: "available" | "held") =>
+        lines.find((l) => l.item === INVENTORY_ITEM_FOR_SUPPLY[item])?.[k] ?? 0;
+      return {
+        centreId: c.centreId,
+        available: { BLANKET: pick("BLANKET", "available"), JACKET: pick("JACKET", "available") },
+        held: { BLANKET: pick("BLANKET", "held"), JACKET: pick("JACKET", "held") },
+      };
+    }),
+  );
+  const inbound = shelters.flatMap((s) =>
+    SUPPLY_ITEMS.map((item) => ({ shelterId: s.shelterId, item, quantity: s.inbound[item] })),
+  );
+  const critical = needs.filter((n) => n.urgency === "CRITICAL").map((n) => n.shelterId);
+  return {
+    gap: computeSupplyGap(needs, stock, inbound),
+    shelters: shelters.length,
+    sheltersWithForecast: needs.length,
+    centres: centres.filter((c) => c.active).length,
+    criticalShelters: critical,
+    forecastTimes: shelters.map((s) => ({ shelterId: s.shelterId, retrievedAt: s.forecast?.retrievedAt ?? null })),
+  };
+}
+
+/**
+ * Routes for the data API. API Gateway's JWT authorizer has verified the
+ * token; `caller` comes from the DynamoDB user record (see auth.ts). Every
+ * route checks the permission matrix before touching data, with resource ids
+ * taken from the path or the stored record, never from the caller's claims.
+ */
+export async function route(
+  deps: HttpDeps,
+  caller: Caller,
+  method: string,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<HttpResult> {
+  const parts = path.replace(/^\/+|\/+$/g, "").split("/");
+  if (parts[0] !== "v1") return fail(404, "Not found");
+  const [, a, b, c, d, e] = parts;
+  const now = deps.nowMs();
+
+  // ---------------------------------------------------------------- me / summary
+  if (method === "GET" && a === "me" && !b) {
+    const user = await deps.users.get(caller.sub);
+    return user ? ok({ user: publicUser(user) }) : fail(404, "No profile.");
+  }
+  if (method === "GET" && a === "summary" && !b) {
+    return ok(await summary(deps));
+  }
+
+  // ---------------------------------------------------------------- shelters
+  if (method === "GET" && a === "shelters" && !b) {
+    return ok({ shelters: await deps.shelters.list() });
+  }
+
+  // POST /v1/shelters  (admin registers a shelter)
+  if (method === "POST" && a === "shelters" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("register shelters");
+    const lat = body.latitude;
+    const lng = body.longitude;
+    if (!isId(body.shelterId) || typeof body.name !== "string" || !body.name.trim() || body.name.length > 120) {
+      return fail(400, "shelterId and name are required.");
+    }
+    if (typeof lat !== "number" || typeof lng !== "number" || !isValidLatLng({ lat, lng })) {
+      return fail(400, "A valid latitude and longitude are required: demand is calculated from them.");
+    }
+    if (!isInt(body.occupancy, 0, 5000)) return fail(400, "occupancy must be a whole number.");
+    const created = await deps.shelters.create(
+      {
+        shelterId: body.shelterId,
+        name: body.name.trim(),
+        district: typeof body.district === "string" ? body.district.slice(0, 80) : "",
+        latitude: lat,
+        longitude: lng,
+        occupancy: body.occupancy,
+      },
+      iso(now),
+    );
+    if (created === "exists") return fail(409, "A shelter with that id already exists.");
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "shelter.register",
+      target: `SHELTER#${body.shelterId}`,
+      ref: randomUUID(),
+      nowMs: now,
+    });
+    return ok({ shelterId: body.shelterId }, 201);
+  }
+
+  // GET /v1/shelters/{id}/needs/{period}
+  if (method === "GET" && a === "shelters" && isId(b) && c === "needs" && isPeriod(d) && !e) {
+    const record = await deps.needs.get(b, d);
+    return record ? ok({ need: record }) : fail(404, "No suggestion for that night yet.");
+  }
+
+  // PUT /v1/shelters/{id}/counts  { occupancy, stock: { BLANKET, JACKET }, expectedVersion }
+  if (method === "PUT" && a === "shelters" && isId(b) && c === "counts" && !d) {
+    if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("update this shelter");
+    const stock = body.stock as Record<string, unknown> | undefined;
+    if (!isInt(body.occupancy, 0, 5000) || !stock || !isInt(stock.BLANKET) || !isInt(stock.JACKET)) {
+      return fail(400, "occupancy and stock.BLANKET / stock.JACKET must be whole numbers.");
+    }
+    if (!isInt(body.expectedVersion, 0, Number.MAX_SAFE_INTEGER)) return fail(400, "expectedVersion is required.");
+    const updated = await deps.shelters.updateCounts(
+      b,
+      { occupancy: body.occupancy, stock: { BLANKET: stock.BLANKET, JACKET: stock.JACKET } },
+      body.expectedVersion,
+      iso(now),
+    );
+    if (!updated) return fail(409, "The shelter was updated by someone else. Reload and try again.");
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "shelter.counts",
+      target: `SHELTER#${b}`,
+      ref: randomUUID(),
+      nowMs: now,
+      detail: { occupancy: body.occupancy, blankets: stock.BLANKET, jackets: stock.JACKET },
+    });
+    return ok({ recalculation: await recalculate(deps, b) });
+  }
+
+  // PUT /v1/shelters/{id}/pin  { pin }  (the code volunteers enter at handover)
+  if (method === "PUT" && a === "shelters" && isId(b) && c === "pin" && !d) {
+    if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("set this shelter's handover PIN");
+    if (typeof body.pin !== "string" || !/^\d{4,8}$/.test(body.pin)) return fail(400, "Use a 4–8 digit PIN.");
+    if (!(await deps.shelters.setPinHash(b, pinHash(b, body.pin)))) return fail(404, "Unknown shelter.");
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "shelter.pin_set",
+      target: `SHELTER#${b}`,
+      ref: randomUUID(),
+      nowMs: now,
+    });
+    return ok({ ok: true });
+  }
+
+  // POST /v1/shelters/{id}/needs/{period}/decision  { item, kind, quantity?, note?, expectedRevision }
+  if (method === "POST" && a === "shelters" && isId(b) && c === "needs" && isPeriod(d) && e === "decision") {
+    if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("decide this shelter's demand");
+    if (!isSupply(body.item)) return fail(400, "item must be BLANKET or JACKET.");
+    if (!isInt(body.expectedRevision, 1, Number.MAX_SAFE_INTEGER)) return fail(400, "expectedRevision is required.");
+    const kind = body.kind;
+    const note = typeof body.note === "string" ? body.note.slice(0, 280) : undefined;
+    let decision: NeedDecision;
+    if (kind === "accept") decision = { kind };
+    else if (kind === "reject") decision = { kind, note };
+    else if (kind === "edit" && isInt(body.quantity)) decision = { kind, quantity: body.quantity, note };
+    else return fail(400, "kind must be accept, reject, or edit with a quantity.");
+
+    const record = await deps.needs.get(b, d);
+    if (!record) return fail(404, "No suggestion for that night.");
+    if (record.revision !== body.expectedRevision) {
+      return fail(409, "The suggestion changed since you loaded it. Review the new numbers.");
+    }
+    try {
+      const next = decideNeed(record, body.item, decision, caller.sub, iso(now));
+      if ((await deps.needs.replace(next, record.revision)) !== "ok") {
+        return fail(409, "The suggestion changed since you loaded it. Review the new numbers.");
+      }
+      await writeAudit(deps.doc, deps.table, {
+        actor: caller.sub,
+        action: `need.${kind}`,
+        target: `SHELTER#${b}`,
+        ref: `${d}-${body.item}-${next.revision}`,
+        nowMs: now,
+        detail: { item: body.item, quantity: typeof body.quantity === "number" ? body.quantity : null },
+      });
+      return ok({ need: next });
+    } catch (err) {
+      if (err instanceof NeedDecisionError) return fail(400, err.message);
+      throw err;
+    }
+  }
+
+  // POST /v1/shelters/{id}/needs/{period}/change-plan  { item, newApproved }
+  // Read-only: proposes what to do with stock already allocated to the shelter.
+  if (method === "POST" && a === "shelters" && isId(b) && c === "needs" && isPeriod(d) && e === "change-plan") {
+    if (!can(caller, "shelter.manage", { shelterId: b })) return FORBIDDEN("plan changes for this shelter");
+    if (!isSupply(body.item) || !isInt(body.newApproved)) return fail(400, "item and newApproved are required.");
+    const record = await deps.needs.get(b, d);
+    if (!record) return fail(404, "No suggestion for that night.");
+    const item = body.item;
+    const allocations = (await activeAllocations(deps.doc, deps.table, b)).filter(
+      (r) => supplyItemFor(r.item) === item,
+    );
+    const origin = await deps.shelters.get(b);
+    const others = (await deps.shelters.list()).filter((s) => s.shelterId !== b);
+    const candidates = await Promise.all(
+      others.map(async (s) => {
+        const n = await deps.needs.get(s.shelterId, d);
+        const out = n ? outstandingForItem(n.items[item]) : { approved: 0, pending: 0 };
+        const from = { lat: origin?.latitude, lng: origin?.longitude };
+        const to = { lat: s.latitude, lng: s.longitude };
+        return {
+          shelterId: s.shelterId,
+          name: s.name,
+          // Only approved demand is a valid diversion target.
+          uncovered: Math.max(0, out.approved - s.inbound[item]),
+          distanceKm: isValidLatLng(from) && isValidLatLng(to) ? Math.round(haversineKm(from, to) * 10) / 10 : 999,
+        };
+      }),
+    );
+    const delivered = record.items[item].deliveredAgainstApproval;
+    const plan = planDemandChange({
+      shelterId: b,
+      item: allocations[0]?.item ?? item,
+      previousOutstanding: outstandingForItem(record.items[item]).approved,
+      newOutstanding: Math.max(0, body.newApproved - delivered),
+      allocations,
+      candidates,
+    });
+    return ok({ plan, distancesAreStraightLine: true });
+  }
+
+  // POST /v1/route-changes  { shelterId, holdAdjustments, diversions }  (an authorized person confirms a plan)
+  if (method === "POST" && a === "route-changes" && !b) {
+    if (!isId(body.shelterId) || !Array.isArray(body.holdAdjustments)) return fail(400, "Invalid plan.");
+    if (!can(caller, "route.confirm", { shelterId: body.shelterId })) return FORBIDDEN("confirm this route change");
+    const results: { reservationId: string; result: string }[] = [];
+    for (const adj of body.holdAdjustments as { reservationId: unknown; toQuantity: unknown }[]) {
+      if (!isId(adj.reservationId) || !isInt(adj.toQuantity)) return fail(400, "Invalid hold adjustment.");
+      const r = await getReservation(deps.doc, deps.table, adj.reservationId);
+      // Only holds for the shelter this plan is about.
+      if (!r || r.shelterId !== body.shelterId) {
+        results.push({ reservationId: adj.reservationId, result: "missing" });
+        continue;
+      }
+      results.push({
+        reservationId: r.requestId,
+        result: await reduceHeldReservation(deps.doc, deps.table, r, adj.toQuantity, caller.sub, now),
+      });
+    }
+    // Stock already on the road is not re-pointed here: the proposal waits for
+    // the assigned volunteer to acknowledge it before their route changes.
+    const id = `${body.shelterId}-${now}`;
+    await deps.doc.send(
+      new PutCommand({
+        TableName: deps.table,
+        Item: {
+          ...keys.routeChange(id),
+          shelterId: body.shelterId,
+          diversions: Array.isArray(body.diversions) ? body.diversions.slice(0, 20) : [],
+          status: "AWAITING_VOLUNTEER",
+          confirmedBy: caller.sub,
+          confirmedAt: iso(now),
+        },
+        ConditionExpression: "attribute_not_exists(pk)",
+      }),
+    );
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "route_change.confirm",
+      target: `SHELTER#${body.shelterId}`,
+      ref: id,
+      nowMs: now,
+    });
+    return ok({ routeChangeId: id, holdAdjustments: results }, 201);
+  }
+
+  // ---------------------------------------------------------------- centres, donations, intake
+  if (method === "GET" && a === "centres" && !b) {
+    const centres = await listCentres(deps.doc, deps.table);
+    const withStock = await Promise.all(
+      centres.map(async (x) => ({ ...x, stock: await centreStock(deps.doc, deps.table, x.centreId) })),
+    );
+    return ok({ centres: withStock });
+  }
+
+  // POST /v1/centres  (admin registers a centre)
+  if (method === "POST" && a === "centres" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("register collection centres");
+    const lat = body.latitude;
+    const lng = body.longitude;
+    if (!isId(body.centreId) || typeof body.name !== "string" || !body.name.trim() || body.name.length > 120) {
+      return fail(400, "centreId and name are required.");
+    }
+    const hasLocation = typeof lat === "number" && typeof lng === "number" && isValidLatLng({ lat, lng });
+    if ((lat !== undefined || lng !== undefined) && !hasLocation) return fail(400, "Invalid latitude or longitude.");
+    if (await getCentre(deps.doc, deps.table, body.centreId)) return fail(409, "A centre with that id already exists.");
+    await putCentre(deps.doc, deps.table, {
+      centreId: body.centreId,
+      name: body.name.trim(),
+      latitude: hasLocation ? lat : null,
+      longitude: hasLocation ? lng : null,
+      active: true,
+    });
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "centre.register",
+      target: `CENTRE#${body.centreId}`,
+      ref: randomUUID(),
+      nowMs: now,
+    });
+    return ok({ centreId: body.centreId }, 201);
+  }
+
+  if (method === "GET" && a === "centres" && isId(b) && c === "movements" && !d) {
+    return ok({ movements: await listMovements(deps.doc, deps.table, b) });
+  }
+
+  if (method === "GET" && a === "centres" && isId(b) && c === "intake" && !d) {
+    return ok({ intake: await listIntake(deps.doc, deps.table, b) });
+  }
+
+  // POST /v1/centres/{id}/donations  { intakeId, item, quantity, donorRef? }
+  if (method === "POST" && a === "centres" && isId(b) && c === "donations" && !d) {
+    if (!can(caller, "centre.manage", { centreId: b })) return FORBIDDEN("record donations at this centre");
+    if (!isId(body.intakeId)) return fail(400, "intakeId is required (a new id per donation; reuse it to retry).");
+    if (!isDonationItem(body.item)) return fail(400, "item must be THERMAL_BLANKET, WINTER_COAT or SLEEPING_BAG.");
+    const res = await recordDonation(
+      deps.doc,
+      deps.table,
+      {
+        centreId: b,
+        intakeId: body.intakeId,
+        item: body.item,
+        quantity: Number(body.quantity),
+        donorRef: typeof body.donorRef === "string" ? body.donorRef : "",
+        actor: caller.sub,
+      },
+      now,
+    );
+    return { status: res.status, body: res };
+  }
+
+  // POST /v1/centres/{id}/intake/{intakeId}/process  { accepted, rejected, reasons? }
+  if (method === "POST" && a === "centres" && isId(b) && c === "intake" && isId(d) && e === "process") {
+    if (!can(caller, "centre.manage", { centreId: b })) return FORBIDDEN("process intake at this centre");
+    const reasons = Array.isArray(body.reasons) ? body.reasons.filter((x): x is string => typeof x === "string") : [];
+    const res = await processIntake(
+      deps.doc,
+      deps.table,
+      {
+        centreId: b,
+        intakeId: d,
+        accepted: Number(body.accepted),
+        rejected: Number(body.rejected),
+        reasons,
+        actor: caller.sub,
+      },
+      now,
+    );
+    return { status: res.status, body: res };
+  }
+
+  // ---------------------------------------------------------------- reservations and deliveries
+  if (method === "GET" && a === "reservations" && b === "mine" && !c) {
+    return ok({ reservations: await reservationsForVolunteer(deps.doc, deps.table, caller.sub) });
+  }
+
+  // POST /v1/reservations  { requestId, centreId, item, quantity, shelterId, vehicleId? }
+  if (method === "POST" && a === "reservations" && !b) {
+    if (!can(caller, "reservation.claim")) return FORBIDDEN("claim stock");
+    if (!isId(body.requestId) || !isId(body.centreId) || !isId(body.shelterId) || typeof body.item !== "string") {
+      return fail(400, "requestId, centreId, item and shelterId are required.");
+    }
+    if (body.vehicleId !== undefined && !isId(body.vehicleId)) return fail(400, "Invalid vehicleId.");
+    const centre = await getCentre(deps.doc, deps.table, body.centreId);
+    if (!centre?.active) return fail(400, "Unknown or inactive collection centre.");
+    const res = await claim(
+      deps.doc,
+      deps.table,
+      {
+        requestId: body.requestId,
+        centreId: body.centreId,
+        item: body.item,
+        quantity: Number(body.quantity),
+        shelterId: body.shelterId,
+        vehicleId: body.vehicleId,
+        // Always the caller: a volunteer can never claim in someone else's name.
+        volunteerId: caller.sub,
+      },
+      now,
+    );
+    return { status: res.status, body: res };
+  }
+
+  // POST /v1/reservations/{requestId}/{cancel|collect|deliver}
+  if (method === "POST" && a === "reservations" && isId(b) && c && !d) {
+    const r = await getReservation(deps.doc, deps.table, b);
+    if (!r) return fail(404, "Reservation not found.");
+    const mine = r.volunteerId === caller.sub;
+    const centreStaff = can(caller, "reservation.centre", { centreId: r.centreId });
+    if (c === "cancel") {
+      if (!mine && !centreStaff) return FORBIDDEN("cancel this reservation");
+      return (await release(deps.doc, deps.table, r, "CANCELLED", now, caller.sub))
+        ? ok({ status: "CANCELLED" })
+        : fail(409, "This reservation is no longer held.");
+    }
+    if (c === "collect") {
+      if (!mine && !centreStaff) return FORBIDDEN("confirm this pickup");
+      return (await collect(deps.doc, deps.table, r, now, caller.sub)) === "ok"
+        ? ok({ status: "COLLECTED" })
+        : fail(409, "This hold has expired or changed. Claim the stock again.");
+    }
+    if (c === "deliver") {
+      if (!mine && caller.role !== "PLATFORM_ADMIN") return FORBIDDEN("confirm this handover");
+      if (typeof body.pin !== "string" || !/^\d{4,8}$/.test(body.pin)) return fail(400, "A 4–8 digit PIN is required.");
+      const result = await deliver(deps.doc, deps.table, r, body.pin, now, caller.sub);
+      if (result === "ok") return ok({ status: "DELIVERED" });
+      if (result === "pin-mismatch") return fail(403, "The shelter PIN does not match.");
+      if (result === "no-pin-set") return fail(409, "This shelter has not set a handover PIN.");
+      return fail(409, "This reservation is not out for delivery.");
+    }
+  }
+
+  // ---------------------------------------------------------------- administration
+  if (method === "GET" && a === "audit" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("read the audit log");
+    return ok({ day: iso(now).slice(0, 10), events: await listAudit(deps.doc, deps.table, iso(now).slice(0, 10)) });
+  }
+  if (method === "GET" && a === "audit" && isPeriod(b) && !c) {
+    if (!can(caller, "admin")) return FORBIDDEN("read the audit log");
+    return ok({ day: b, events: await listAudit(deps.doc, deps.table, b) });
+  }
+
+  if (method === "GET" && a === "config" && b === "demand-policy" && !c) {
+    return ok({ policy: await loadPolicy(deps.doc, deps.table) });
+  }
+  if (method === "PUT" && a === "config" && b === "demand-policy" && !c) {
+    if (!can(caller, "admin")) return FORBIDDEN("change the demand policy");
+    const policy = body.policy as DemandPolicy | undefined;
+    const problems = policy && typeof policy === "object" ? validatePolicy(policy) : ["policy is required."];
+    if (problems.length) return fail(400, problems.join(" "));
+    await savePolicy(deps.doc, deps.table, policy!, caller.sub, iso(now));
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "config.demand_policy",
+      target: "CONFIG#demand-policy",
+      ref: policy!.version,
+      nowMs: now,
+    });
+    return ok({ policy });
+  }
+
+  if (method === "GET" && a === "users" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("list users");
+    return ok({ users: (await deps.users.list()).map(publicUser) });
+  }
+
+  // POST /v1/users  { email, name, role, shelterIds?, centreIds? }  (invitation)
+  if (method === "POST" && a === "users" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("invite users");
+    const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
+    const shelterIds = idList(body.shelterIds);
+    const centreIds = idList(body.centreIds);
+    if (!isEmail(email) || !name || !isRole(body.role) || !shelterIds || !centreIds) {
+      return fail(400, "email, name, role and valid shelterIds / centreIds are required.");
+    }
+    if (body.role === "SHELTER_MANAGER" && shelterIds.length === 0) return fail(400, "Assign at least one shelter.");
+    if (body.role === "COLLECTION_CENTRE_MANAGER" && centreIds.length === 0)
+      return fail(400, "Assign at least one centre.");
+    for (const id of shelterIds) if (!(await deps.shelters.get(id))) return fail(400, `Unknown shelter ${id}.`);
+    for (const id of centreIds)
+      if (!(await getCentre(deps.doc, deps.table, id))) return fail(400, `Unknown centre ${id}.`);
+    try {
+      const invited = await deps.idp.invite(email, name);
+      await deps.idp.addToGroup(invited.username, GROUP_FOR_ROLE[body.role]);
+      const created = await deps.users.create({
+        sub: invited.sub,
+        email,
+        name,
+        role: body.role,
+        status: "INVITED",
+        shelterIds: body.role === "SHELTER_MANAGER" ? shelterIds : [],
+        centreIds: body.role === "COLLECTION_CENTRE_MANAGER" ? centreIds : [],
+        createdAt: iso(now),
+        invitedBy: caller.sub,
+      });
+      if (created === "exists") return fail(409, "That user already exists.");
+      await writeAudit(deps.doc, deps.table, {
+        actor: caller.sub,
+        action: "user.invite",
+        target: `USER#${invited.sub}`,
+        ref: randomUUID(),
+        nowMs: now,
+        detail: { role: body.role, shelterIds, centreIds },
+      });
+      return ok({ sub: invited.sub, status: "INVITED" }, 201);
+    } catch (err) {
+      if (err instanceof AuthError && err.code === "USER_EXISTS")
+        return fail(409, "That email already has an account.");
+      throw err;
+    }
+  }
+
+  // PATCH /v1/users/{sub}  { status?: ACTIVE|SUSPENDED, shelterIds?, centreIds? }
+  if (method === "PATCH" && a === "users" && isId(b) && !c) {
+    if (!can(caller, "admin")) return FORBIDDEN("change users");
+    if (b === caller.sub && body.status === "SUSPENDED") return fail(400, "You can't suspend yourself.");
+    const user = await deps.users.get(b);
+    if (!user) return fail(404, "Unknown user.");
+    if (body.status !== undefined) {
+      if (body.status !== "ACTIVE" && body.status !== "SUSPENDED")
+        return fail(400, "status must be ACTIVE or SUSPENDED.");
+      await deps.users.setStatus(b, body.status);
+      // Suspension ends every session now: refresh tokens are revoked by Cognito,
+      // and the data API rejects the user on their next request (status check).
+      if (body.status === "SUSPENDED") await deps.idp.globalSignOut(user.email);
+    }
+    if (body.shelterIds !== undefined || body.centreIds !== undefined) {
+      const shelterIds = idList(body.shelterIds ?? user.shelterIds);
+      const centreIds = idList(body.centreIds ?? user.centreIds);
+      if (!shelterIds || !centreIds) return fail(400, "Invalid shelterIds / centreIds.");
+      await deps.users.setScopes(b, shelterIds, centreIds);
+    }
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: "user.update",
+      target: `USER#${b}`,
+      ref: randomUUID(),
+      nowMs: now,
+      detail: { status: typeof body.status === "string" ? body.status : null },
+    });
+    return ok({ user: publicUser((await deps.users.get(b))!) });
+  }
+
+  if (method === "GET" && a === "access-requests" && !b) {
+    if (!can(caller, "admin")) return FORBIDDEN("review access requests");
+    return ok({ requests: await deps.requests.listPending() });
+  }
+
+  // POST /v1/access-requests/{id}/{approve|reject}
+  if (method === "POST" && a === "access-requests" && isId(b) && (c === "approve" || c === "reject") && !d) {
+    if (!can(caller, "admin")) return FORBIDDEN("review access requests");
+    const req = await deps.requests.get(b);
+    if (!req) return fail(404, "Unknown request.");
+    // The conditional decision makes approval happen once, even if two admins click.
+    if (!(await deps.requests.decide(b, c === "approve" ? "APPROVED" : "REJECTED", caller.sub, iso(now)))) {
+      return fail(409, "This request has already been decided.");
+    }
+    await writeAudit(deps.doc, deps.table, {
+      actor: caller.sub,
+      action: `access_request.${c}`,
+      target: `REQUEST#${b}`,
+      ref: b,
+      nowMs: now,
+    });
+    if (c === "reject") return ok({ status: "REJECTED" });
+    try {
+      const invited = await deps.idp.invite(req.email, req.name);
+      await deps.idp.addToGroup(invited.username, GROUP_FOR_ROLE.VOLUNTEER);
+      await deps.users.create({
+        sub: invited.sub,
+        email: req.email,
+        name: req.name,
+        role: "VOLUNTEER",
+        status: "INVITED",
+        shelterIds: [],
+        centreIds: [],
+        createdAt: iso(now),
+        invitedBy: caller.sub,
+      });
+      return ok({ status: "APPROVED", sub: invited.sub }, 201);
+    } catch (err) {
+      if (err instanceof AuthError && err.code === "USER_EXISTS") {
+        return ok({ status: "APPROVED", note: "That email already has an account; no new invitation was sent." });
+      }
+      throw err;
+    }
+  }
+
+  return fail(404, "Not found");
+}

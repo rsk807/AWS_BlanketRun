@@ -1,0 +1,207 @@
+import { describe, expect, test } from "bun:test";
+
+import { COOKIE, parseCookies, routeAuth, type AuthDeps, type AuthRequest } from "../src/auth/routes";
+import { dynamoSessionStore, hashId } from "../src/auth/sessions";
+import { NOW, T, world } from "./helpers";
+
+const ORIGIN = "https://blanket-run.antiroot.tech";
+
+async function setup() {
+  const w = await world();
+  let now = NOW;
+  const deps: AuthDeps = {
+    idp: w.idp,
+    sessions: dynamoSessionStore(w.doc, T),
+    users: w.deps.users,
+    requests: w.deps.requests,
+    doc: w.doc,
+    table: T,
+    allowedOrigins: [ORIGIN],
+    sessionDays: 7,
+    nowMs: () => now,
+  };
+  w.idp.passwords.set("volunteer@example.org", { sub: "volunteer", password: "winter-2026" });
+  w.idp.passwords.set("admin@example.org", { sub: "admin", password: "winter-2026" });
+  const call = (path: string, body: Record<string, unknown> = {}, extra: Partial<AuthRequest> = {}) =>
+    routeAuth(deps, {
+      method: "POST",
+      path,
+      headers: { origin: ORIGIN, "x-br-csrf": "1", "content-type": "application/json", ...extra.headers },
+      cookies: extra.cookies ?? {},
+      body,
+      ...(extra.method ? { method: extra.method } : {}),
+    });
+  return { ...w, deps, call, advance: (ms: number) => (now += ms) };
+}
+
+const cookieValue = (cookies: string[] | undefined) => {
+  const c = cookies?.find((x) => x.startsWith(`${COOKIE}=`));
+  return c ? c.slice(COOKIE.length + 1).split(";")[0]! : null;
+};
+
+describe("request checks", () => {
+  test("a foreign origin, a missing CSRF header, a GET or a form post are refused", async () => {
+    const { call } = await setup();
+    const login = { email: "volunteer@example.org", password: "winter-2026" };
+    expect((await call("/auth/login", login, { headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await call("/auth/login", login, { headers: { "x-br-csrf": undefined } })).status).toBe(403);
+    expect((await call("/auth/login", login, { method: "GET" })).status).toBe(405);
+    expect(
+      (await call("/auth/login", login, { headers: { "content-type": "application/x-www-form-urlencoded" } })).status,
+    ).toBe(415);
+  });
+});
+
+describe("sign-in", () => {
+  test("issues an HttpOnly, Secure, SameSite=Strict host cookie and keeps the refresh token server-side", async () => {
+    const { call, fake } = await setup();
+    const res = await call("/auth/login", { email: "Volunteer@Example.org", password: "winter-2026" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ kind: "signed-in", user: { role: "VOLUNTEER" } });
+    expect(JSON.stringify(res.body)).not.toContain("rt-");
+    const set = res.cookies![0]!;
+    expect(set).toContain("HttpOnly");
+    expect(set).toContain("Secure");
+    expect(set).toContain("SameSite=Strict");
+    expect(set).toContain("Path=/");
+    expect(set).not.toContain("Domain=");
+    const id = cookieValue(res.cookies)!;
+    const stored = fake.get(`SESSION#${hashId(id)}`, "SESSION")!;
+    expect(stored.refreshToken).toMatch(/^rt-volunteer-/);
+    expect(fake.get(`SESSION#${id}`, "SESSION")).toBeUndefined(); // only the hash is a key
+  });
+
+  test("a wrong password and an unknown email get the same answer", async () => {
+    const { call } = await setup();
+    const a = await call("/auth/login", { email: "volunteer@example.org", password: "nope" });
+    const b = await call("/auth/login", { email: "ghost@example.org", password: "nope" });
+    expect(a).toEqual(b);
+    expect(a.status).toBe(401);
+  });
+
+  test("a pending account gets no session, and its refresh token is revoked", async () => {
+    const { call, deps, idp } = await setup();
+    await deps.users.setStatus("volunteer", "PENDING");
+    const res = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    expect(res).toMatchObject({ status: 403, body: { code: "PENDING" } });
+    expect(res.cookies).toBeUndefined();
+    expect(idp.calls).toContain("revoke");
+  });
+
+  test("an invited user sets a password, then is active", async () => {
+    const { call, idp, deps } = await setup();
+    await deps.users.setStatus("volunteer", "INVITED");
+    idp.passwords.set("volunteer@example.org", {
+      sub: "volunteer",
+      password: "temp-pass1",
+      challenge: "NEW_PASSWORD_REQUIRED",
+    });
+    const first = await call("/auth/login", { email: "volunteer@example.org", password: "temp-pass1" });
+    expect(first.body).toMatchObject({ kind: "challenge", challenge: "NEW_PASSWORD_REQUIRED" });
+    const session = (first.body as { session: string }).session;
+    const done = await call("/auth/challenge", {
+      challenge: "NEW_PASSWORD_REQUIRED",
+      session,
+      newPassword: "a-new-pass9",
+    });
+    expect(done.status).toBe(200);
+    expect((await deps.users.get("volunteer"))!.status).toBe("ACTIVE");
+  });
+});
+
+describe("admin MFA", () => {
+  test("an admin without an authenticator must enrol before any session exists", async () => {
+    const { call, fake, idp } = await setup();
+    const res = await call("/auth/login", { email: "admin@example.org", password: "winter-2026" });
+    expect(res.body).toMatchObject({ kind: "challenge", challenge: "MFA_SETUP", secretCode: "JBSWY3DPEHPK3PXP" });
+    expect(res.cookies).toBeUndefined();
+    const sessionRows = () => [...fake.items.values()].filter((i) => String(i.pk).startsWith("SESSION#"));
+    expect(sessionRows()).toHaveLength(0);
+    const session = (res.body as { session: string }).session;
+
+    const wrong = await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "000000" });
+    expect(wrong.status).toBe(400);
+    const ok = await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "123456" });
+    expect(ok.status).toBe(200);
+    expect(cookieValue(ok.cookies)).toBeTruthy();
+    expect(sessionRows()).toHaveLength(1);
+    expect(idp.calls).toContain("prefer");
+    // The enrolment handle is single-use.
+    expect((await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "123456" })).status).toBe(400);
+  });
+
+  test("an enrolment handle expires after ten minutes", async () => {
+    const { call, advance } = await setup();
+    const res = await call("/auth/login", { email: "admin@example.org", password: "winter-2026" });
+    advance(11 * 60_000);
+    const late = await call("/auth/challenge", {
+      challenge: "MFA_SETUP",
+      session: (res.body as { session: string }).session,
+      code: "123456",
+    });
+    expect(late.status).toBe(400);
+  });
+});
+
+describe("session lifecycle", () => {
+  test("refresh rotates the stored token; logout revokes it and clears the cookie", async () => {
+    const { call, fake, idp } = await setup();
+    idp.rotate = true;
+    const login = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    const id = cookieValue(login.cookies)!;
+    const before = fake.get(`SESSION#${hashId(id)}`, "SESSION")!.refreshToken as string;
+
+    const r = await call("/auth/refresh", {}, { cookies: { [COOKIE]: id } });
+    expect(r.status).toBe(200);
+    const after = fake.get(`SESSION#${hashId(id)}`, "SESSION")!.refreshToken as string;
+    expect(after).not.toBe(before);
+
+    const out = await call("/auth/logout", {}, { cookies: { [COOKIE]: id } });
+    expect(out.status).toBe(204);
+    expect(out.cookies![0]).toContain("Max-Age=0");
+    expect(idp.revoked.has(after)).toBe(true);
+    expect((await call("/auth/refresh", {}, { cookies: { [COOKIE]: id } })).status).toBe(401);
+  });
+
+  test("an expired session is refused even before DynamoDB's TTL removes it", async () => {
+    const { call, advance } = await setup();
+    const login = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    advance(8 * 24 * 3600_000);
+    const r = await call("/auth/refresh", {}, { cookies: { [COOKIE]: cookieValue(login.cookies)! } });
+    expect(r.status).toBe(401);
+  });
+
+  test("suspension ends the session at the next refresh", async () => {
+    const { call, deps } = await setup();
+    const login = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    await deps.users.setStatus("volunteer", "SUSPENDED");
+    const r = await call("/auth/refresh", {}, { cookies: { [COOKIE]: cookieValue(login.cookies)! } });
+    expect(r.status).toBe(403);
+  });
+
+  test("malformed cookies are rejected without a lookup", async () => {
+    const { call } = await setup();
+    expect((await call("/auth/refresh", {}, { cookies: { [COOKIE]: "../../etc" } })).status).toBe(401);
+  });
+});
+
+describe("recovery and access requests", () => {
+  test("password reset never reveals whether the email has an account", async () => {
+    const { call } = await setup();
+    const known = await call("/auth/forgot", { email: "volunteer@example.org" });
+    const unknown = await call("/auth/forgot", { email: "ghost@example.org" });
+    expect(known).toEqual(unknown);
+  });
+
+  test("a public access request creates nothing in Cognito until approved", async () => {
+    const { call, idp, deps } = await setup();
+    const res = await call("/auth/access-request", { name: "New Volunteer", email: "new@example.org" });
+    expect(res.status).toBe(202);
+    expect(idp.invited).toHaveLength(0);
+    expect(await deps.requests.listPending()).toHaveLength(1);
+  });
+});
+
+test("payload v2 cookies parse", () => {
+  expect(parseCookies([`${COOKIE}=abc`, "other=1=2"])).toEqual({ [COOKIE]: "abc", other: "1=2" });
+});

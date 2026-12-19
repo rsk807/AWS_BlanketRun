@@ -1,0 +1,7 @@
+{
+  "extends": "@blanketrun/typescript-config/node.json",
+  "compilerOptions": {
+    "types": ["node", "bun"]
+  },
+  "include": ["src", "scripts", "test"]
+}
