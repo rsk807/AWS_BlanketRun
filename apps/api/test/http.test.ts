@@ -152,6 +152,24 @@ describe("routes enforce ownership", () => {
     expect((await route(deps, caller(people.centre), "POST", "/v1/reservations/r1/collect", {})).status).toBe(200);
   });
 
+  test("intake (which holds donor references) is visible only to that centre's staff", async () => {
+    const { deps, people } = await world();
+    expect((await route(deps, caller(people.volunteer), "GET", "/v1/centres/harbor/intake", {})).status).toBe(403);
+    expect((await route(deps, caller(people.viewer), "GET", "/v1/centres/harbor/intake", {})).status).toBe(403);
+    expect((await route(deps, caller(people.centre), "GET", "/v1/centres/harbor/intake", {})).status).toBe(200);
+  });
+
+  test("registering a centre twice never overwrites it", async () => {
+    const { deps, people } = await world();
+    const a = caller(people.admin);
+    const body = { centreId: "north", name: "North" };
+    const [x, y] = await Promise.all([
+      route(deps, a, "POST", "/v1/centres", body),
+      route(deps, a, "POST", "/v1/centres", { ...body, name: "Other" }),
+    ]);
+    expect([x.status, y.status].toSorted((p, q) => p - q)).toEqual([201, 409]);
+  });
+
   test("operations viewers can read but not change anything", async () => {
     const { deps, people } = await world();
     const v = caller(people.viewer);

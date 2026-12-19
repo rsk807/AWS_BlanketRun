@@ -30,7 +30,7 @@ import {
   listCentres,
   listIntake,
   processIntake,
-  putCentre,
+  createCentre,
   recordDonation,
 } from "../inventory/intake";
 import {
@@ -408,14 +408,14 @@ export async function route(
     }
     const hasLocation = typeof lat === "number" && typeof lng === "number" && isValidLatLng({ lat, lng });
     if ((lat !== undefined || lng !== undefined) && !hasLocation) return fail(400, "Invalid latitude or longitude.");
-    if (await getCentre(deps.doc, deps.table, body.centreId)) return fail(409, "A centre with that id already exists.");
-    await putCentre(deps.doc, deps.table, {
+    const created = await createCentre(deps.doc, deps.table, {
       centreId: body.centreId,
       name: body.name.trim(),
       latitude: hasLocation ? lat : null,
       longitude: hasLocation ? lng : null,
       active: true,
     });
+    if (created === "exists") return fail(409, "A centre with that id already exists.");
     await writeAudit(deps.doc, deps.table, {
       actor: caller.sub,
       action: "centre.register",
@@ -430,7 +430,9 @@ export async function route(
     return ok({ movements: await listMovements(deps.doc, deps.table, b) });
   }
 
+  // Intake batches carry a free-text donor reference, so only that centre's staff see them.
   if (method === "GET" && a === "centres" && isId(b) && c === "intake" && !d) {
+    if (!can(caller, "centre.manage", { centreId: b })) return FORBIDDEN("see this centre's intake");
     return ok({ intake: await listIntake(deps.doc, deps.table, b) });
   }
 

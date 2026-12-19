@@ -273,12 +273,19 @@ export async function processIntake(
   }
 }
 
-/** Registers or updates a centre's profile (admin). */
-export async function putCentre(doc: Doc, table: string, c: CentreProfile) {
-  await doc.send(
-    new PutCommand({
-      TableName: table,
-      Item: { pk: `CENTRE#${c.centreId}`, sk: "PROFILE", ...c, gsi1pk: "CENTRES", gsi1sk: c.centreId },
-    }),
-  );
+/** Registers a centre (admin). "exists" if the id is taken: never overwrites. */
+export async function createCentre(doc: Doc, table: string, c: CentreProfile): Promise<"ok" | "exists"> {
+  try {
+    await doc.send(
+      new PutCommand({
+        TableName: table,
+        Item: { pk: `CENTRE#${c.centreId}`, sk: "PROFILE", ...c, gsi1pk: "CENTRES", gsi1sk: c.centreId },
+        ConditionExpression: "attribute_not_exists(pk)",
+      }),
+    );
+    return "ok";
+  } catch (err) {
+    if (isCondition(err)) return "exists";
+    throw err;
+  }
 }
