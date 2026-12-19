@@ -78,3 +78,12 @@ output "api_dns_records" {
     } : null
   }
 }
+
+output "ops_alerts_topic_arn" {
+  description = "Subscribe an email address here for cold-wave and failure alerts."
+  value       = aws_sns_topic.ops_alerts.arn
+}
+
+output "events_dlq_url" {
+  value = aws_sqs_queue.events_dlq.url
+}

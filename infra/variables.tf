@@ -49,3 +49,9 @@ variable "ci_apply_least_privilege" {
   type        = bool
   default     = false
 }
+
+variable "ci_apply_environment" {
+  description = "GitHub Environment name (for example \"production\", with required reviewers) whose jobs may assume the apply role. Empty keeps main-branch-only trust. See docs/infra-backend.md, \"CI roles\"."
+  type        = string
+  default     = ""
+}
