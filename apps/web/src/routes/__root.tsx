@@ -96,9 +96,9 @@ export function NotFound() {
   return (
     <div className="mx-auto max-w-md py-24 text-center">
       <p className="mono text-xs text-ink-3">404</p>
-      <h1 className="mt-2 text-2xl font-bold text-ink">Page not found</h1>
+      <h1 className="mt-2 text-2xl font-medium text-ink">Page not found</h1>
       <p className="mt-2 text-sm text-ink-2">The page you followed does not exist or has moved.</p>
-      <Link to="/" className="tap mt-5 inline-flex items-center text-sm font-semibold text-route hover:underline">
+      <Link to="/" className="tap mt-5 inline-flex items-center text-sm font-medium text-route hover:underline">
         Back to the dashboard
       </Link>
     </div>

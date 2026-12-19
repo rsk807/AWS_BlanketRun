@@ -105,7 +105,7 @@ function Field({
       </label>
       {children({ id, describedBy, invalid: !!error })}
       {hint && !error && (
-        <p id={hintId} className="mt-1 text-[12.5px] text-ink-3">
+        <p id={hintId} className="mt-1 text-[13px] text-ink-3">
           {hint}
         </p>
       )}
@@ -120,7 +120,7 @@ function Field({
 
 const inputClass = (invalid: boolean) =>
   cn(
-    "h-11 w-full rounded-md border bg-surface/90 px-3 text-[15px] text-ink placeholder:text-ink-3 focus-visible:outline-2",
+    "h-11 w-full rounded-md border bg-surface/90 px-3 text-[16px] text-ink placeholder:text-ink-3 focus-visible:outline-2",
     invalid ? "border-short" : "border-line-strong",
   );
 
@@ -172,7 +172,7 @@ function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
       type="submit"
       disabled={busy}
       aria-busy={busy || undefined}
-      className="tap inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-accent text-[15px] font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-progress disabled:opacity-80"
+      className="tap inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-accent text-[16px] font-medium text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-progress disabled:opacity-80"
     >
       {busy && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />}
       {busy ? "Please wait…" : children}
@@ -191,7 +191,7 @@ function TextLink({ onClick, children }: { onClick: () => void; children: ReactN
 /** Shown instead of sending anything while authentication is off. */
 function PreviewResult({ text }: { text: string }) {
   return (
-    <p role="status" className="flex items-start gap-2 rounded-md bg-route-soft px-3 py-2 text-[13.5px] text-ink-2">
+    <p role="status" className="flex items-start gap-2 rounded-md bg-route-soft px-3 py-2 text-[14px] text-ink-2">
       <Info className="mt-0.5 size-4 shrink-0 text-route" aria-hidden />
       {text}
     </p>
@@ -312,8 +312,8 @@ function AuthPanel({
 
   const heading = (title: string, sub: string) => (
     <div className="mb-5">
-      <h2 className="text-[22px] font-semibold tracking-[-0.015em] text-ink">{title}</h2>
-      <p className="mt-1 text-[14.5px] leading-relaxed text-ink-2">{sub}</p>
+      <h2 className="text-[20px] font-medium text-ink">{title}</h2>
+      <p className="mt-1 text-[14px] leading-relaxed text-ink-2">{sub}</p>
     </div>
   );
 
@@ -565,7 +565,7 @@ function AuthPanel({
             "Administrators need an authenticator app. Add this key to the app, then enter the 6-digit code it shows.",
           )}
           <div className="rounded-md border border-line bg-sunken px-3 py-2.5">
-            <p className="text-[12.5px] font-medium text-ink-3">Setup key</p>
+            <p className="text-[13px] font-medium text-ink-3">Setup key</p>
             <p className="mono mt-0.5 break-all text-[14px] tracking-[0.08em] text-ink">
               {flow.secretCode ?? "Shown here when sign-in is connected"}
             </p>
@@ -603,7 +603,7 @@ function AuthPanel({
           <button
             type="button"
             onClick={() => go("signin")}
-            className="tap inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md bg-accent text-[15px] font-semibold text-accent-ink transition-opacity hover:opacity-90"
+            className="tap inline-flex h-11 w-full cursor-pointer items-center justify-center rounded-md bg-accent text-[16px] font-medium text-accent-ink transition-opacity hover:opacity-90"
           >
             Sign in again
           </button>
@@ -620,7 +620,7 @@ function AuthPanel({
           )}
           <Link
             to="/"
-            className="tap inline-flex h-11 w-full items-center justify-center rounded-md bg-accent text-[15px] font-semibold text-accent-ink transition-opacity hover:opacity-90"
+            className="tap inline-flex h-11 w-full items-center justify-center rounded-md bg-accent text-[16px] font-medium text-accent-ink transition-opacity hover:opacity-90"
           >
             Back to the dashboard
           </Link>
@@ -642,7 +642,7 @@ function AuthPanel({
             "Thanks, your request is in",
             "A coordinator reviews every volunteer request. You'll get an email invitation once you're approved; until then there's nothing to sign in to.",
           )}
-          <p className="rounded-md bg-sunken px-3 py-2 text-[13.5px] text-ink-2">
+          <p className="rounded-md bg-sunken px-3 py-2 text-[14px] text-ink-2">
             Usually within a day. Questions? Contact the coordinator who shared this link with you.
           </p>
           <TextLink onClick={() => go("signin")}>Back to sign in</TextLink>
@@ -654,18 +654,18 @@ function AuthPanel({
   return (
     <div
       data-tour="login-panel"
-      className="w-full max-w-[420px] rounded-2xl border border-white/70 bg-white/72 p-6 shadow-[0_24px_60px_-28px_rgb(14_28_58/0.5)] backdrop-blur-xl sm:p-7 dark:border-white/10 dark:bg-[#171a20]/78"
+      className="w-full max-w-[420px] rounded-2xl border border-white/80 bg-white/88 p-6 shadow-[var(--shadow-pop)] backdrop-blur-md sm:p-7 dark:border-white/10 dark:bg-[#171a20]/78"
     >
       {formError && (
         <p
           role="alert"
-          className="mb-4 rounded-md border border-[color-mix(in_oklab,var(--short)_35%,var(--line))] bg-short-soft px-3 py-2 text-[13.5px] font-medium text-short"
+          className="mb-4 rounded-md border border-[color-mix(in_oklab,var(--short)_35%,var(--line))] bg-short-soft px-3 py-2 text-[14px] font-medium text-short"
         >
           {formError}
         </p>
       )}
       {notice && (
-        <p role="status" className="mb-4 rounded-md bg-ok-soft px-3 py-2 text-[13.5px] font-medium text-ok">
+        <p role="status" className="mb-4 rounded-md bg-ok-soft px-3 py-2 text-[14px] font-medium text-ok">
           {notice}
         </p>
       )}
@@ -703,7 +703,6 @@ function LoginPage() {
         className="absolute inset-0 h-full w-full object-cover object-[70%_center]"
       />
       <div className="login-veil absolute inset-0" aria-hidden />
-      <div className="pixel-snow absolute inset-0" aria-hidden />
 
       <header className="relative z-10 flex items-center justify-between gap-3 px-5 pt-5 sm:px-10 sm:pt-7">
         <Link to="/" className="flex items-center gap-2.5 text-ink">
@@ -722,16 +721,12 @@ function LoginPage() {
 
       <main className="relative z-10 mx-auto grid w-full max-w-[1240px] flex-1 items-center gap-10 px-5 pb-28 pt-8 sm:px-10 lg:grid-cols-[1.15fr_1fr] lg:gap-16">
         <div className="max-w-[640px]">
-          <p className="mono text-[12px] uppercase tracking-[0.22em] text-ink-2">Blanket Run · Winter relief</p>
-          <h1 className="display mt-4 text-[clamp(2.9rem,8.5vw,6.6rem)] text-[#0e1c3a] dark:text-[#e8ebf0]">
-            Make
-            <br />
-            winter
-            <br />
-            easier.
+          <p className="text-[14px] font-medium text-ink-2">Blanket Run · Winter relief</p>
+          <h1 className="display-hero mt-4 max-w-[13ch] text-[clamp(2.5rem,5.6vw,4.5rem)] text-ink">
+            Get warmth where it&apos;s needed, before nightfall.
           </h1>
-          <p className="mt-6 max-w-[440px] text-[17px] leading-relaxed text-ink-2">
-            Coordinate donations, shelters and volunteers in one place.
+          <p className="mt-6 max-w-[30rem] text-[18px] leading-relaxed text-ink-2">
+            Coordinate blankets, volunteers and shelter deliveries to help protect people through the cold.
           </p>
         </div>
         <div className="flex justify-center lg:justify-end">
@@ -754,8 +749,8 @@ function LoginPage() {
           aria-label="Design preview controls"
           className="fixed inset-x-3 bottom-3 z-20 mx-auto flex max-w-[1240px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-line bg-surface/92 px-3 py-2 text-[13px] shadow-[var(--shadow-pop)] backdrop-blur"
         >
-          <span className="mono inline-flex items-center gap-1.5 text-[11.5px] uppercase tracking-[0.08em] text-hold">
-            <span className="size-1.5 rounded-full bg-hold" aria-hidden />
+          <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-2">
+            <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
             Design preview · sign-in off
           </span>
           <label className="flex items-center gap-1.5 text-ink-2">

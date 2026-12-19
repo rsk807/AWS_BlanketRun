@@ -10,20 +10,26 @@
  * Type
  *   Geist          the interface and all reading text
  *   IBM Plex Mono  identifiers, timestamps, data labels and eyebrows
- *   Archivo        expanded heavy display, for editorial hero headlines only
+ *   Archivo        expanded display: the sign-in headline only (and the village's own titles)
  *
  * Colour: two themes on one set of semantic tokens. Components use the tokens
  * (bg-surface, text-ink, border-line, text-route ...), never raw hex.
- *   Frosted Winter (default): pale ice, navy type, white panels, amber alerts
+ *   Frosted Winter (default): near-neutral slate surfaces, slate ink, navy accent
  *   Obsidian Winter (.dark):  charcoal and graphite with an icy accent
+ *
+ * The surfaces stay quiet so the content carries the colour, the way the
+ * village does: snow and slate, with light only where something is happening.
  *
  *   accent  primary actions and the current selection
  *   route   links, routes and informational highlights
- *   hold    amber: pending reservations and things awaiting review (warning)
+ *   hold    amber, the lit window: something is waiting for someone to act
  *   short   red: shortages and critical needs
  *   ok      green: verified, delivered, sufficient
  *   change  berry: mid-route demand changes
- *   series-1..4  chart categories (validated for colour-vision deficiency in both themes)
+ *   series-1     the one series a chart is about (accent)
+ *   series-2..3  supporting series, neutral steps that differ in lightness
+ *   series-4     amber, only for "held / waiting" series
+ *   series-muted tracks and remainders
  */
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -74,40 +80,43 @@
   --radius-lg: 10px;
   --radius-xl: 14px;
 
-  --shadow-card: 0 1px 2px rgb(14 28 58 / 0.04), 0 10px 28px -20px rgb(14 28 58 / 0.22);
-  --shadow-pop: 0 2px 6px rgb(14 28 58 / 0.08), 0 24px 48px -24px rgb(14 28 58 / 0.4);
+  --shadow-card: 0 1px 2px rgb(16 20 28 / 0.04);
+  --shadow-pop: 0 1px 2px rgb(16 20 28 / 0.06), 0 8px 24px rgb(16 20 28 / 0.08);
+
+  /* One easing curve and three durations for every interface transition. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Frosted Winter (default). Text colours meet WCAG AA on canvas and surface. */
 :root {
   color-scheme: light;
-  --canvas: #e9f1f8;
-  --canvas-glow: #dcebf7;
-  --rail: #f4f8fb;
+  --canvas: #f3f4f6;
+  --canvas-glow: #f3f4f6;
+  --rail: #f8f9fa;
   --surface: #ffffff;
-  --sunken: #eef4f9;
-  --line: #d4e1ec;
-  --line-strong: #b8cbdb;
-  --ink: #0e1c3a;
-  --ink-2: #2f4165;
-  --ink-3: #53657f;
+  --sunken: #f1f2f5;
+  --line: #e1e4e9;
+  --line-strong: #cbd0d8;
+  --ink: #151b26;
+  --ink-2: #454e5e;
+  --ink-3: #5c6576;
   --accent: #14306b;
   --accent-ink: #ffffff;
   --route: #1d4f9c;
   --route-soft: #e2ecf8;
   --hold: #9a5800;
-  --hold-soft: #fbefdc;
+  --hold-soft: #f8efe2;
   --short: #b2382a;
-  --short-soft: #fbe5e1;
+  --short-soft: #f8e7e4;
   --ok: #1d7550;
   --ok-soft: #e0f2e9;
   --change: #8a3554;
   --change-soft: #f5e4eb;
   --series-1: #1d4f9c;
-  --series-2: #2a9d8f;
-  --series-3: #8b6bd8;
-  --series-4: #c2771d;
-  --series-muted: #c6d7e7;
+  --series-2: #7d8798;
+  --series-3: #b9c0cb;
+  --series-4: #b46a10;
+  --series-muted: #e4e7ec;
   --focus: #1d4f9c;
 }
 
@@ -115,7 +124,7 @@
 .dark {
   color-scheme: dark;
   --canvas: #0f1115;
-  --canvas-glow: #141a22;
+  --canvas-glow: #0f1115;
   --rail: #121419;
   --surface: #171a20;
   --sunken: #13161b;
@@ -136,11 +145,11 @@
   --ok-soft: #15271e;
   --change: #db8eab;
   --change-soft: #2e1d25;
-  --series-1: #4a8ae0;
-  --series-2: #22a383;
-  --series-3: #9580ea;
-  --series-4: #c78528;
-  --series-muted: #303744;
+  --series-1: #6ea2e4;
+  --series-2: #8a93a3;
+  --series-3: #4d5564;
+  --series-4: #d39a42;
+  --series-muted: #262b34;
   --focus: #a8d2ee;
 }
 
@@ -158,12 +167,26 @@ body {
 }
 
 body {
-  /* A faint wash of colder light at the top of every page, like the reference artwork. */
-  background-image: linear-gradient(180deg, var(--canvas-glow) 0, var(--canvas) 480px);
-  background-repeat: no-repeat;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.5;
+}
+
+/* The 3D village keeps its original base type exactly (protected), so its
+   HUD and toolbar measure the same as before the interface refinement. */
+.scene {
+  font-size: 15px;
   letter-spacing: -0.003em;
+}
+.scene h1,
+.scene h2,
+.scene h3 {
+  letter-spacing: -0.015em;
+}
+.scene .num {
+  letter-spacing: -0.01em;
+}
+.scene .mono {
+  font-size: 0.9em;
 }
 
 /* Editorial display type: oversized, expanded, heavy. Hero headlines only. */
@@ -176,9 +199,18 @@ body {
   text-transform: uppercase;
 }
 
-h1,
-h2,
-h3 {
+/* Sign-in headline: Archivo expanded, set large at a medium weight in sentence case. */
+.display-hero {
+  font-family: var(--font-display);
+  font-stretch: 112%;
+  font-weight: 500;
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+}
+
+/* Interface type scale: 12 meta, 13 secondary, 14 body, 16 card titles,
+   20 section heads, 28 page titles. Hierarchy comes from size and ink, not weight. */
+h1 {
   letter-spacing: -0.015em;
 }
 
@@ -186,25 +218,32 @@ h3 {
 .num {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
-  letter-spacing: -0.01em;
 }
 
 /* Identifiers, request ids and timestamps. */
 .mono {
   font-family: var(--font-mono);
-  font-size: 0.9em;
+  font-size: max(12px, 0.9em);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0;
 }
 
-/* Small uppercase section label, set in the mono face. */
+/* Small section label: sentence case, muted. */
 .eyebrow {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--ink-3);
+}
+
+/* The lit window: a small amber square that marks "waiting for someone to act".
+   Used only for that, so it always means the same thing. */
+.lit {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--hold);
 }
 
 /* Over the 3D scene the HUD keeps its own night palette in both themes. */
@@ -259,7 +298,7 @@ h3 {
 @keyframes panel-in {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -277,7 +316,7 @@ h3 {
 }
 
 .animate-panel-in {
-  animation: panel-in 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation: panel-in 220ms var(--ease-out) both;
 }
 
 .animate-fade-in {
@@ -553,16 +592,21 @@ html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
   background: var(--sunken);
 }
 .ops-map .leaflet-control-attribution {
-  font-size: 10.5px;
+  font-size: 12px;
   background: rgb(255 255 255 / 0.85);
   color: var(--ink-2);
 }
 .ops-map .leaflet-control-attribution a {
   color: var(--route);
 }
+/* Mutes the standard OpenStreetMap tiles so parks and road colours sit behind
+   the markers and routes. Same provider and tiles; labels and roads stay legible. */
+.ops-map .leaflet-tile-pane {
+  filter: saturate(0.35) contrast(0.96) brightness(1.03);
+}
 .dark .ops-map .leaflet-tile-pane {
   /* Darkens the standard tiles for the dark theme without a second tile source. */
-  filter: brightness(0.78) contrast(1.05) saturate(0.7);
+  filter: brightness(0.78) contrast(1.05) saturate(0.4);
 }
 /* Map symbols. Fills come from the semantic tokens so both themes stay coherent;
    every marker also carries its meaning in its tooltip and accessible name. */
@@ -588,7 +632,7 @@ html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
   border: 2px solid var(--marker-ring);
   border-radius: 50%;
   background: var(--marker-low);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.3);
   color: #fff;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -611,14 +655,14 @@ html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
 .ops-cluster {
   font-size: 13px;
   box-shadow:
-    0 0 0 5px color-mix(in oklab, var(--marker-centre) 22%, transparent),
-    0 1px 4px rgb(0 0 0 / 0.35);
+    0 0 0 4px color-mix(in oklab, var(--marker-centre) 18%, transparent),
+    0 1px 2px rgb(0 0 0 / 0.3);
 }
 .ops-cluster[data-urgency=""] {
   background: var(--marker-centre);
 }
 .ops-marker[data-selected="true"] {
-  outline: 3px solid var(--accent);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .ops-map .ops-route {
@@ -643,10 +687,10 @@ html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
 .login-veil {
   background: linear-gradient(
     90deg,
-    rgb(233 241 248 / 0.95) 0%,
-    rgb(233 241 248 / 0.84) 40%,
-    rgb(233 241 248 / 0.3) 72%,
-    rgb(233 241 248 / 0.12) 100%
+    rgb(243 244 246 / 0.95) 0%,
+    rgb(243 244 246 / 0.84) 40%,
+    rgb(243 244 246 / 0.3) 72%,
+    rgb(243 244 246 / 0.12) 100%
   );
 }
 .dark .login-veil {
@@ -662,56 +706,13 @@ html[data-intro="reduced"] .intro-overlay[data-phase="leaving"] .intro-stage {
   .login-veil {
     background: linear-gradient(
       180deg,
-      rgb(233 241 248 / 0.93) 0%,
-      rgb(233 241 248 / 0.78) 60%,
-      rgb(233 241 248 / 0.6) 100%
+      rgb(243 244 246 / 0.93) 0%,
+      rgb(243 244 246 / 0.78) 60%,
+      rgb(243 244 246 / 0.6) 100%
     );
   }
   .dark .login-veil {
     background: linear-gradient(180deg, rgb(15 17 21 / 0.93) 0%, rgb(15 17 21 / 0.8) 60%, rgb(15 17 21 / 0.65) 100%);
-  }
-}
-
-/* Pixel snow, as in the Winter Hacks artwork: two tiled layers of square
-   flakes drifting at different speeds. Transform-only, so it stays on the
-   compositor; still under reduced motion. */
-.pixel-snow {
-  pointer-events: none;
-  overflow: hidden;
-}
-.pixel-snow::before,
-.pixel-snow::after {
-  content: "";
-  position: absolute;
-  inset: -240px 0 0 0;
-  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='240'%20height='240'%3E%3Cg%20fill='white'%3E%3Crect%20x='12'%20y='30'%20width='3'%20height='3'/%3E%3Crect%20x='58'%20y='8'%20width='2'%20height='2'/%3E%3Crect%20x='97'%20y='61'%20width='4'%20height='4'/%3E%3Crect%20x='141'%20y='22'%20width='2'%20height='2'/%3E%3Crect%20x='188'%20y='47'%20width='3'%20height='3'/%3E%3Crect%20x='221'%20y='90'%20width='2'%20height='2'/%3E%3Crect%20x='30'%20y='112'%20width='2'%20height='2'/%3E%3Crect%20x='77'%20y='140'%20width='3'%20height='3'/%3E%3Crect%20x='120'%20y='103'%20width='2'%20height='2'/%3E%3Crect%20x='166'%20y='131'%20width='4'%20height='4'/%3E%3Crect%20x='205'%20y='170'%20width='2'%20height='2'/%3E%3Crect%20x='14'%20y='190'%20width='4'%20height='4'/%3E%3Crect%20x='60'%20y='214'%20width='2'%20height='2'/%3E%3Crect%20x='105'%20y='181'%20width='3'%20height='3'/%3E%3Crect%20x='150'%20y='226'%20width='2'%20height='2'/%3E%3Crect%20x='196'%20y='205'%20width='3'%20height='3'/%3E%3Crect%20x='232'%20y='14'%20width='2'%20height='2'/%3E%3Crect%20x='88'%20y='92'%20width='2'%20height='2'/%3E%3Crect%20x='134'%20y='165'%20width='2'%20height='2'/%3E%3Crect%20x='44'%20y='72'%20width='2'%20height='2'/%3E%3C/g%3E%3C/svg%3E");
-  background-size: 240px 240px;
-  opacity: 0.85;
-  animation: pixel-snow-fall 26s linear infinite;
-}
-.pixel-snow::after {
-  background-size: 360px 360px;
-  inset: -360px 0 0 0;
-  opacity: 0.55;
-  animation-duration: 44s;
-}
-@keyframes pixel-snow-fall {
-  to {
-    transform: translate3d(0, 240px, 0);
-  }
-}
-.pixel-snow::after {
-  animation-name: pixel-snow-fall-far;
-}
-@keyframes pixel-snow-fall-far {
-  to {
-    transform: translate3d(0, 360px, 0);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pixel-snow::before,
-  .pixel-snow::after {
-    animation: none;
   }
 }
 

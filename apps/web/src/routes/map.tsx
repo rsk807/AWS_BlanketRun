@@ -102,9 +102,9 @@ function MapLegend() {
       ref={ref}
       open
       data-tour="map-legend"
-      className="pointer-events-auto absolute bottom-7 left-3 z-[500] w-[min(232px,calc(100%-1.5rem))] rounded-lg border border-line bg-surface/95 text-[12.5px] text-ink-2 shadow-[var(--shadow-card)] backdrop-blur [&:not([open])]:w-auto"
+      className="pointer-events-auto absolute bottom-7 left-3 z-[500] w-[min(232px,calc(100%-1.5rem))] rounded-lg border border-line bg-surface/95 text-[13px] text-ink-2 shadow-[var(--shadow-card)] backdrop-blur [&:not([open])]:w-auto"
     >
-      <summary className="tap cursor-pointer list-none px-3 py-2 text-[13px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
+      <summary className="tap cursor-pointer list-none px-3 py-2 text-[13px] font-medium text-ink [&::-webkit-details-marker]:hidden">
         Legend
       </summary>
       <ul className="space-y-1 px-3 pb-2.5">
@@ -148,8 +148,8 @@ function useRouteEnds(selected: SelectedEntity): { from: LatLng | null; to: LatL
 
 function RouteSummary({ route, loading, label }: { route: RouteResult | null; loading: boolean; label: string }) {
   return (
-    <div className="mt-3 rounded-md border border-line bg-sunken px-3 py-2.5">
-      <p className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+    <div className="mt-4 border-t border-line pt-3">
+      <p className="flex items-center gap-1.5 text-[13px] font-medium text-ink">
         <RouteIcon className="size-3.5 text-route" aria-hidden /> {label}
       </p>
       {loading ? (
@@ -159,14 +159,14 @@ function RouteSummary({ route, loading, label }: { route: RouteResult | null; lo
       ) : (
         <>
           <p className="num mt-1 text-[14px] text-ink">
-            <span className="font-bold">{route.distanceKm.toFixed(1)} km</span>
+            <span className="font-medium">{route.distanceKm.toFixed(1)} km</span>
             {route.durationMin !== null && (
               <span className="text-ink-2"> · about {Math.round(route.durationMin)} min by road</span>
             )}
           </p>
           <p className="mt-0.5 text-[12px] text-ink-3">
             {route.kind === "road"
-              ? `Road route from ${route.provider}.`
+              ? `Road route from ${route.provider}`
               : (route.note ?? "Straight-line distance, not a road route.")}
           </p>
         </>
@@ -209,7 +209,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
 
   if (!selected) {
     return (
-      <p className="text-[13.5px] leading-relaxed text-ink-3">
+      <p className="text-[14px] leading-relaxed text-ink-3">
         Select a marker, a row in the list, or search to see details here. Selecting a shelter or van shows its delivery
         route.
       </p>
@@ -225,7 +225,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     body = (
       <>
         <p className="text-[13px] text-ink-3">Collection centre · {c.district}</p>
-        <table className="mt-2 w-full text-[13.5px]">
+        <table className="mt-2 w-full text-[14px]">
           <caption className="sr-only">Stock at {c.name}</caption>
           <thead>
             <tr className="text-left text-[12px] text-ink-3">
@@ -238,7 +238,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
             {c.inventory.map((i) => (
               <tr key={i.itemType} className="border-t border-line">
                 <td className="py-1 text-ink">{ITEM_LABEL[i.itemType]}</td>
-                <td className="num py-1 text-right font-semibold text-ink">{i.availableQty}</td>
+                <td className="num py-1 text-right font-medium text-ink">{i.availableQty}</td>
                 <td className="num py-1 text-right text-hold">{i.reservedQty}</td>
               </tr>
             ))}
@@ -260,12 +260,12 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
         <p className="mt-1.5">
           <StatusText tone={u.tone}>{u.label}</StatusText>
         </p>
-        <p className="mt-1 text-[13.5px] text-ink-2">{urgencyReason(s)}</p>
+        <p className="mt-1 text-[14px] text-ink-2">{urgencyReason(s)}</p>
         <p className="mt-1.5 text-[13px] text-ink-3">
           On hand: <span className="num text-ink">{s.stock.BLANKET}</span> blankets,{" "}
           <span className="num text-ink">{s.stock.JACKET}</span> jackets
         </p>
-        <Link to="/shelters" className="tap mt-2 inline-flex text-[13.5px] font-semibold text-route hover:underline">
+        <Link to="/shelters" className="tap mt-2 inline-flex text-[14px] font-medium text-route hover:underline">
           Review demand
         </Link>
         {!s.geo && <NoLocation />}
@@ -277,11 +277,11 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
     title = d.vehicleLabel;
     body = (
       <>
-        <p className="text-[13.5px] text-ink-2">
+        <p className="text-[14px] text-ink-2">
           {d.quantity} {ITEM_LABEL[d.itemType]}, driven by {d.volunteerName}
         </p>
         <p className="mt-1 text-[13px] text-ink-3">{PHASE_META[simStatus[d.id]?.phase ?? "waiting"].label}</p>
-        <p className="mt-1.5 text-[12.5px] text-ink-3">
+        <p className="mt-1.5 text-[13px] text-ink-3">
           Vans have no live GPS in this build, so the map shows the planned route, not the van&apos;s position.
         </p>
       </>
@@ -305,7 +305,7 @@ function Details({ selected, trip }: { selected: SelectedEntity; trip: SelectedR
   return (
     <div>
       <div className="flex items-start justify-between gap-2">
-        <h2 className="text-[16px] font-bold text-ink">{title}</h2>
+        <h2 className="text-[16px] font-medium text-ink">{title}</h2>
         <ShowInVillage withText entity={selected} label={`Show ${title} in the 3D village`} />
       </div>
       <div className="mt-1">{body}</div>
@@ -380,8 +380,8 @@ function MapPage() {
   return (
     <div className="flex flex-col bg-canvas md:h-full">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-surface px-4 py-2.5">
-        <h1 className="text-[18px] font-bold tracking-[-0.01em] text-ink">Live map</h1>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-sunken px-2.5 py-1 text-[12.5px] text-ink-2">
+        <h1 className="text-[20px] font-medium text-ink">Live map</h1>
+        <span className="inline-flex items-center gap-1.5 text-[13px] text-ink-3">
           <Info className="size-3.5 text-ink-3" aria-hidden />
           Planned routes only, no live vehicle tracking
         </span>
@@ -389,7 +389,7 @@ function MapPage() {
         <button
           type="button"
           onClick={() => setFitNonce((n) => n + 1)}
-          className="tap ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[13.5px] font-semibold text-ink hover:bg-sunken"
+          className="tap ml-auto inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-[14px] font-medium text-ink hover:bg-sunken"
         >
           <LocateFixed className="size-3.5" aria-hidden /> Fit all locations
         </button>
@@ -436,7 +436,7 @@ function MapPage() {
                       aria-pressed={urgencies[u]}
                       onClick={() => setUrgencies((v) => ({ ...v, [u]: !v[u] }))}
                       className={cn(
-                        "tap inline-flex h-8 cursor-pointer items-center rounded-full border px-2.5 text-[13px] font-medium",
+                        "tap inline-flex h-8 cursor-pointer items-center rounded-md border px-2.5 text-[13px] font-medium transition-colors",
                         urgencies[u]
                           ? "border-line-strong bg-surface text-ink"
                           : "border-line bg-sunken text-ink-3 line-through",
@@ -452,7 +452,7 @@ function MapPage() {
             </div>
             <ul data-tour="map-list" className="min-h-0 flex-1 overflow-y-auto py-1 max-md:max-h-[50vh]">
               {located.length === 0 && (
-                <li className="px-4 py-3 text-[13.5px] text-ink-3">Nothing to show with these filters.</li>
+                <li className="px-4 py-3 text-[14px] text-ink-3">Nothing to show with these filters.</li>
               )}
               {located.map((o) => {
                 const active = sameEntity(selected, { kind: o.kind, id: o.id });
@@ -469,8 +469,8 @@ function MapPage() {
                       )}
                     >
                       <span className="min-w-0">
-                        <span className="block truncate text-[14px] font-semibold text-ink">{o.label}</span>
-                        <span className="block truncate text-[12.5px] text-ink-3">
+                        <span className="block truncate text-[14px] font-medium text-ink">{o.label}</span>
+                        <span className="block truncate text-[13px] text-ink-3">
                           {o.group === "Shelters" ? "Shelter" : "Collection centre"} · {o.detail}
                         </span>
                       </span>
@@ -484,7 +484,7 @@ function MapPage() {
                 );
               })}
               {missing.length > 0 && (
-                <li className="border-t border-line px-4 py-2 text-[12.5px] text-hold">
+                <li className="border-t border-line px-4 py-2 text-[13px] text-hold">
                   Not on the map (no location on record): {missing.map((m) => m.label).join(", ")}
                 </li>
               )}
@@ -507,7 +507,7 @@ function MapPage() {
             </div>
           ) : client ? (
             <Suspense
-              fallback={<div className="grid h-full place-items-center text-[13.5px] text-ink-3">Loading the map…</div>}
+              fallback={<div className="grid h-full place-items-center text-[14px] text-ink-3">Loading the map…</div>}
             >
               <GeoMap
                 centres={centres}
@@ -524,7 +524,7 @@ function MapPage() {
               />
             </Suspense>
           ) : (
-            <div className="grid h-full place-items-center text-[13.5px] text-ink-3">Loading the map…</div>
+            <div className="grid h-full place-items-center text-[14px] text-ink-3">Loading the map…</div>
           )}
           {!noneLocated && <MapLegend />}
         </div>

@@ -41,7 +41,7 @@ function StockTable() {
       meta="Held stock is reserved for a volunteer and never counted as available"
     >
       <div className="relative -mx-4 overflow-x-auto px-4">
-        <table className="w-full min-w-[640px] text-[13.5px]">
+        <table className="w-full min-w-[640px] text-[14px]">
           <caption className="sr-only">Stock at each collection centre by item and lifecycle stage</caption>
           <thead>
             <tr className="text-left text-[12px] text-ink-3">
@@ -76,7 +76,7 @@ function StockTable() {
                     <th
                       scope="rowgroup"
                       rowSpan={c.inventory.length}
-                      className="py-2 pr-3 text-left align-top font-semibold text-ink"
+                      className="py-2 pr-3 text-left align-top font-medium text-ink"
                     >
                       <span className="flex items-center gap-1">
                         {c.name}
@@ -88,22 +88,19 @@ function StockTable() {
                   <td className="py-1.5 pr-3 text-ink">{ITEM_TYPE_LABEL[i.itemType]}</td>
                   <td
                     className={cn(
-                      "num py-1.5 pr-3 text-right font-bold",
+                      "num py-1.5 pr-3 text-right font-semibold",
                       i.availableQty === 0 ? "text-short" : "text-ink",
                     )}
                   >
                     {i.availableQty}
                   </td>
                   <td
-                    className={cn(
-                      "num py-1.5 pr-3 text-right",
-                      i.reservedQty ? "font-semibold text-hold" : "text-ink-3",
-                    )}
+                    className={cn("num py-1.5 pr-3 text-right", i.reservedQty ? "font-medium text-hold" : "text-ink-3")}
                   >
                     {i.reservedQty}
                   </td>
-                  <td className="num py-1.5 pr-3 text-right text-route">{i.collectedQty}</td>
-                  <td className="num py-1.5 pr-3 text-right text-ok">{i.deliveredQty}</td>
+                  <td className="num py-1.5 pr-3 text-right text-ink-2">{i.collectedQty}</td>
+                  <td className="num py-1.5 pr-3 text-right text-ink-2">{i.deliveredQty}</td>
                   <td className="mono py-1.5 text-right text-[12px] text-ink-3">v{i.version}</td>
                 </tr>
               )),
@@ -136,7 +133,7 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
     return (
       <li className="py-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-[14px] font-semibold text-ink">
+          <p className="text-[14px] font-medium text-ink">
             {batch.quantity} {ITEM_TYPE_LABEL[batch.itemType].toLowerCase()} · {centre?.name}
           </p>
           <StatusText tone="ok">Checked</StatusText>
@@ -163,33 +160,33 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
         }}
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <p id={`${base}-title`} className="text-[14px] font-semibold text-ink">
+          <p id={`${base}-title`} className="text-[14px] font-medium text-ink">
             {batch.quantity} {ITEM_TYPE_LABEL[batch.itemType].toLowerCase()} · {centre?.name}
           </p>
           <StatusText tone="hold">Awaiting checks</StatusText>
         </div>
-        <p className="text-[12.5px] text-ink-3">
+        <p className="text-[13px] text-ink-3">
           Donor ref <span className="mono">{batch.donorRef}</span> · received {batch.receivedMinutesAgo} min before the
           scenario started. No donor personal details are stored.
         </p>
         <div className="mt-2 flex flex-wrap items-end gap-3">
-          <label htmlFor={`${base}-acc`} className="flex flex-col gap-1 text-[12.5px] text-ink-3">
+          <label htmlFor={`${base}-acc`} className="flex flex-col gap-1 text-[13px] text-ink-3">
             Passed checks
             <input
               id={`${base}-acc`}
               inputMode="numeric"
               value={accepted}
               onChange={(e) => setAccepted(e.target.value)}
-              className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink"
+              className="tap num h-8 w-20 rounded-md border border-line-strong bg-surface px-2 text-[14px] text-ink"
             />
           </label>
-          <label htmlFor={`${base}-size`} className="flex flex-col gap-1 text-[12.5px] text-ink-3">
+          <label htmlFor={`${base}-size`} className="flex flex-col gap-1 text-[13px] text-ink-3">
             Sizing
             <select
               id={`${base}-size`}
               value={size}
               onChange={(e) => setSize(e.target.value as GarmentSize)}
-              className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[13.5px] text-ink"
+              className="tap h-8 rounded-md border border-line-strong bg-surface px-2 text-[14px] text-ink"
             >
               {SIZES.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -204,7 +201,7 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
         </div>
         {rejected > 0 && rejected <= batch.quantity && (
           <fieldset className="mt-2">
-            <legend className="text-[12.5px] text-ink-3">Why were {rejected} rejected?</legend>
+            <legend className="text-[13px] text-ink-3">Why were {rejected} rejected?</legend>
             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
               {REJECT_REASONS.map((r) => (
                 <label key={r} className="tap inline-flex cursor-pointer items-center gap-1.5 text-[13px] text-ink-2">
@@ -223,7 +220,7 @@ function IntakeRow({ batch, onSuccess }: { batch: IntakeBatch; onSuccess: (messa
         {msg && (
           <p
             role={msg.ok ? "status" : "alert"}
-            className={cn("mt-2 text-[13px] font-semibold", msg.ok ? "text-ok" : "text-short")}
+            className={cn("mt-2 text-[13px] font-medium", msg.ok ? "text-ok" : "text-short")}
           >
             {msg.text}
           </p>
@@ -305,7 +302,7 @@ function AddDonation() {
             Log donation
           </Button>
           {msg && (
-            <p role={msg.ok ? "status" : "alert"} className={cn("text-[13.5px]", msg.ok ? "text-ok" : "text-short")}>
+            <p role={msg.ok ? "status" : "alert"} className={cn("text-[14px]", msg.ok ? "text-ok" : "text-short")}>
               {msg.text}
             </p>
           )}
@@ -357,10 +354,10 @@ function InventoryPage() {
           <div data-tour="inventory-intake">
             <Panel id="intake" title="Intake checks" meta="Only checked items become available">
               {intake.length === 0 ? (
-                <p className="py-4 text-center text-[13.5px] text-ink-3">No donations waiting.</p>
+                <p className="py-4 text-center text-[14px] text-ink-3">No donations waiting.</p>
               ) : (
                 <>
-                  <p role="status" className="text-[13px] font-semibold text-ok empty:hidden">
+                  <p role="status" className="text-[13px] font-medium text-ok empty:hidden">
                     {lastResult}
                   </p>
                   <ul className={cn("divide-y divide-line", lastResult ? "-mb-3" : "-my-3")}>

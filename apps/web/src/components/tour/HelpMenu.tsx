@@ -77,7 +77,7 @@ export function HelpMenu({
           setOpen((v) => !v);
         }}
         className={cn(
-          "tap inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[14px] font-semibold transition-colors",
+          "tap inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-[14px] font-medium transition-colors",
           scene ? "text-slate-200 hover:bg-white/[0.08] hover:text-white" : "text-ink-2 hover:bg-sunken hover:text-ink",
           open && (scene ? "bg-white/[0.1] text-white" : "bg-sunken text-ink"),
         )}
@@ -98,7 +98,7 @@ export function HelpMenu({
               <Compass className="mt-0.5 size-4 shrink-0" aria-hidden />
               <span>
                 Take a guided tour of this page
-                <span className={cn("block text-[12.5px]", sub)}>
+                <span className={cn("block text-[13px]", sub)}>
                   {TOURS[pageTour].title} · {TOURS[pageTour].steps.length} steps
                   {readTourOutcome(pageTour) === "done" ? " · seen" : ""}
                 </span>
@@ -109,7 +109,7 @@ export function HelpMenu({
             <Sparkles className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
               Welcome tour
-              <span className={cn("block text-[12.5px]", sub)}>What Blanket Run does and where things are</span>
+              <span className={cn("block text-[13px]", sub)}>What Blanket Run does and where things are</span>
             </span>
           </button>
           {extra}
@@ -124,7 +124,7 @@ export function HelpMenu({
             <RotateCcw className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
               Reset tour progress
-              <span role="status" className={cn("block text-[12.5px]", sub)}>
+              <span role="status" className={cn("block text-[13px]", sub)}>
                 {resetDone ? "Done. Tours will be offered again." : "Offer every tour again"}
               </span>
             </span>

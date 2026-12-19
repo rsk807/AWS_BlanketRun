@@ -44,8 +44,8 @@ export function TourOffer() {
     >
       <Compass className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="text-[14px] font-semibold">{village ? "New to the 3D village?" : "New to Blanket Run?"}</p>
-        <p className="mt-0.5 text-[13.5px] text-ink-2">
+        <p className="text-[14px] font-medium">{village ? "New to the 3D village?" : "New to Blanket Run?"}</p>
+        <p className="mt-0.5 text-[14px] text-ink-2">
           {village
             ? "A one-minute tour of moving around and inspecting places."
             : "A one-minute tour of what's where. You can replay it from Help."}
@@ -56,7 +56,7 @@ export function TourOffer() {
             dismiss();
             start(village ? (tourForPath(pathname) ?? "welcome") : "welcome");
           }}
-          className="tap mt-2.5 inline-flex h-9 cursor-pointer items-center rounded-md bg-accent px-3.5 text-[14px] font-semibold text-accent-ink hover:opacity-90"
+          className="tap mt-2.5 inline-flex h-9 cursor-pointer items-center rounded-md bg-accent px-3.5 text-[14px] font-medium text-accent-ink hover:opacity-90"
         >
           Take the tour
         </button>

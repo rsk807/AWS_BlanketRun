@@ -178,7 +178,7 @@ export function TourHost() {
             <X className="size-4" />
           </button>
         </div>
-        <h2 id="tour-step-title" ref={titleRef} tabIndex={-1} className="mt-1 text-[16px] font-semibold outline-none">
+        <h2 id="tour-step-title" ref={titleRef} tabIndex={-1} className="mt-1 text-[16px] font-medium outline-none">
           {step.title}
         </h2>
         <p id="tour-step-body" className="mt-1.5 text-[14px] leading-relaxed text-ink-2">
@@ -198,7 +198,7 @@ export function TourHost() {
               <button
                 type="button"
                 onClick={() => go(stepIndex - 1)}
-                className="tap inline-flex h-9 cursor-pointer items-center rounded-md border border-line-strong px-3 text-[14px] font-semibold hover:bg-sunken"
+                className="tap inline-flex h-9 cursor-pointer items-center rounded-md border border-line-strong px-3 text-[14px] font-medium hover:bg-sunken"
               >
                 Back
               </button>
@@ -206,7 +206,7 @@ export function TourHost() {
             <button
               type="button"
               onClick={() => go(stepIndex + 1)}
-              className="tap inline-flex h-9 cursor-pointer items-center rounded-md bg-accent px-3.5 text-[14px] font-semibold text-accent-ink hover:opacity-90"
+              className="tap inline-flex h-9 cursor-pointer items-center rounded-md bg-accent px-3.5 text-[14px] font-medium text-accent-ink hover:opacity-90"
             >
               {last ? "Done" : "Next"}
             </button>
