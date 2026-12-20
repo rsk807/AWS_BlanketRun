@@ -290,9 +290,8 @@ DynamoDB stream → `blanketrun-events-publisher` → AppSync Events namespace
 - `setScopes` replaces a user's scopes with a delete followed by puts, so two
   admins editing one user at once can interleave. It is low risk (admins
   only) and not stock-related.
-- The web dashboard pages still use labelled sample data, and their buttons
-  don't call the API in live mode (they say so). The village reads centres and
-  shelters from the API when signed in.
+- Signed in, the web app reads every module from the API; a production build
+  (sign-in on) never shows the sample dataset. See [launch.md](launch.md).
 - Automated tests run against the in-memory DynamoDB (`test/fake-dynamo.ts`),
   not DynamoDB itself. The fake implements the conditions and transactions
   used here, but not throttling, index propagation delay or item-size limits.
