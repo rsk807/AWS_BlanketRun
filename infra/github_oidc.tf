@@ -93,9 +93,11 @@ data "aws_iam_policy_document" "gha_deploy_web" {
     }
   }
   statement {
-    sid       = "DeployMainBranch"
-    actions   = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob"]
-    resources = ["${aws_amplify_app.web.arn}/branches/main", "${aws_amplify_app.web.arn}/branches/main/jobs/*"]
+    sid     = "DeployMainBranch"
+    actions = ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob"]
+    # CreateDeployment is authorized against branches/main/deployments/*,
+    # not the branch itself (AccessDenied in deploy-web run 50626846841).
+    resources = ["${aws_amplify_app.web.arn}/branches/main", "${aws_amplify_app.web.arn}/branches/main/jobs/*", "${aws_amplify_app.web.arn}/branches/main/deployments/*"]
   }
 }
 
