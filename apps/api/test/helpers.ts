@@ -29,13 +29,15 @@ export class FakeIdp implements IdentityProvider {
     const originJti = origin ?? `origin-${this.n}`;
     this.origins.set(`rt-${sub}-${this.n}`, originJti);
     // Shaped like a JWT (the part before the first dot keeps the old "at-sub-n" form).
-    const payload = Buffer.from(JSON.stringify({ sub, origin_jti: originJti })).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({ sub, origin_jti: originJti, exp: Math.floor(NOW / 1000) + 900 }),
+    ).toString("base64url");
     return {
       kind: "tokens",
       accessToken: `at-${sub}-${this.n}.${payload}.sig`,
       idToken: idToken(sub),
       refreshToken: `rt-${sub}-${this.n}`,
-      expiresIn: 3600,
+      expiresIn: 900,
     };
   }
   async passwordAuth(email: string, password: string): Promise<CognitoResult> {
@@ -97,7 +99,11 @@ export class FakeIdp implements IdentityProvider {
   async confirmForgotPassword(_email: string, code: string) {
     if (code !== "123456") throw new AuthError("CODE_MISMATCH");
   }
+  /** Set to make the next invitation fail (Cognito unavailable). */
+  failInvite = false;
+  deleted: string[] = [];
   async invite(email: string) {
+    if (this.failInvite) throw new AuthError("UNAVAILABLE");
     if (this.invited.some((i) => i.email === email)) throw new AuthError("USER_EXISTS");
     const sub = `sub-${this.invited.length + 1}`;
     this.invited.push({ email, sub });
@@ -109,6 +115,10 @@ export class FakeIdp implements IdentityProvider {
   async removeFromGroup() {}
   async globalSignOut(username: string) {
     this.calls.push(`signout:${username}`);
+  }
+  async deleteInvited(username: string) {
+    this.deleted.push(username);
+    this.invited = this.invited.filter((i) => i.sub !== username);
   }
 }
 

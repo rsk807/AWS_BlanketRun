@@ -1,9 +1,17 @@
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type UserConfig } from "vite";
 
-export default defineConfig({
+import { checkAuthConfig } from "./src/lib/auth-config-check";
+
+export default defineConfig(({ mode }) => {
+  const problem = checkAuthConfig({ ...loadEnv(mode, process.cwd(), ""), ...process.env });
+  if (problem) throw new Error(`Build refused: ${problem}`);
+  return config;
+});
+
+const config = {
   server: {
     port: 3000,
   },
@@ -27,4 +35,4 @@ export default defineConfig({
     }), // must come before the React plugin
     viteReact(),
   ],
-});
+} satisfies UserConfig;

@@ -25,6 +25,7 @@ import {
   SAMPLE_PRIOR_DECISIONS,
   VEHICLES,
 } from "@/data/initial-village";
+import { SAMPLE_DATA_ALLOWED } from "@/lib/auth-mode";
 import { reconcile } from "@/lib/live-entities";
 import { forecastService } from "@/services/demand-service";
 import { findPerson, findVehicle, trafficRegistry } from "@/simulation/registry";
@@ -82,7 +83,8 @@ export type OpsResult = { ok: true; message: string } | { ok: false; message: st
 export type DataMode = "sample" | "live";
 
 export interface LiveSyncState {
-  state: "loading" | "ready" | "error";
+  /** "signed-out": a production build with nobody signed in; nothing is shown. */
+  state: "loading" | "ready" | "error" | "signed-out";
   /** Epoch ms of the last successful read. */
   updatedAt: number | null;
   message: string | null;
@@ -327,15 +329,23 @@ function viewCommandFor(
   return { kind: "focus", target, nonce, facing };
 }
 
+/**
+ * Whether the sample dataset may be shown. Off in a production build (sign-in
+ * on); tests switch it to check the production path.
+ */
+export const sampleDataPolicy = { allowed: SAMPLE_DATA_ALLOWED };
+
+const SIGNED_OUT: LiveSyncState = { state: "signed-out", updatedAt: null, message: null, unplaced: [], partial: [] };
+
 export const useVillageStore = create<VillageState>((set, get) => ({
-  dataMode: "sample",
-  liveSync: null,
-  centres: INITIAL_DONATION_CENTRES,
-  shelters: INITIAL_SHELTERS,
-  volunteers: INITIAL_VOLUNTEERS,
-  vehicles: VEHICLES,
-  deliveries: INITIAL_DELIVERIES,
-  events: INITIAL_EVENTS,
+  dataMode: sampleDataPolicy.allowed ? "sample" : "live",
+  liveSync: sampleDataPolicy.allowed ? null : SIGNED_OUT,
+  centres: sampleDataPolicy.allowed ? INITIAL_DONATION_CENTRES : [],
+  shelters: sampleDataPolicy.allowed ? INITIAL_SHELTERS : [],
+  volunteers: sampleDataPolicy.allowed ? INITIAL_VOLUNTEERS : [],
+  vehicles: sampleDataPolicy.allowed ? VEHICLES : [],
+  deliveries: sampleDataPolicy.allowed ? INITIAL_DELIVERIES : [],
+  events: sampleDataPolicy.allowed ? INITIAL_EVENTS : [],
   selectedEntity: null,
   hoveredEntity: null,
   cameraPreset: "overview",
@@ -352,7 +362,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   forecasts: {},
   needs: {},
   reservations: [],
-  intake: INITIAL_INTAKE,
+  intake: sampleDataPolicy.allowed ? INITIAL_INTAKE : [],
   routeChanges: [],
   notices: [],
   layers: DEFAULT_LAYERS,
@@ -409,6 +419,8 @@ export const useVillageStore = create<VillageState>((set, get) => ({
 
   setSimPaused: (paused) => set({ simPaused: paused }),
   resetSimulation: () => {
+    // The sample scenario only; a production build has nothing to reset to.
+    if (!sampleDataPolicy.allowed) return;
     set((state) => ({
       centres: INITIAL_DONATION_CENTRES,
       shelters: INITIAL_SHELTERS,
@@ -1067,7 +1079,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
 
   toggleLayer: (layer) => set((state) => ({ layers: { ...state.layers, [layer]: !state.layers[layer] } })),
   enterLiveMode: () => {
-    if (get().dataMode === "live") return;
+    if (get().dataMode === "live" && get().liveSync?.state !== "signed-out") return;
     trafficRegistry.world = null;
     trafficRegistry.people = null;
     set((state) => ({
@@ -1149,6 +1161,34 @@ export const useVillageStore = create<VillageState>((set, get) => ({
     ),
   leaveLiveMode: () => {
     if (get().dataMode !== "live") return;
+    if (!sampleDataPolicy.allowed) {
+      // Production: signing out (or being signed out) empties the village. It
+      // never falls back to the sample dataset.
+      if (get().liveSync?.state === "signed-out") return;
+      trafficRegistry.world = null;
+      trafficRegistry.people = null;
+      set((state) => ({
+        liveSync: SIGNED_OUT,
+        centres: [],
+        shelters: [],
+        volunteers: [],
+        vehicles: [],
+        deliveries: [],
+        events: [],
+        reservations: [],
+        intake: [],
+        needs: {},
+        forecasts: {},
+        routeChanges: [],
+        notices: [],
+        simStatus: {},
+        peopleStatus: {},
+        selectedEntity: null,
+        hoveredEntity: null,
+        simNonce: state.simNonce + 1,
+      }));
+      return;
+    }
     set((state) => ({
       dataMode: "sample",
       liveSync: null,

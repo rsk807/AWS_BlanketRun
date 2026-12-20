@@ -84,6 +84,11 @@ export interface RequestRepo {
   ): Promise<{ requests: AccessRequest[]; next?: Record<string, unknown> }>;
   /** Conditional on the request still being PENDING, so it is decided once; the audit entry is in the same transaction. */
   decide(id: string, status: "APPROVED" | "REJECTED", by: string, at: string, audit: AuditInput): Promise<boolean>;
+  /**
+   * Puts an approved request back in the queue when its invitation failed.
+   * Only the admin who approved it, and only while it is still APPROVED.
+   */
+  reopen(id: string, by: string, audit: AuditInput): Promise<boolean>;
 }
 
 const userPk = (sub: string) => `USER#${sub}`;
@@ -346,6 +351,61 @@ export function dynamoRequestRepo(doc: Doc, table: string): RequestRepo {
             ],
           }),
         );
+        return true;
+      } catch (err) {
+        if (isCondition(err)) return false;
+        throw err;
+      }
+    },
+    async reopen(id, by, audit) {
+      const current = (await doc.send(new GetCommand({ TableName: table, Key: key(id), ConsistentRead: true }))).Item;
+      if (!current) return false;
+      const emailHash = typeof current.emailHash === "string" ? current.emailHash : null;
+      const reopenItem = {
+        Update: {
+          TableName: table,
+          Key: key(id),
+          UpdateExpression: "SET #s = :pending, gsi1pk = :gpk, gsi1sk = :gsk REMOVE decidedBy, decidedAt",
+          ConditionExpression: "#s = :approved AND decidedBy = :by",
+          ExpressionAttributeNames: { "#s": "status" },
+          ExpressionAttributeValues: {
+            ":pending": "PENDING",
+            ":approved": "APPROVED",
+            ":by": by,
+            ":gpk": "REQUEST#PENDING",
+            ":gsk": String(current.createdAt),
+          },
+        },
+      };
+      const attempt = async (withGuard: boolean) =>
+        doc.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              reopenItem,
+              auditItem(table, audit),
+              ...(withGuard && emailHash
+                ? [
+                    {
+                      Put: {
+                        TableName: table,
+                        Item: { ...emailGuard(emailHash), requestId: id, ttl: current.ttl },
+                        ConditionExpression: "attribute_not_exists(pk)",
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          }),
+        );
+      try {
+        await attempt(true);
+        return true;
+      } catch (err) {
+        if (!isCondition(err)) throw err;
+      }
+      // A newer request for the same email holds the guard: reopen without it.
+      try {
+        await attempt(false);
         return true;
       } catch (err) {
         if (isCondition(err)) return false;

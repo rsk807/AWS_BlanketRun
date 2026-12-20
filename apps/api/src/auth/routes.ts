@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 
+import { errorName, log } from "../log";
 import { withinRate } from "../security/rate-limit";
 import { writeAudit } from "../store/records";
-import { AuthError, idTokenClaims, type CognitoResult, type IdentityProvider } from "./cognito";
+import { AuthError, idTokenClaims, secondsLeft, type CognitoResult, type IdentityProvider } from "./cognito";
 import { originJtiOf, revokeOrigin } from "./revocation";
 
 import type { Doc } from "../store/dynamo";
@@ -230,6 +231,44 @@ async function handleCognito(deps: AuthDeps, result: CognitoResult, mfaDone = fa
   return fail(400, "UNSUPPORTED_CHALLENGE", "This sign-in step isn't supported. Contact a coordinator.");
 }
 
+/**
+ * Per-address limits on the public sign-in steps. API Gateway's route limit
+ * is shared by everyone; these stop one address from guessing passwords or
+ * TOTP codes, or from using up Cognito's daily email quota with reset
+ * requests. Generous, because many people can share one mobile-network
+ * address. Every attempt counts, before Cognito is called.
+ */
+export const SIGN_IN_LIMITS = {
+  "sign-in": {
+    limit: 90,
+    windowMs: 15 * 60_000,
+    message: "Too many sign-in attempts from this network. Wait 15 minutes and try again.",
+  },
+  recovery: {
+    limit: 10,
+    windowMs: 3600_000,
+    message: "Too many password-reset requests from this network. Try again in an hour.",
+  },
+} as const;
+
+/** Undefined when allowed; a 429 when this address is over its limit. */
+async function overLimit(deps: AuthDeps, req: AuthRequest, bucket: keyof typeof SIGN_IN_LIMITS) {
+  const rule = SIGN_IN_LIMITS[bucket];
+  try {
+    if (
+      await withinRate(deps.doc, deps.table, bucket, req.sourceIp ?? "unknown", rule.limit, rule.windowMs, deps.nowMs())
+    )
+      return undefined;
+  } catch (err) {
+    // The counter is a safeguard, not a gate: if DynamoDB can't count, sign-in
+    // still works (Cognito's own per-account lockout still applies).
+    log.warn("auth.rate_check_failed", { bucket, error: errorName(err) });
+    return undefined;
+  }
+  log.warn("auth.rate_limited", { bucket });
+  return fail(429, "TOO_MANY_ATTEMPTS", rule.message);
+}
+
 export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthResponse> {
   const refused = guard(deps, req);
   if (refused) return refused;
@@ -241,6 +280,8 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
         const password = str(b.password, 256);
         if (!email || !EMAIL.test(email) || !password)
           return fail(400, "INVALID_INPUT", "Enter your email and password.");
+        const limited = await overLimit(deps, req, "sign-in");
+        if (limited) return limited;
         return await handleCognito(deps, await deps.idp.passwordAuth(email, password));
       }
 
@@ -248,6 +289,8 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
         const challenge = b.challenge;
         const session = str(b.session, 4096);
         if (!session) return fail(400, "INVALID_SESSION", "This step has expired. Start again.");
+        const limited = await overLimit(deps, req, "sign-in");
+        if (limited) return limited;
 
         if (challenge === "MFA_SETUP" && session.startsWith("local.")) {
           const code = str(b.code, 6);
@@ -263,7 +306,9 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
             username: pending.username,
             accessToken: pending.accessToken,
             refreshToken: pending.refreshToken,
-            expiresIn: 3600,
+            // The token was issued at the password step; it has less than a
+            // full lifetime left.
+            expiresIn: secondsLeft(pending.accessToken, deps.nowMs()),
             mfaDone: true,
           });
         }
@@ -359,6 +404,8 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
       case "/auth/forgot": {
         const email = str(b.email, 254)?.trim().toLowerCase();
         if (!email || !EMAIL.test(email)) return fail(400, "INVALID_INPUT", "Enter an email address.");
+        const limited = await overLimit(deps, req, "recovery");
+        if (limited) return limited;
         try {
           await deps.idp.forgotPassword(email);
         } catch (err) {
@@ -374,6 +421,8 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
         const pw = str(b.newPassword, 256);
         if (!email || !code || !CODE.test(code) || !pw)
           return fail(400, "INVALID_INPUT", "Enter the code and a new password.");
+        const limited = await overLimit(deps, req, "recovery");
+        if (limited) return limited;
         await deps.idp.confirmForgotPassword(email, code, pw);
         return { status: 200, body: { kind: "password-reset" } };
       }
