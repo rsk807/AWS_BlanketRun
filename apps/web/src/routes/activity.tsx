@@ -3,6 +3,8 @@ import { useState } from "react";
 
 import { Panel, SourceNotice, ViewHeader } from "@/components/dashboard/dashboard-ui";
 import { ActivityList } from "@/components/hud/ActivityFeed";
+import { AuditLog } from "@/components/ops/AuditLog";
+import { useAuthUser } from "@/lib/auth-session";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { useVillageStore } from "@/store/village-store";
@@ -25,6 +27,8 @@ const FILTERS: { id: ActivityEvent["type"] | "ALL"; label: string }[] = [
 function ActivityPage() {
   const events = useVillageStore((s) => s.events);
   const live = useVillageStore((s) => s.dataMode === "live");
+  const user = useAuthUser();
+  const admin = live && user?.role === "PLATFORM_ADMIN";
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("ALL");
   const shown = filter === "ALL" ? events : events.filter((e) => e.type === filter);
   return (
@@ -63,6 +67,11 @@ function ActivityPage() {
       >
         <ActivityList events={shown} />
       </Panel>
+      {admin && (
+        <div className="mt-5">
+          <AuditLog />
+        </div>
+      )}
     </div>
   );
 }
