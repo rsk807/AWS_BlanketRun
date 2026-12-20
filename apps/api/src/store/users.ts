@@ -39,6 +39,8 @@ export interface UserRecord {
   centreIds: string[];
   createdAt: string;
   invitedBy: string | null;
+  /** The profile's scopeVersion: changes with every admin edit (status or places). */
+  version?: number;
 }
 
 export interface AccessRequest {
@@ -72,6 +74,8 @@ export interface UserRepo {
     sub: string,
     change: { status?: UserStatus; shelterIds?: string[]; centreIds?: string[] },
     audit: AuditInput,
+    /** When given, the edit applies only if the profile is still at this version. */
+    expectedVersion?: number,
   ): Promise<"ok" | "missing" | "conflict">;
 }
 
@@ -132,6 +136,7 @@ export function dynamoUserRepo(doc: Doc, table: string): UserRepo {
         status: profile.status as UserStatus,
         createdAt: String(profile.createdAt ?? ""),
         invitedBy: typeof profile.invitedBy === "string" ? profile.invitedBy : null,
+        version: Number(profile.scopeVersion ?? 0),
         shelterIds: rows.filter((r) => String(r.sk).startsWith("SCOPE#SHELTER#")).map((r) => String(r.shelterId)),
         centreIds: rows.filter((r) => String(r.sk).startsWith("SCOPE#CENTRE#")).map((r) => String(r.centreId)),
       };
@@ -205,11 +210,13 @@ export function dynamoUserRepo(doc: Doc, table: string): UserRepo {
         throw err;
       }
     },
-    async update(sub, change, audit) {
+    async update(sub, change, audit, expectedVersion) {
       const rows = await load(sub);
       const profile = rows.find((r) => r.sk === "PROFILE");
       if (!profile) return "missing";
       const seen = Number(profile.scopeVersion ?? 0);
+      // The admin's screen was out of date: refuse rather than overwrite.
+      if (expectedVersion !== undefined && expectedVersion !== seen) return "conflict";
       const items: NonNullable<ConstructorParameters<typeof TransactWriteCommand>[0]["TransactItems"]> = [];
       if (change.shelterIds !== undefined || change.centreIds !== undefined) {
         const current = new Set(rows.filter((r) => String(r.sk).startsWith("SCOPE#")).map((r) => String(r.sk)));
