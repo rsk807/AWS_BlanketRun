@@ -24,6 +24,8 @@ import {
  *   AWS_PROFILE=BlanketRun E2E_API=https://<api> E2E_STATE=/path/state.json \
  *     bun apps/api/scripts/e2e-live.ts <mode>
  *
+ * - preflight:    read-only (no sign-in): HTTPS, routing, authorizer, CORS,
+ *                 the auth origin and CSRF guards.
  * - run:          writes. Creates e2e- people and places, drives every workflow.
  * - verify:       read-only (DynamoDB reads, no sign-in): hold expiry, and the
  *                 hourly demand suggestion once the cold-wave job has run.
@@ -56,7 +58,8 @@ const STATE = process.env.E2E_STATE ?? "";
 const MAILBOX = process.env.E2E_MAILBOX ?? "";
 
 if (process.env.AWS_ACCESS_KEY_ID) throw new Error("STOP: env credentials set; use the BlanketRun profile only.");
-if (!API || !STATE || !MAILBOX.includes("@")) throw new Error("Set E2E_API, E2E_STATE and E2E_MAILBOX.");
+if (!API || !STATE) throw new Error("Set E2E_API and E2E_STATE (and E2E_MAILBOX for run).");
+if (process.argv[2] === "run" && !MAILBOX.includes("@")) throw new Error("Set E2E_MAILBOX for run.");
 
 // Env credentials are refused above, so this resolves the named profile only.
 const credentials = defaultProvider({ profile: PROFILE });
@@ -85,16 +88,25 @@ interface Person {
 }
 interface State {
   runId: string;
+  /** Per-run ids, so no run ever reuses another's records or accounts. */
+  ids: { centre: string; shelter: string; van: string };
   startedAt: string;
   people: Record<string, Person>;
   expiryHold?: { requestId: string; claimedAt: number; availableBefore: number };
   plan?: CleanupPlan;
   checks?: Check[];
 }
-const load = (): State => JSON.parse(readFileSync(STATE, "utf8")) as State;
+const load = (): State => {
+  const s = JSON.parse(readFileSync(STATE, "utf8")) as State;
+  if (!s.ids) throw new Error("This state file is from an older run format; it can't be resumed.");
+  runTag = s.runId;
+  return s;
+};
 const save = (s: State) => writeFileSync(STATE, JSON.stringify(s, null, 2), { mode: 0o600 });
 
-const mail = (tag: string) => MAILBOX.replace("@", `+e2e-${tag}@`);
+/** A fresh plus-address per run and role, e.g. you+e2e-1a2b3c4d-admin@example.com. */
+let runTag = "";
+const mail = (tag: string) => MAILBOX.replace("@", `+e2e-${runTag}-${tag}@`);
 const password = () => `E2e-${randomBytes(12).toString("base64url")}9!`;
 
 /* -------------------------------------------------------------------- TOTP */
@@ -232,11 +244,16 @@ function listen(body: Record<string, unknown>, token: string) {
 /* -------------------------------------------------------------------- run */
 
 async function run() {
-  if (existsSync(STATE)) throw new Error(`${STATE} exists: run cleanup first.`);
-  const s: State = { runId: randomUUID().slice(0, 8), startedAt: new Date().toISOString(), people: {} };
-  const centre = "e2e-centre";
-  const shelter = "e2e-shelter";
-  const van = "e2e-van";
+  if (existsSync(STATE)) throw new Error(`${STATE} exists: use a new E2E_STATE path for a fresh run.`);
+  const runId = randomUUID().slice(0, 8);
+  runTag = runId;
+  const s: State = {
+    runId,
+    ids: { centre: `e2e-centre-${runId}`, shelter: `e2e-shelter-${runId}`, van: `e2e-van-${runId}` },
+    startedAt: new Date().toISOString(),
+    people: {},
+  };
+  const { centre, shelter, van } = s.ids;
   const people = s.people;
   save(s);
 
@@ -474,6 +491,17 @@ async function run() {
     size: "ADULT",
   });
   check("intake check accepts 18 and rejects 2", p1.status === 200, p1);
+  const sized = (
+    (await call(centreMgr, "GET", `/v1/centres/${centre}/intake`)).body.intake as {
+      intakeId: string;
+      garmentSize?: string;
+    }[]
+  ).find((i) => i.intakeId === intakeId);
+  check(
+    "intake stores the garment size (needs PR #24 deployed)",
+    sized?.garmentSize === "ADULT",
+    sized?.garmentSize ?? "not stored",
+  );
   const p2 = await call(centreMgr, "POST", `/v1/centres/${centre}/intake/${intakeId}/process`, {
     accepted: 18,
     rejected: 2,
@@ -606,7 +634,44 @@ async function run() {
     [...actions],
   );
 
-  // 14. Suspension.
+  // 14. Session lifecycle: cookie, refresh, logout (a separate viewer session).
+  const raw = await fetch(`${API}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN, "x-br-csrf": "1" },
+    body: JSON.stringify({ email: people.viewer!.email, password: people.viewer!.password }),
+  });
+  const setCookie = raw.headers.getSetCookie().find((c) => c.startsWith("__Host-br_session=")) ?? "";
+  check(
+    "session cookie is __Host-, HttpOnly, Secure, SameSite=Strict, Path=/",
+    ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"].every((x) => setCookie.includes(x)),
+    setCookie.replace(/=[^;]+/, "=<redacted>"),
+  );
+  check(
+    "the session id never appears in the response body",
+    !JSON.stringify(await raw.json()).includes(setCookie.split(";")[0]!.split("=")[1]!),
+  );
+  const cookie = setCookie.split(";")[0]!;
+  const withCookie = (path: string) =>
+    fetch(`${API}/auth/${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: ORIGIN, "x-br-csrf": "1", cookie },
+      body: "{}",
+    });
+  const refreshed = await withCookie("refresh");
+  check(
+    "refresh with the session cookie issues a new access token",
+    refreshed.status === 200 && Boolean(((await refreshed.json()) as { accessToken?: string }).accessToken),
+    refreshed.status,
+  );
+  check(
+    "refresh without the CSRF header is refused",
+    (await fetch(`${API}/auth/refresh`, { method: "POST", headers: { origin: ORIGIN, cookie }, body: "{}" })).status ===
+      403,
+  );
+  check("logout succeeds", (await withCookie("logout")).status === 200);
+  check("after logout, the same cookie can't refresh", (await withCookie("refresh")).status === 401);
+
+  // 15. Suspension.
   const susp = await call(admin, "PATCH", `/v1/users/${people.viewer!.sub}`, { status: "SUSPENDED" });
   check("admin suspends the viewer", susp.status === 200, susp);
   const suspLogin = await auth("login", { email: people.viewer!.email, password: people.viewer!.password });
@@ -614,7 +679,7 @@ async function run() {
   const suspData = await call(viewer, "GET", "/v1/shelters");
   check("a suspended account's existing token is refused by the data API", suspData.status === 403, suspData.status);
 
-  // 15. Live events arrived for what changed.
+  // 16. Live events arrived for what changed.
   await new Promise((r) => setTimeout(r, 5_000));
   check("AppSync Events delivered change events during the run", rt.events.length > 0, [...new Set(rt.events)]);
   rt.close();
@@ -629,8 +694,7 @@ async function later() {
   const s = load();
   const admin = await signIn(s.people.admin!);
   save(s);
-  const centre = "e2e-centre";
-  const shelter = "e2e-shelter";
+  const { centre, shelter } = s.ids;
   if (s.expiryHold) {
     const waited = (Date.now() - s.expiryHold.claimedAt) / 60_000;
     if (waited < 16) {
@@ -836,7 +900,7 @@ type NeedView = {
  */
 async function decide() {
   const s = load();
-  const shelter = "e2e-shelter";
+  const { shelter } = s.ids;
   const manager = s.people.shelter;
   if (!manager?.sub) throw new Error("No e2e shelter manager in the state file.");
   const profile = await doc.send(
@@ -856,6 +920,12 @@ async function decide() {
 
   const token = await signIn(manager);
   check("e2e shelter manager signs in", Boolean(token));
+  const forecast = await call(token, "GET", `/v1/shelters/${shelter}/forecast`);
+  check(
+    "GET /v1/shelters/{id}/forecast serves the stored forecast (needs PR #24 deployed)",
+    forecast.status === 200 && Boolean(forecast.body.forecast),
+    forecast.status,
+  );
   const viaApi = await call(token, "GET", `/v1/shelters/${shelter}/needs/${period}`);
   check(
     "API serves the same revision to the manager",
@@ -930,7 +1000,7 @@ async function decide() {
   }[];
   const needs = entries.filter((e) => e.action.startsWith("need."));
   check(
-    "audit: exactly one need.accept for e2e-shelter blankets, by the manager",
+    "audit: exactly one need.accept for the e2e shelter's blankets, by the manager",
     needs.length === 1 &&
       needs[0]?.action === "need.accept" &&
       needs[0].actor === manager.sub &&
@@ -972,7 +1042,7 @@ async function verify() {
         new GetCommand({
           TableName: TABLE,
           ConsistentRead: true,
-          Key: { pk: "CENTRE#e2e-centre", sk: "ITEM#THERMAL_BLANKET" },
+          Key: { pk: `CENTRE#${s.ids.centre}`, sk: "ITEM#THERMAL_BLANKET" },
         }),
       );
       const st = stock.Item as { available?: number; held?: number } | undefined;
@@ -984,7 +1054,7 @@ async function verify() {
       TableName: TABLE,
       ConsistentRead: true,
       KeyConditionExpression: "pk = :p",
-      ExpressionAttributeValues: { ":p": "SHELTER#e2e-shelter" },
+      ExpressionAttributeValues: { ":p": `SHELTER#${s.ids.shelter}` },
     }),
   );
   const profile = (items.Items ?? []).find((i) => i.sk === "PROFILE") as
@@ -1030,18 +1100,92 @@ async function verify() {
   }
 }
 
+/**
+ * Read-only: HTTPS, routing, the JWT authorizer, CORS and the auth origin
+ * guard. No sign-in, no records, safe to run at any time.
+ */
+async function preflight() {
+  const url = new URL(API);
+  check("API base is HTTPS", url.protocol === "https:", url.protocol);
+  const me = await fetch(`${API}/v1/me`);
+  check(
+    "TLS handshake succeeds and /v1/* reaches the JWT authorizer (401 without a token)",
+    me.status === 401,
+    me.status,
+  );
+  const route = await fetch(`${API}/v1/reservations`);
+  check(
+    "an unknown-to-the-caller route is still behind the authorizer (401, not 404)",
+    route.status === 401,
+    route.status,
+  );
+  const pre = await fetch(`${API}/v1/me`, {
+    method: "OPTIONS",
+    headers: {
+      origin: ORIGIN,
+      "access-control-request-method": "GET",
+      "access-control-request-headers": "authorization",
+    },
+  });
+  check(
+    "CORS preflight allows the app origin with credentials",
+    pre.headers.get("access-control-allow-origin") === ORIGIN &&
+      pre.headers.get("access-control-allow-credentials") === "true",
+    {
+      status: pre.status,
+      origin: pre.headers.get("access-control-allow-origin"),
+      credentials: pre.headers.get("access-control-allow-credentials"),
+    },
+  );
+  const authPre = await fetch(`${API}/auth/login`, {
+    method: "OPTIONS",
+    headers: {
+      origin: ORIGIN,
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type,x-br-csrf",
+    },
+  });
+  check(
+    "CORS preflight allows the CSRF header on /auth",
+    (authPre.headers.get("access-control-allow-headers") ?? "").toLowerCase().includes("x-br-csrf"),
+    authPre.headers.get("access-control-allow-headers"),
+  );
+  const evil = await fetch(`${API}/v1/me`, {
+    method: "OPTIONS",
+    headers: { origin: "https://evil.example", "access-control-request-method": "GET" },
+  });
+  check(
+    "CORS does not allow other origins",
+    evil.headers.get("access-control-allow-origin") !== "https://evil.example",
+    evil.headers.get("access-control-allow-origin"),
+  );
+  const guard = await fetch(`${API}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://evil.example", "x-br-csrf": "1" },
+    body: "{}",
+  });
+  check("auth API refuses other origins before doing anything (403)", guard.status === 403, guard.status);
+  const csrf = await fetch(`${API}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: "{}",
+  });
+  check("auth API refuses a request without the CSRF header (403)", csrf.status === 403, csrf.status);
+}
+
 /* -------------------------------------------------------------------- main */
 
 const mode = process.argv[2];
 await accountOk();
 try {
-  if (mode === "run") await run();
+  if (mode === "preflight") await preflight();
+  else if (mode === "run") await run();
   else if (mode === "later") await later();
   else if (mode === "verify") await verify();
   else if (mode === "decide") await decide();
   else if (mode === "cleanup-plan") await cleanupPlan();
   else if (mode === "cleanup") await cleanupApply();
-  else throw new Error("mode: run | verify | decide | later | cleanup-plan | cleanup");
+  else throw new Error("mode: preflight | run | verify | decide | later | cleanup-plan | cleanup");
 } finally {
   const failed = checks.filter((c) => !c.ok).length;
   if (checks.length) out(`\n${checks.length - failed} passed, ${failed} failed`);
