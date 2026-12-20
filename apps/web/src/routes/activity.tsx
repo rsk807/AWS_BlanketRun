@@ -40,7 +40,7 @@ function ActivityPage() {
       <SourceNotice>
         {live
           ? "Live activity from Blanket Run: today's audit log for administrators, stock movements at the centres for everyone else."
-          : "Session log for the sample scenario. It resets when the scenario restarts."}
+          : "Activity in this demonstration, generated in your browser. It resets when the scenario restarts."}
       </SourceNotice>
       <Panel
         id="activity"

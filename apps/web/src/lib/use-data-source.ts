@@ -28,7 +28,7 @@ export function describeDataSource(
   sync: LiveSyncState | null | undefined,
   nowMs: number,
 ): DataSourceStatus {
-  if (mode === "sample" || !sync) return { ...DATA_SOURCE, short: `${DATA_SOURCE.label} · not live` };
+  if (mode === "sample" || !sync) return { ...DATA_SOURCE, short: `${DATA_SOURCE.label} · illustrative data` };
   const at = sync.updatedAt ? formatLocalTime(sync.updatedAt) : null;
   if (sync.state === "signed-out")
     return {

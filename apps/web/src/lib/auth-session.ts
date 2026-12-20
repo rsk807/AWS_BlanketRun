@@ -26,6 +26,11 @@ export function restoreSessionOnce() {
   restoring = refreshSession().catch(() => null);
 }
 
+/** Resolves once the first-load session check has answered (at once when sign-in is off). */
+export function whenSessionSettled(): Promise<unknown> {
+  return restoring ?? Promise.resolve();
+}
+
 export const ROLE_LABEL: Record<Role, string> = {
   PLATFORM_ADMIN: "Platform admin",
   COLLECTION_CENTRE_MANAGER: "Centre manager",

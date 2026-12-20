@@ -452,6 +452,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
           </div>
+          {/* Phones have no top-bar pill: say when the data is illustrative or out of date. */}
+          {DATA_SOURCE.kind === "sample" ? (
+            <p className="flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-[12px] text-ink-3">
+              <span className="size-1.5 shrink-0 rounded-full bg-ink-3" aria-hidden />
+              {DATA_SOURCE.label}: illustrative data, not real operations.
+              <Link to="/login" search={{ next: pathname }} className="ml-auto font-medium text-ink-2 underline">
+                Sign in
+              </Link>
+            </p>
+          ) : (
+            DATA_SOURCE.stale && (
+              <p
+                role="status"
+                className="flex items-start gap-1.5 border-t border-line px-3 py-1.5 text-[12px] text-ink-3"
+              >
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-400" aria-hidden />
+                <span>
+                  <span className="font-medium text-ink-2">{DATA_SOURCE.short}.</span> {DATA_SOURCE.detail}
+                </span>
+              </p>
+            )
+          )}
         </header>
         {mobileMenuOpen && <MobileDrawer pathname={pathname} onClose={closeMenu} />}
 

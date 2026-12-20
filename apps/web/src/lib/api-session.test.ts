@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
-import { apiFetch, ApiError, authPost, currentUser, refreshSession, resetSessionForTests } from "./api-session";
+import {
+  apiFetch,
+  ApiError,
+  authPost,
+  currentUser,
+  refreshSession,
+  resetSessionForTests,
+  sessionUnreachable,
+} from "./api-session";
 import { toAuthResult } from "./cognito-auth-adapter";
 
 const BASE = "https://api.example.org";
@@ -107,5 +115,37 @@ test("service replies map onto the screens' results", () => {
     challenge: "MFA_SETUP",
     session: "s",
     secretCode: "K",
+  });
+});
+
+describe("why there is no session (decides demonstration vs. error)", () => {
+  test("a refused refresh is a real sign-out", async () => {
+    mockFetch(() => json(401, { kind: "error", code: "SESSION_EXPIRED", message: "Sign in again." }));
+    expect(await refreshSession()).toBeNull();
+    expect(sessionUnreachable()).toBe(false);
+  });
+
+  test("a network failure is not: the user may still be signed in", async () => {
+    mockFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    expect(await refreshSession()).toBeNull();
+    expect(sessionUnreachable()).toBe(true);
+  });
+
+  test("a gateway error without a reply is not either", async () => {
+    mockFetch(() => new Response("Service Unavailable", { status: 503 }));
+    expect(await refreshSession()).toBeNull();
+    expect(sessionUnreachable()).toBe(true);
+  });
+
+  test("a successful refresh clears it", async () => {
+    mockFetch(() => {
+      throw new TypeError("Failed to fetch");
+    });
+    await refreshSession();
+    mockFetch(() => json(200, { kind: "signed-in", user, accessToken: "at", expiresAt: Date.now() + 3_600_000 }));
+    await refreshSession();
+    expect(sessionUnreachable()).toBe(false);
   });
 });

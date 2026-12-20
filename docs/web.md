@@ -1,9 +1,13 @@
 # Web app (`apps/web`)
 
 TanStack Start (React 19, Vite) prerendered to static HTML and hosted on
-Amplify. Everything runs in the browser on a **sample dataset**: no backend,
-database or AWS service is connected. Every page says so, and nothing is
-presented as live data.
+Amplify. Signed in, every page reads live data from the API. Signed out (and
+in a build without sign-in) the app shows the **interactive demonstration**:
+an illustrative dataset that runs entirely in the browser and never calls the
+API. Every page labels it, and nothing in it is presented as live data. The
+demonstration appears only once the visitor is confirmed signed out; if the
+session check can't reach the server, the page shows a connection error
+instead.
 
 ```bash
 bun install
@@ -250,7 +254,7 @@ Not shown, because the API doesn't provide it yet: volunteers and vans,
 shelter capacity and district. See [backend.md](backend.md), "Village
 entities".
 
-## Data: what is sample, simulated or real
+## Data in the demonstration: what is illustrative, simulated or real
 
 | Source | Kind | Notes |
 |---|---|---|

@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { WorkspacePanel } from "@/components/layout/WorkspacePanel";
 import { NavigationHelp, VillageToolbar } from "@/components/navigation/VillageToolbar";
 import { VillageTextAlternative } from "@/components/scene/VillageTextAlternative";
+import { useDataSource } from "@/lib/use-data-source";
 import { useVillageStore } from "@/store/village-store";
 
 import { ActivityFeed } from "./ActivityFeed";
@@ -39,6 +40,7 @@ export function VillageWorkspace({ scene }: { scene: ReactNode }) {
   const focusEntity = useVillageStore((s) => s.focusEntity);
   const [helpOpen, setHelpOpen] = useState(false);
   const desktop = useIsDesktop();
+  const dataSource = useDataSource();
 
   // Escape returns to the village overview from any selection.
   useEffect(() => {
@@ -73,6 +75,15 @@ export function VillageWorkspace({ scene }: { scene: ReactNode }) {
           {scene}
           <VillageTextAlternative />
           <div className="pointer-events-none absolute inset-0 z-30">
+            {/* Phones and tablets: the activity feed that names the data source is hidden. */}
+            {dataSource.kind === "sample" && (
+              <p
+                title={dataSource.detail}
+                className="glass absolute left-3 top-3 rounded-md px-2.5 py-1 text-[12px] text-slate-300 lg:hidden"
+              >
+                {dataSource.label}
+              </p>
+            )}
             {helpOpen && (
               <div className="absolute right-3 top-3">
                 <NavigationHelp onClose={() => setHelpOpen(false)} />

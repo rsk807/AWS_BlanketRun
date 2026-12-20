@@ -291,8 +291,10 @@ DynamoDB stream → `blanketrun-events-publisher` → AppSync Events namespace
   are read from the table every time). The manager's open screen keeps
   showing its old edit controls until they reload or their session refreshes
   (at most 15 minutes); the API refuses anything outside the new scope.
-- Signed in, the web app reads every module from the API; a production build
-  (sign-in on) never shows the sample dataset. See [launch.md](launch.md).
+- Signed in, the web app reads every module from the API and never shows the
+  demonstration dataset, not even after an error. Signed out, it shows the
+  labelled demonstration, which runs in the browser and calls no API. See
+  [web.md](web.md).
 - Automated tests run against the in-memory DynamoDB (`test/fake-dynamo.ts`),
   not DynamoDB itself. The fake implements the conditions and transactions
   used here, but not throttling, index propagation delay or item-size limits.
