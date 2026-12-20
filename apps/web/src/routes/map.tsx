@@ -321,6 +321,7 @@ function NoLocation() {
 }
 
 function MapPage() {
+  const liveMap = useVillageStore((s) => s.dataMode === "live");
   const centres = useVillageStore((s) => s.centres);
   const shelters = useVillageStore((s) => s.shelters);
   const selected = useVillageStore((s) => s.selectedEntity);
@@ -488,8 +489,9 @@ function MapPage() {
               )}
             </ul>
             <p className="border-t border-line px-4 py-2 text-[12px] leading-snug text-ink-3">
-              Sample locations in Delhi for the demo dataset. Volunteers appear only with consent; none have shared a
-              location.
+              {liveMap
+                ? "Locations as recorded for each centre and shelter. Vans have no live position: Blanket Run doesn't track them."
+                : "Sample locations in Delhi for the demo dataset. Volunteers appear only with consent; none have shared a location."}
             </p>
           </aside>
         </WorkspacePanel>

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import { buildSnapshot } from "@/lib/live-entities";
 
-import { useVillageStore } from "./village-store";
+import { sampleDataPolicy, useVillageStore } from "./village-store";
 
 const store = () => useVillageStore.getState();
 const snap = (occupancy = 30) =>
@@ -100,5 +100,47 @@ describe("live mode", () => {
     expect(store().dataMode).toBe("sample");
     expect(store().centres.length).toBeGreaterThan(0);
     expect(store().volunteers.length).toBeGreaterThan(0);
+  });
+});
+
+describe("production build (sample data not allowed)", () => {
+  afterEach(() => {
+    sampleDataPolicy.allowed = true;
+  });
+
+  test("signing out empties the village instead of showing the sample dataset", () => {
+    sampleDataPolicy.allowed = false;
+    store().enterLiveMode();
+    store().applyLiveSnapshot(snap());
+    expect(store().shelters.map((s) => s.id)).toEqual(["s-live"]);
+    store().leaveLiveMode();
+    expect(store().dataMode).toBe("live");
+    expect(store().liveSync?.state).toBe("signed-out");
+    expect(store().centres).toEqual([]);
+    expect(store().shelters).toEqual([]);
+    expect(store().volunteers).toEqual([]);
+    expect(store().vehicles).toEqual([]);
+    expect(store().deliveries).toEqual([]);
+    expect(store().events).toEqual([]);
+    expect(store().intake).toEqual([]);
+  });
+
+  test("the sample scenario can't be restarted", () => {
+    sampleDataPolicy.allowed = false;
+    store().enterLiveMode();
+    store().leaveLiveMode();
+    store().resetSimulation();
+    expect(store().centres).toEqual([]);
+    expect(store().intake).toEqual([]);
+  });
+
+  test("a later sign-in reads live data again", () => {
+    sampleDataPolicy.allowed = false;
+    store().enterLiveMode();
+    store().leaveLiveMode();
+    store().enterLiveMode();
+    expect(store().liveSync?.state).toBe("loading");
+    store().applyLiveSnapshot(snap(12));
+    expect(store().shelters[0]?.occupancy).toBe(12);
   });
 });
