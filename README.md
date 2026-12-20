@@ -345,8 +345,8 @@ Team **Beyond Bytes**:
 - **Yashraj Narke** ([@yashraj-n](https://github.com/yashraj-n)): repository
   and OpenTofu infrastructure foundation, CI and deploy workflows, Amplify
   hosting, early UI scaffolding
-- **Ashish Sharma**
-- **Vanshika Kaushal**: production operations alert recipient
+- **Ashish Sharma**: research and project leadership
+- **Vanshika Kaushal**: research, team coordination and operations alerts
 
 Details: [submission/README.md, section Q](submission/README.md#q-team-and-individual-contributions).
 

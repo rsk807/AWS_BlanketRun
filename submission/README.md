@@ -846,18 +846,25 @@ Author of the project's foundation (21 commits).
 - **Early UI scaffolding** for the first version of the interface.
 - Subscribed to production operations alerts.
 
-### Ashish Sharma
+### Ashish Sharma: research and project leadership
 
-Team member of Beyond Bytes. *Contribution summary to be confirmed by the
-team: no commits, reviews or project records under this name were found in
-the repository.*
+Contributions outside the codebase, as recorded by the team.
 
-### Vanshika Kaushal
+- **Leadership:** team coordination, planning and keeping the project on
+  track through to submission.
+- **Research:** the winter-relief problem space, covering how donations,
+  shelters and volunteers are coordinated today and where the gaps are.
+  This shaped the problem statement and scope.
 
-Team member of Beyond Bytes. Verified: confirmed recipient of the production
-operations alerts (cold-wave warnings and system alarms via Amazon SNS).
-*Further contribution summary to be confirmed by the team: no commits or
-reviews under this name were found in the repository.*
+### Vanshika Kaushal: research and operations
+
+Contributions outside the codebase, as recorded by the team.
+
+- **Research:** stakeholder needs across donors, collection centres, shelters
+  and volunteers, which informed the roles and workflows.
+- **Leadership:** shared team coordination and presentation of the project.
+- **Operations:** a confirmed recipient of the production operations alerts
+  (cold-wave warnings and system alarms via Amazon SNS).
 
 ### Shared team achievements
 
