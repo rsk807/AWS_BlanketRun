@@ -31,9 +31,11 @@ import {
  *                 Accepts tonight's blankets, then checks a stale-revision 409.
  * - later:        writes (sign-ins, a demand decision). Demand decisions through
  *                 the API, including a stale-revision refusal.
- * - cleanup-plan: read-only. Lists exactly what cleanup would delete and keep.
- * - cleanup:      writes. Deletes the e2e Cognito users and e2e records; keeps
- *                 the audit log and job history, and lists them.
+ * - cleanup-plan: read-only. Lists and saves the exact users and keys cleanup
+ *                 may delete, and what it keeps.
+ * - cleanup:      writes. Deletes exactly that saved plan (if under 15 minutes
+ *                 old), re-checking each item, then reads AWS back. Keeps the
+ *                 audit log, job history and cached forecasts.
  *
  * Every record and user it creates is prefixed e2e-, invitations go to
  * plus-addresses of E2E_MAILBOX, and it refuses to run outside account
@@ -86,6 +88,7 @@ interface State {
   startedAt: string;
   people: Record<string, Person>;
   expiryHold?: { requestId: string; claimedAt: number; availableBefore: number };
+  plan?: CleanupPlan;
   checks?: Check[];
 }
 const load = (): State => JSON.parse(readFileSync(STATE, "utf8")) as State;
@@ -677,64 +680,132 @@ async function later() {
 
 /* ---------------------------------------------------------------- cleanup */
 
+type Key = { pk: string; sk: string };
+interface CleanupPlan {
+  at: number;
+  users: { email: string; username: string; sub: string }[];
+  keys: (Key & { why: string })[];
+  auditKept: Key[];
+  sharedKept: Key[];
+}
+
+/** Why a record counts as e2e, or null. Only e2e ids and the e2e users' subs/plus-addresses qualify. */
+function e2eMarker(item: Record<string, unknown>, subs: string[]): string | null {
+  const key = `${String(item.pk)} ${String(item.sk)}`;
+  if (key.includes("e2e-")) return "key names an e2e- id";
+  const sub = subs.find((x) => key.includes(x));
+  if (sub) return `key names e2e user ${sub}`;
+  const body = JSON.stringify(item);
+  if (body.includes("+e2e-")) return "record holds an e2e plus-address";
+  const owner = subs.find((x) => body.includes(x));
+  if (owner) return `record belongs to e2e user ${owner}`;
+  if (body.includes("e2e-")) return "record names an e2e- id";
+  return null;
+}
+
 /**
- * Deletes (or, with dryRun, only lists) the e2e Cognito users and every
- * record that names an e2e id, e2e plus-address or e2e user. Never touched:
- * the audit log (listed instead), job run records and locks, and cached
- * forecasts, which are keyed by coordinates and expire on their own.
+ * Read-only. Lists, and saves to the state file, the exact Cognito users and
+ * record keys cleanup may delete. Never in the plan: the audit log, job run
+ * records and locks, and cached forecasts (keyed by coordinates, shared).
  */
-async function cleanup(dryRun: boolean) {
+async function cleanupPlan() {
   const s = load();
-  const verb = dryRun ? "would delete" : "deleted";
-  const subs = Object.values(s.people)
-    .map((p) => p.sub)
-    .filter((x): x is string => Boolean(x));
-  for (const p of Object.values(s.people)) {
-    try {
-      if (dryRun) {
-        const u = await idp.send(new AdminGetUserCommand({ UserPoolId: POOL, Username: p.email }));
-        out(`${verb} Cognito user ${p.email} (${u.UserStatus ?? "?"})`);
-      } else {
-        await idp.send(new AdminDeleteUserCommand({ UserPoolId: POOL, Username: p.email }));
-        out(`${verb} Cognito user ${p.email}`);
-      }
-    } catch (err) {
-      out(`Cognito user ${p.email}: ${(err as Error).name}`);
-    }
+  const people = Object.entries(s.people);
+  const subs = people.map(([, p]) => p.sub).filter((x): x is string => Boolean(x));
+  const users: CleanupPlan["users"] = [];
+  for (const [tag, p] of people) {
+    if (!p.email.includes("+e2e-")) throw new Error(`STOP: ${tag} is not an e2e plus-address`);
+    const u = await idp.send(new AdminGetUserCommand({ UserPoolId: POOL, Username: p.email }));
+    const sub = u.UserAttributes?.find((a) => a.Name === "sub")?.Value ?? "";
+    if (sub !== p.sub) throw new Error(`STOP: ${p.email} has sub ${sub}, the run recorded ${String(p.sub)}`);
+    users.push({ email: p.email, username: u.Username ?? "", sub });
+    out(`user  ${tag.padEnd(7)} ${p.email}  sub ${sub}  username ${u.Username ?? "?"}  ${u.UserStatus ?? "?"}`);
   }
-  const mine = (v: unknown) => {
-    const t = typeof v === "string" ? v : JSON.stringify(v ?? "");
-    return t.includes("e2e-") || subs.some((x) => t.includes(x));
-  };
-  const kept: string[] = [];
-  const shared: string[] = [];
-  let count = 0;
+  const plan: CleanupPlan = { at: Date.now(), users, keys: [], auditKept: [], sharedKept: [] };
   let start: Record<string, unknown> | undefined;
   do {
     const page = await doc.send(new ScanCommand({ TableName: TABLE, ConsistentRead: true, ExclusiveStartKey: start }));
     for (const item of page.Items ?? []) {
-      if (!mine(item)) continue;
-      const pk = String(item.pk);
-      const sk = String(item.sk);
-      if (/^(RUN|LOCK)#/.test(pk)) {
-        shared.push(`${pk} ${sk}`);
-        continue;
-      }
-      if (pk.startsWith("AUDIT#")) {
-        kept.push(`${pk} ${sk} ${String(item.action ?? "")}`);
-        continue;
-      }
-      if (dryRun) out(`${verb} ${pk} | ${sk}`);
-      else await doc.send(new DeleteCommand({ TableName: TABLE, Key: { pk: item.pk, sk: item.sk } }));
-      count++;
+      const why = e2eMarker(item, subs);
+      if (!why) continue;
+      const key = { pk: String(item.pk), sk: String(item.sk) };
+      if (key.pk.startsWith("AUDIT#")) plan.auditKept.push(key);
+      else if (/^(RUN|LOCK|FORECAST)#/.test(key.pk)) plan.sharedKept.push(key);
+      else plan.keys.push({ ...key, why });
     }
     start = page.LastEvaluatedKey;
   } while (start);
-  out(`${verb} ${count} e2e records.`);
-  out(`Kept, job history that mentions e2e ids (${shared.length}):`);
-  for (const k of shared) out(`  ${k}`);
-  out(`Kept, audit log entries (${kept.length}):`);
-  for (const k of kept) out(`  ${k}`);
+  plan.keys.sort((a, b) => `${a.pk}|${a.sk}`.localeCompare(`${b.pk}|${b.sk}`));
+  for (const k of plan.keys) out(`record ${k.pk} | ${k.sk}   (${k.why})`);
+  out(`\n${users.length} Cognito users and ${plan.keys.length} records planned for deletion.`);
+  out(
+    `Kept: ${plan.auditKept.length} audit entries; ${plan.sharedKept.length} job/lock/forecast records mention e2e ids.`,
+  );
+  for (const k of plan.sharedKept) out(`  kept ${k.pk} | ${k.sk}`);
+  s.plan = plan;
+  save(s);
+}
+
+/** Writes. Deletes exactly the saved plan, re-checking each item is still e2e just before deleting it. */
+async function cleanupApply() {
+  const s = load();
+  const plan = s.plan;
+  if (!plan) throw new Error("Run cleanup-plan first.");
+  if (Date.now() - plan.at > 15 * 60_000) throw new Error("The plan is over 15 minutes old: run cleanup-plan again.");
+  const subs = plan.users.map((u) => u.sub);
+  const failures: string[] = [];
+  for (const u of plan.users) {
+    try {
+      const now = await idp.send(new AdminGetUserCommand({ UserPoolId: POOL, Username: u.email }));
+      const sub = now.UserAttributes?.find((a) => a.Name === "sub")?.Value;
+      if (sub !== u.sub) {
+        failures.push(`user ${u.email}: sub changed, not deleted`);
+        continue;
+      }
+      await idp.send(new AdminDeleteUserCommand({ UserPoolId: POOL, Username: u.email }));
+      out(`deleted Cognito user ${u.email} (${u.sub})`);
+    } catch (err) {
+      failures.push(`user ${u.email}: ${(err as Error).name}`);
+    }
+  }
+  let deleted = 0;
+  for (const k of plan.keys) {
+    const got = await doc.send(new GetCommand({ TableName: TABLE, ConsistentRead: true, Key: { pk: k.pk, sk: k.sk } }));
+    if (!got.Item) {
+      out(`already gone ${k.pk} | ${k.sk}`);
+      continue;
+    }
+    if (!e2eMarker(got.Item, subs)) {
+      failures.push(`${k.pk} | ${k.sk}: no longer an e2e record, not deleted`);
+      continue;
+    }
+    await doc.send(new DeleteCommand({ TableName: TABLE, Key: { pk: k.pk, sk: k.sk } }));
+    deleted++;
+  }
+  out(`deleted ${deleted} of ${plan.keys.length} planned records.`);
+  for (const f of failures) out(`FAILURE ${f}`);
+
+  // Read back.
+  for (const u of plan.users) {
+    const gone = await idp
+      .send(new AdminGetUserCommand({ UserPoolId: POOL, Username: u.email }))
+      .then(() => false)
+      .catch((err: Error) => err.name === "UserNotFoundException");
+    check(`Cognito user gone: ${u.email}`, gone);
+  }
+  let left = 0;
+  for (const k of plan.keys) {
+    const got = await doc.send(new GetCommand({ TableName: TABLE, ConsistentRead: true, Key: { pk: k.pk, sk: k.sk } }));
+    if (got.Item) left++;
+  }
+  check("every planned record is gone", left === 0, left);
+  let audit = 0;
+  for (const k of plan.auditKept) {
+    const got = await doc.send(new GetCommand({ TableName: TABLE, ConsistentRead: true, Key: k }));
+    if (got.Item) audit++;
+  }
+  check(`all ${plan.auditKept.length} audit entries preserved`, audit === plan.auditKept.length, audit);
+  check("no failures", failures.length === 0, failures);
 }
 
 /** The stored need record for a shelter and night, read straight from DynamoDB. */
@@ -968,8 +1039,8 @@ try {
   else if (mode === "later") await later();
   else if (mode === "verify") await verify();
   else if (mode === "decide") await decide();
-  else if (mode === "cleanup-plan") await cleanup(true);
-  else if (mode === "cleanup") await cleanup(false);
+  else if (mode === "cleanup-plan") await cleanupPlan();
+  else if (mode === "cleanup") await cleanupApply();
   else throw new Error("mode: run | verify | decide | later | cleanup-plan | cleanup");
 } finally {
   const failed = checks.filter((c) => !c.ok).length;
