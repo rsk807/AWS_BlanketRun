@@ -163,7 +163,7 @@ function DataSourceNote({ className }: { className?: string }) {
   return (
     <p className={cn("text-[13px] leading-snug text-ink-3", className)}>
       <span className="mb-0.5 flex items-center gap-1.5 font-medium text-ink-2">
-        <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
+        <span className={cn("size-1.5 rounded-full", DATA_SOURCE.stale ? "bg-amber-400" : "bg-ink-3")} aria-hidden />
         {DATA_SOURCE.label}
       </span>
       {DATA_SOURCE.detail}
@@ -179,7 +179,7 @@ function DataSourcePill() {
       className="inline-flex items-center gap-2 rounded-md border border-line px-2.5 py-1 text-[13px] text-ink-2"
       title={DATA_SOURCE.detail}
     >
-      <span className="size-1.5 rounded-full bg-ink-3" aria-hidden />
+      <span className={cn("size-1.5 rounded-full", DATA_SOURCE.stale ? "bg-amber-400" : "bg-ink-3")} aria-hidden />
       {DATA_SOURCE.short}
     </span>
   );
@@ -393,7 +393,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <DataSourceNote className="px-1.5" />
           ) : (
             <span
-              className="mx-auto block size-2 rounded-full bg-ink-3"
+              className={cn("mx-auto block size-2 rounded-full", DATA_SOURCE.stale ? "bg-amber-400" : "bg-ink-3")}
               title={`${DATA_SOURCE.label}. ${DATA_SOURCE.detail}`}
             >
               <span className="sr-only">{DATA_SOURCE.label}</span>
