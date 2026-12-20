@@ -118,17 +118,53 @@ export const currentAccessToken = () => accessToken();
  * Calls the data API with the in-memory bearer token. On 401 it refreshes
  * once and retries; a second 401 means signed out.
  */
+/**
+ * At most this many API calls in flight per tab. One dashboard read fans out
+ * to two calls per shelter, one per centre and eight lists; sent all at once
+ * they exceeded the account's Lambda concurrency (10, shared by every
+ * function) and some came back 503 "throttled" for a single signed-in user.
+ */
+export const MAX_IN_FLIGHT = 4;
+let inFlight = 0;
+const waiting: (() => void)[] = [];
+async function slot<T>(work: () => Promise<T>): Promise<T> {
+  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((r) => waiting.push(r));
+  inFlight += 1;
+  try {
+    return await work();
+  } finally {
+    inFlight -= 1;
+    waiting.shift()?.();
+  }
+}
+
+/** Throttled reads (503/429) are retried twice with backoff; writes never are, so nothing is applied twice. */
+export function retryDelayMs(method: string, status: number, attempt: number, jitter = Math.random()): number | null {
+  if (method !== "GET" || (status !== 503 && status !== 429) || attempt >= 2) return null;
+  return Math.round((attempt === 0 ? 400 : 1200) * (0.75 + jitter / 2));
+}
+
 export async function apiFetch<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const base = apiBaseUrl();
   if (!base) throw new ApiError(0, "The API isn't configured in this build.");
-  const send = async (token: string) =>
+  const method = init.method ?? "GET";
+  const once = async (token: string) =>
     fetch(`${base}${path}`, {
-      method: init.method ?? "GET",
+      method,
       headers: {
         authorization: `Bearer ${token}`,
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  const send = (token: string) =>
+    slot(async () => {
+      for (let attempt = 0; ; attempt++) {
+        const res = await once(token);
+        const wait = retryDelayMs(method, res.status, attempt);
+        if (wait === null) return res;
+        await new Promise((r) => setTimeout(r, wait));
+      }
     });
   let token = await accessToken();
   if (!token) throw new ApiError(401, "Your session has expired. Sign in again.");
@@ -152,6 +188,8 @@ export async function apiFetch<T>(path: string, init: { method?: string; body?: 
 
 /** Test hook: forget the in-memory session. */
 export function resetSessionForTests() {
+  inFlight = 0;
+  waiting.length = 0;
   current = null;
   inflight = null;
   listeners.clear();
