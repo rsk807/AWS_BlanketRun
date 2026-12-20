@@ -17,8 +17,8 @@ rely on it.
 | Alarms | 10 CloudWatch alarms, all `OK`, all sending to SNS `blanketrun-ops-alerts` |
 | Alert subscribers | 3 email subscriptions: 2 confirmed, 1 **pending confirmation** (Yashraj's) |
 | Budget | `blanketrun-monthly`, $60/month without credits; $0.008 actual this month |
-| **Lambda concurrency** | **10 (account default). Increase to 1,000 requested; AWS case 179776781700100 is open, not approved.** See section 10 |
-| Test data | E2E run `ae39ad15`: 7 Cognito users and its records are **kept on purpose**; cleanup not run |
+| Lambda concurrency | 10 (account default), acceptable for the current scale with the browser's request safeguards. Increase to 1,000 requested; AWS case 179776781700100 is open, **not approved**. See section 10 |
+| Test data | E2E run `ae39ad15` cleaned up on 2026-12-20: 7 Cognito users and 143 records deleted; its 189 audit entries kept |
 
 ## 2. Architecture
 
@@ -194,7 +194,9 @@ night in progress (an open decision, section 16).
 - **Live mode stays live:** a signed-in production build never shows sample
   data; on API errors it shows the error, not a fallback.
 - **Failure recovery:** a failed invitation rolls back the Cognito user; failed
-  scheduled runs retry and are recorded per hour (`RUN#cold-wave`); the hold
+  scheduled runs retry and are recorded per hour (`RUN#cold-wave`); parallel
+  shelter writes that collide on the job's lock item are retried with jitter
+  (the lease is re-checked each time); the hold
   sweeper is idempotent; live-update batches that fail go to a dead-letter
   queue (screens still refresh by polling).
 
@@ -228,8 +230,8 @@ than writing to DynamoDB by hand. 4) Fix by pull request; CI deploys.
 ## 9. Browser acceptance test (2026-12-20, production)
 
 Run on `https://blanket-run.antiroot.tech` with run `ae39ad15`'s six accounts
-(credentials in the run's state file, readable only by its owner; never pasted
-anywhere). Only E2E records were changed.
+(credentials kept in the run's state file, never pasted anywhere). Only E2E
+records were changed, and all of them were deleted afterwards (below).
 
 | # | Check | Result |
 |---|---|---|
@@ -253,22 +255,33 @@ Across all runs: no console errors apart from the expected signed-out
 `/auth/refresh` 401, no unexpected 4xx/5xx, requests only to the site, the API,
 AppSync and map tiles, and no sample names.
 
-**Cleaning up a test run (not done yet, on purpose).**
-`apps/api/scripts/e2e-live.ts cleanup-plan` lists exactly what would be deleted
-(the run's Cognito users, and records naming its `e2e-` ids or users); audit
-entries, job history and forecasts are kept. Review it, then run `cleanup`
-with the same state file, only with approval.
+**Cleaning up a test run.** `apps/api/scripts/e2e-live.ts cleanup-plan` lists
+exactly what would be deleted (the run's Cognito users, and records naming its
+`e2e-` ids or users); audit entries, job history, locks and forecasts are never
+in it. Review it, then run `cleanup` with the same state file within 15
+minutes; it re-checks each record before deleting and reads everything back.
+
+Run `ae39ad15` was cleaned up on 2026-12-20 with approval: 7 Cognito users
+(six role accounts and one browser-test invitation) and 143 records (32
+centre, 5 shelter, 1 van, 9 user, 4 access request, 9 reservation, 9
+volunteer-run, 1 van-run, 2 PIN-guard and 71 session records). A read-only scan
+afterwards found no E2E records or users left except the **189 audit entries,
+kept on purpose**: the audit log is append-only and the cleanup never edits it.
+Those entries still name `e2e-` places by id on the days of the run.
 
 ## 10. AWS quota status
 
 | Quota | Value | Status |
 |---|---|---|
-| Lambda concurrent executions (`L-B99A9384`, ap-south-1) | **10** | Increase to 1,000 requested (request `e3399a4de67f4854a129fd7f02d55cbeqqBRaSVc`), status `CASE_OPENED`, support case **179776781700100**. Not approved |
+| Lambda concurrent executions (`L-B99A9384`, ap-south-1) | **10** (current limit) | Increase to 1,000 requested for longer-term scaling (request `e3399a4de67f4854a129fd7f02d55cbeqqBRaSVc`), status `CASE_OPENED`, support case **179776781700100**. **Pending AWS approval; not granted** |
 
-What 10 means in practice: 10 executions shared by all five functions. On
-2026-12-20 a few open dashboards reached 10 several times and one request was
-throttled (the browser retried it). The browser now sends fewer calls at once
-(section 7), which helps but doesn't replace the increase.
+10 is acceptable for the hackathon and small teams. It is shared by all five
+functions. Safeguards in the browser: at most 2 API calls in flight per tab,
+push-triggered re-reads spread over up to 4 seconds with a 15-second floor per
+tab, and automatic retries (twice, 0.4 s then 1.2 s) for reads that come back
+throttled (503) or rate-limited (429). Writes are never retried automatically.
+On 2026-12-20, before the per-tab limit dropped from 4 to 2, a few open
+dashboards reached 10 several times and one read was throttled and retried.
 
 Following up: the account has no paid Support plan, so the Support API isn't
 available; reply on case 179776781700100 in the **AWS Support Center console**
@@ -394,11 +407,12 @@ credits before any card charge.
       `https://api.blanket-run.antiroot.tech/v1/config/realtime` (expect 401
       signed out) answer
 - [ ] 10 alarms `OK`; DLQ empty; at least two confirmed alert subscribers
-- [ ] Lambda concurrency quota approved (currently **not**)
+- [ ] Lambda concurrency increase approved before scaling past a few dozen
+      simultaneous users (pending; 10 is fine for the demo)
 - [ ] Two platform admins, each with their own TOTP
 - [ ] Real centres, shelters (with positions), vans and managers loaded
       (section 5); handover PINs set and given out in person
-- [ ] E2E run `ae39ad15` cleaned up, with approval, before real use
+- [x] E2E run `ae39ad15` cleaned up (2026-12-20)
 - [ ] SES set up before inviting more than a few dozen people (section 16)
 
 ## 15. Demo walkthrough (about 10 minutes)
@@ -412,12 +426,14 @@ credits before any card charge.
    deliver with the shelter's PIN. The admin's screen updates within seconds.
 5. As the shelter manager: tonight's demand from the cold-wave run; accept it.
 6. Back as admin: Activity → Audit log shows each step by name.
-Use the E2E accounts and records only; never real people's data in a demo.
+Use dedicated demo accounts and places only; never real people's data in a
+demo. A walkthrough changes real records (stock, holds, audit entries), so
+reset or remove its data afterwards the same careful way as a test run.
 
 ## 16. Known limitations (not done)
 
-- **Lambda concurrency is 10** until AWS approves the increase; heavier use
-  will see occasional throttling (retried for reads).
+- **Lambda concurrency is 10** until AWS approves the increase to 1,000;
+  heavier simultaneous use can see brief throttling (reads are retried).
 - Invitation acceptance, a completed password reset and TOTP enrolment by a
   new admin were **not** browser-tested (they need a real inbox).
 - Email goes through Cognito's built-in sender: about 50 a day, no delivery

@@ -581,8 +581,8 @@ function SheltersPage() {
             <DemandSupplyPanel />
             <Panel id="register" title="Register a shelter">
               <p className="text-[14px] leading-relaxed text-ink-2">
-                New shelters are registered by a platform administrator once accounts are connected. Each one needs a
-                name, an address with a map location, its bed capacity, and the manager who will confirm deliveries.
+                New shelters are registered by a platform administrator. Each one needs a name, an address with a map
+                location, its bed capacity, and the manager who will confirm deliveries.
               </p>
               <p className="mt-2 text-[13px] text-ink-3">
                 {live ? (
