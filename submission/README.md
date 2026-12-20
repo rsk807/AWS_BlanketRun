@@ -21,7 +21,7 @@ Weather-aware winter-relief coordination: donated blankets and jackets reach nig
   <a href="ADD_YOUTUBE_DEMO_URL">Demo video</a>
 </p>
 
-<p align="center"><sub>Project submission dossier · December 2026 · Serverless on AWS, ap-south-1 (Mumbai)</sub></p>
+<p align="center"><sub>Submission to <strong>WeMakeDevs × AWS Winter Hacks</strong> · December 2026 · Serverless on AWS, ap-south-1 (Mumbai)</sub></p>
 
 ---
 
@@ -47,6 +47,7 @@ Weather-aware winter-relief coordination: donated blankets and jackets reach nig
 | | |
 |---|---|
 | **Project** | BlanketRun |
+| **Hackathon** | WeMakeDevs × AWS Winter Hacks |
 | **Team** | Beyond Bytes (4 members, see [section Q](#q-team-and-individual-contributions)) |
 | **Domain** | Humanitarian logistics and winter relief |
 | **What it is** | A web platform that coordinates donated blankets and jackets from collection centres to night shelters, driven by the overnight forecast |
@@ -897,4 +898,4 @@ accountable from shelf to shelter. Technology can't replace the people
 who carry relief through a winter night. It can make sure their effort goes
 where it is needed, when it is needed.
 
-<p align="center"><sub><strong>BlanketRun</strong> · Team Beyond Bytes · <a href="https://blanket-run.antiroot.tech">blanket-run.antiroot.tech</a></sub></p>
+<p align="center"><sub><strong>BlanketRun</strong> · Team Beyond Bytes · WeMakeDevs × AWS Winter Hacks · <a href="https://blanket-run.antiroot.tech">blanket-run.antiroot.tech</a></sub></p>

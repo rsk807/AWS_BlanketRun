@@ -25,10 +25,11 @@ work out what each shelter needs, so that stock arrives before the cold does.
 could see where the blankets were.
 
 **Category:** humanitarian logistics and disaster relief, serverless on AWS.
+**Hackathon:** WeMakeDevs × AWS Winter Hacks.
 
 ## Hackathon submission
 
-**Team Beyond Bytes:** Sushant Kumar, Yashraj Narke, Ashish Sharma and
+Built for **WeMakeDevs × AWS Winter Hacks** by **team Beyond Bytes:** Sushant Kumar, Yashraj Narke, Ashish Sharma and
 Vanshika Kaushal.
 
 The complete submission dossier is **[submission/README.md](submission/README.md)**.
