@@ -65,9 +65,9 @@ Every write checks `can()` with ids from the path or the stored record.
 | POST | `/v1/vehicles` | Admin: `vehicleId`, `label`, `capacitySlots`, `homeCentreId?` |
 | PATCH | `/v1/vehicles/{id}` | Admin or the home centre's manager: `status` (`AVAILABLE` or `OUT_OF_SERVICE`) with `expectedVersion` |
 | GET | `/v1/config/realtime` | Where the browser subscribes for live updates (AppSync Events hosts and channel) |
-| GET | `/v1/audit`, `/v1/audit/{day}` | Admin |
+| GET | `/v1/audit`, `/v1/audit/{day}?limit=&cursor=` | Admin. `day` is a UTC date, not in the future and within the 400-day retention (else 400). Each entry is only `at, action, actor (sub), target, ref, detail`; no table keys, TTL, emails, PINs or tokens. Paged, newest first |
 | GET / PUT | `/v1/config/demand-policy` | PUT is admin only and validated (`validatePolicy`) |
-| GET / POST / PATCH | `/v1/users`, `/v1/users/{sub}` | Admin: list, invite, suspend or reactivate, change scopes |
+| GET / POST / PATCH | `/v1/users`, `/v1/users/{sub}` | Admin: list (each user carries `version`), invite, suspend or reactivate, change places. Places must exist; a shelter manager keeps ≥1 shelter and no centres, a centre manager ≥1 centre and no shelters, other roles none. Optional `expectedVersion` (409 when stale). Audited as `user.update` with the previous and new places |
 | GET / POST | `/v1/access-requests`, `/{id}/approve`, `/{id}/reject` | Admin |
 
 Errors are JSON `{error}` with 400, 401, 403, 404, 409, 429 or 500. A 500
@@ -287,9 +287,10 @@ DynamoDB stream → `blanketrun-events-publisher` → AppSync Events namespace
   back in the queue. Only if that delete itself fails (logged as
   `user.invite_rollback_failed`, with the sub) does an admin need to remove
   the account by hand.
-- `setScopes` replaces a user's scopes with a delete followed by puts, so two
-  admins editing one user at once can interleave. It is low risk (admins
-  only) and not stock-related.
+- A place change applies to the API from the manager's next request (scopes
+  are read from the table every time). The manager's open screen keeps
+  showing its old edit controls until they reload or their session refreshes
+  (at most 15 minutes); the API refuses anything outside the new scope.
 - Signed in, the web app reads every module from the API; a production build
   (sign-in on) never shows the sample dataset. See [launch.md](launch.md).
 - Automated tests run against the in-memory DynamoDB (`test/fake-dynamo.ts`),
@@ -298,7 +299,7 @@ DynamoDB stream → `blanketrun-events-publisher` → AppSync Events namespace
   The live-update publisher's signing is tested against the SigV4 library;
   the AppSync Events endpoint itself has not been called from these tests.
 - A suspended user's access token stays valid for AppSync subscriptions until
-  it expires (up to an hour); the data API refuses them at once.
+  it expires (up to 15 minutes); the data API refuses them at once.
 
 ## First deployment runbook (after the infra PR is merged)
 
