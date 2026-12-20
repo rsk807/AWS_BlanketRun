@@ -1,85 +1,78 @@
 # Launch runbook
 
-How Blanket Run goes from "deployed" to "in use", and how it is run after
-that. Facts below were read from the live account (466578118722,
-ap-south-1) on 2026-12-20; re-check anything marked as an estimate before
-relying on it.
+How Blanket Run is built, deployed, operated and checked. Facts were read from
+the live account (466578118722, ap-south-1) and the live site on 2026-12-20.
+Anything marked **not verified** or **estimate** must be checked before you
+rely on it.
 
-## 1. Where things stand
+## 1. Status at a glance
 
-| Area | State |
+| Area | State (2026-12-20) |
 |---|---|
-| API (HTTP API `4tsj5umbj2`, 5 routes, JWT authorizer) | Deployed from main 4249f05; 0 Lambda errors or throttles in the last 24 h |
-| Data (DynamoDB `blanketrun`) | On demand, deletion protection on, point-in-time recovery on (35 days), TTL on `ttl`, stream to the live-update publisher |
-| Sign-in (Cognito `ap-south-1_tCO8qvMoV`) | 5 groups; TOTP optional in the pool, required by the app for admins; email from Cognito's built-in sender |
-| Scheduled jobs | Hold sweeper every minute, cold-wave run hourly at :05 IST, both enabled and succeeding |
-| Live updates (AppSync Events `blanketrun-events`) | Working; payloads carry ids and counts only |
-| Alarms | 5 alarms, all OK, all pointing at `blanketrun-ops-alerts`, which has **no subscribers** |
-| Web (Amplify `blanketrun-web`, `https://blanket-run.antiroot.tech`) | Deployed in preview mode (sign-in off, labelled sample data) |
-| API custom domain `api.blanket-run.antiroot.tech` | Certificate requested, **pending DNS validation**; domain not created yet |
-| Logs | 14-day retention on every function and the API access log |
-| Budget alert | None set |
+| Website `https://blanket-run.antiroot.tech` | Live, production build (sign-in on, no sample data). Amplify app `dgmviu4uj7pwb`, deployed by CI from `main` |
+| API `https://api.blanket-run.antiroot.tech` | Live. HTTP API `4tsj5umbj2` behind the custom domain; certificate valid to 2027-07-06 |
+| Sign-in | Cognito pool `ap-south-1_tCO8qvMoV`; access and ID tokens 15 minutes, refresh 30 days; TOTP required for admins |
+| Data | DynamoDB `blanketrun`, on demand, deletion protection, point-in-time recovery (35 days) |
+| Scheduled jobs | Hold sweeper every minute; cold-wave demand run hourly at :05 IST. Both enabled; recent cold-wave runs `SUCCEEDED` |
+| Alarms | 10 CloudWatch alarms, all `OK`, all sending to SNS `blanketrun-ops-alerts` |
+| Alert subscribers | 3 email subscriptions: 2 confirmed, 1 **pending confirmation** (Yashraj's) |
+| Budget | `blanketrun-monthly`, $60/month without credits; $0.008 actual this month |
+| **Lambda concurrency** | **10 (account default). Increase to 1,000 requested; AWS case 179776781700100 is open, not approved.** See section 10 |
+| Test data | E2E run `ae39ad15`: 7 Cognito users and its records are **kept on purpose**; cleanup not run |
 
-Live end-to-end tests (run `ae39ad15`, API only, against the deployed
-stack) passed 156 of 156 checks: sign-in and TOTP, sessions, role and
-resource isolation, idempotency, the reservation race, pickup and delivery
-PINs and lockout, van status, scoped lists and pagination, hold expiry,
-cold-wave demand and the manager's decision, live events and stock
-reconciliation. **No browser has signed in against the deployed API yet**:
-that needs the custom domain.
+## 2. Architecture
 
-## 2. Go-live sequence
+```
+Browser (static site on Amplify CDN)
+  ├─ /auth/*  ──▶ API Gateway HTTP API ──▶ auth-api Lambda ──▶ Cognito (BFF: refresh token in an httpOnly cookie,
+  │                                                                   access token in memory only)
+  ├─ /v1/*    ──▶ API Gateway HTTP API (JWT authorizer) ──▶ http-api Lambda ──▶ DynamoDB (single table)
+  └─ live updates ◀── AppSync Events ◀── events-publisher Lambda ◀── DynamoDB stream (ids and counts only)
+EventBridge Scheduler ──▶ release-expired-holds (every minute), cold-wave-scheduled (hourly, :05 IST) ──▶ DynamoDB
+CloudWatch alarms ──▶ SNS blanketrun-ops-alerts ──▶ email
+```
 
-Each step names who does it. Nothing here needs a new AWS service.
+Five Lambda functions (Node.js 22, arm64): `http-api` and `auth-api` (512 MB),
+`cold-wave-scheduled` (512 MB), `events-publisher` and
+`release-expired-holds` (256 MB). Details: [backend.md](backend.md),
+[web.md](web.md), [security/auth-design.md](security/auth-design.md).
 
-1. **Cloudflare, team (DNS only, not proxied):** add the certificate
-   validation record.
+**Deployment flow.** Every change is a pull request to `main`.
+1. CI on the PR: `check` (format, lint, typecheck, tests, build) and, when
+   `infra/` or Lambda code changes, `plan` (OpenTofu plan, read-only).
+2. Merge only when every check has completed and passed. Zero checks or
+   pending checks are not a pass.
+3. On `main`: the `infra` workflow applies OpenTofu (infrastructure and Lambda
+   code) through its GitHub OIDC role; `deploy-web` builds the site with the
+   repository variables `VITE_AUTH_MODE=cognito` and
+   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech` and publishes it
+   to Amplify through the `blanketrun-gha-deploy-web` role. Without both
+   variables it publishes nothing (sample builds never reach production).
+4. Nobody runs `tofu apply` by hand. State is shared with Yashraj; never run
+   two applies at once (CI serialises them).
 
-   | Type | Name (in the `antiroot.tech` zone) | Target | Proxy |
-   |---|---|---|---|
-   | CNAME | `_020ef0ca58aaaac65ca48eac3c7b5948.api.blanket-run` | `_02c214969e4158bf53be26712f7ff133.wzccmgtwzk.acm-validations.aws` | DNS only (grey cloud) |
+## 3. Roles and permissions
 
-   Cloudflare appends the zone, so the full name becomes
-   `_020ef0ca58aaaac65ca48eac3c7b5948.api.blanket-run.antiroot.tech`. Don't
-   type the zone name again, and don't include the trailing dot. Check it
-   with `dig +short CNAME _020ef0ca58aaaac65ca48eac3c7b5948.api.blanket-run.antiroot.tech @1.1.1.1`:
-   it must print the target. ACM usually issues within 30 minutes of that.
-2. **Engineer:** confirm the certificate is `ISSUED`
-   (`aws acm describe-certificate --profile BlanketRun --region ap-south-1 --certificate-arn arn:aws:acm:ap-south-1:466578118722:certificate/2cb6358d-3899-411e-8877-c46413eb32f7 --query Certificate.Status`),
-   then open the PR that sets `api_domain_phase = "on"`. Its plan should
-   only create the API Gateway domain name and its API mapping. Merge after
-   review; CI applies it.
-3. **Cloudflare, team:** add the API record from the apply output
-   (`api_dns_records`, a `d-….execute-api.ap-south-1.amazonaws.com`
-   target).
+The API decides every permission (`apps/api/src/http/permissions.ts`); the
+screens only hide what a role can't do. A manager's places are read from the
+table on every request, so changes apply at once.
 
-   | Type | Name | Target | Proxy |
-   |---|---|---|---|
-   | CNAME | `api.blanket-run` | the target in the `api_dns_records` output | DNS only (grey cloud) |
+| Role | Can | Can't |
+|---|---|---|
+| Platform admin | Everything below; invite people, approve or reject access requests, suspend and reactivate, change a manager's places, register centres, shelters and vans, change a van's status, read the audit log | — |
+| Collection centre manager | Record donations and intake checks at **their** centres; take **their home centre's** vans out of service and back | Other centres; accounts; audit log |
+| Shelter manager | Update occupancy and stock, set the handover PIN, accept or change tonight's demand for **their** shelters | Other shelters; accounts; audit log |
+| Volunteer | Claim stock for a shelter, collect, deliver with the shelter's PIN, cancel their own holds | Other volunteers' runs; any admin or manager action |
+| Operations viewer | Read dashboards | Any write (each is refused) |
 
-   Proxied (orange cloud) breaks it: the certificate is AWS's, not
-   Cloudflare's.
-4. **Engineer:** check `https://api.blanket-run.antiroot.tech/v1/config/realtime`
-   answers 401 (the API is there and wants a sign-in), and that the
-   certificate covers the name.
-5. **Repository admin:** set the GitHub repository variables (Settings →
-   Secrets and variables → Actions → Variables; public build settings, not
-   secrets): `VITE_AUTH_MODE=cognito`,
-   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech`. Re-run
-   `deploy-web`. Its summary must say "Production build". Until both are
-   set, `deploy-web` publishes nothing: sample-mode builds are never
-   published.
-6. **First admin:** section 3.
-7. **Engineer and admin:** browser test every role (section 8) with the e2e
-   identities, then clean the e2e data up (section 9).
-8. **Admin:** load the real places and people (section 4).
-9. **Ops lead:** subscribe to alerts (section 6) and set a budget alert.
+Signed-out visitors see the public pages only; `/admin` is never shown to them.
 
-## 3. The first administrator
+## 4. The first administrator
 
-The real admin account (`ranasushant807@gmail.com`) exists in Cognito and
-has a `PLATFORM_ADMIN` profile. It has never signed in; Cognito holds it in
-`FORCE_CHANGE_PASSWORD`.
+The real admin account (`ranasushant807@gmail.com`) exists in Cognito with a
+`PLATFORM_ADMIN` profile. Until its first sign-in Cognito holds it in
+`FORCE_CHANGE_PASSWORD`; check with
+`aws cognito-idp admin-get-user --profile BlanketRun --region ap-south-1 --user-pool-id ap-south-1_tCO8qvMoV --username ranasushant807@gmail.com --query UserStatus`.
 
 1. Find Cognito's invitation email ("Your temporary password", from
    `no-reply@verificationemail.com`). If it has expired (7 days) or is lost,
@@ -97,7 +90,7 @@ has a `PLATFORM_ADMIN` profile. It has never signed in; Cognito holds it in
    enrols their own TOTP. Keep at least two admins so one can recover the
    other.
 
-## 4. Loading real data
+## 5. Loading real data
 
 Everything goes through the admin screens or the API, so every change is
 audited. Don't write to DynamoDB by hand. Nothing below should be invented:
@@ -107,7 +100,7 @@ each value comes from the organisation running the operation.
 |---|---|---|---|
 | Collection centres | Admin | `POST /v1/centres` (admin screen) | Id, name, address, map position if known |
 | Shelters | Admin | `POST /v1/shelters` | Id, name, district, capacity, position. Without a position the cold-wave run can't forecast for it |
-| Vans | Admin | `POST /v1/vehicles` | Label, capacity slots, home centre. Vans have no GPS tracking |
+| Vans | Admin | Administration → Register a van | Label, capacity slots, home centre. Vans have no GPS tracking |
 | Centre managers | Admin | `POST /v1/users`, role `COLLECTION_CENTRE_MANAGER`, `centreIds` | Invitation email; they set a password at first sign-in |
 | Shelter managers | Admin | `POST /v1/users`, role `SHELTER_MANAGER`, `shelterIds` | Then set the shelter's handover PIN (`PUT /v1/shelters/{id}/pin`) |
 | Volunteers | Volunteer, then admin | Access request on the sign-in page, admin approves | One pending request per email; 5 requests per IP per hour |
@@ -119,65 +112,174 @@ Order: centres and shelters, then vans, then managers, then volunteers,
 then stock and counts. The next hourly cold-wave run after a shelter has a
 position and an occupancy produces its first demand suggestion.
 
-## 5. Who does what
 
-| Duty | Role | Backup |
+### Account flows
+
+| Flow | How it works | Verified live in a browser (2026-12-20) |
 |---|---|---|
-| Approve volunteers | Platform admin | Second admin |
-| Accept or change cold-wave demand | The shelter's manager, before the evening | Platform admin |
-| Record donations and intake checks | Centre manager | Platform admin |
-| Keep occupancy and stock on hand current | Shelter manager, daily | Platform admin |
-| Pickup | Volunteer, at the centre, with the reservation | Centre manager confirms the handover |
-| Delivery | Volunteer, with the shelter's PIN | Shelter manager gives the PIN in person, never in a group chat |
-| Failed or abandoned delivery | Volunteer cancels; unclaimed holds release themselves after 15 minutes | Admin re-plans with a route change |
-| Van out of service | Admin marks it, then reassigns | Centre manager reports it |
-| AWS alarms | Ops lead (email subscriber to `blanketrun-ops-alerts`) | A second subscriber |
-| Emergency changes (suspend a user, change scopes, change a plan) | Platform admin, audited | Second admin |
-| Infrastructure changes | Engineers, by pull request only; CI applies | |
+| Invitation | Admin → Administration → Invite a person. Cognito emails a temporary password (7 days); first sign-in asks for a new password; admins then enrol TOTP | Invitation created (status Invited). **Accepting it was not tested**: it needs the invited inbox |
+| Volunteer sign-up | Sign-in page → Create an account → I want to volunteer. Creates an access request only; nothing in Cognito until an admin approves (approval sends an invitation) | Request sent (202), shown to the admin, rejected |
+| Sign-in and TOTP | Password, then a 6-digit code for admins | All six test accounts; a wrong code is refused |
+| TOTP enrolment | First admin sign-in shows a QR code and setup key | Covered by the API end-to-end test, **not by a browser** (needs a new admin's temporary password) |
+| Password reset | Forgot password? → code by email → new password. Same answer whether or not the address exists; 10 requests per network per hour | Code requested (200); a wrong code is refused and the old password still works. **Completing a reset was not tested** (needs the inbox) |
+| Session refresh | Refresh token in an httpOnly cookie; the access token (15 min) is renewed silently | Session older than 15 minutes kept working (see section 9) |
+| Sign-out | Ends the Cognito session and clears the cookie | Verified; after reload the session is gone |
+| Suspension | The next API call is refused and the browser signs out | Verified |
 
-## 6. Alerts
+Recovery: a user who loses their TOTP device needs an engineer to reset MFA in
+Cognito (`admin-set-user-mfa-preference`), then enrols again. Keep two admins.
+
+## 6. Operations workflows
+
+**Donation to delivery.**
+1. Centre manager records a donation (Inventory). It adds **no** stock yet.
+2. They record the intake check: accepted + rejected = quantity, with a
+   reason for rejections. Accepted units become available.
+3. A volunteer claims stock for a shelter. The claim is a hold for 15 minutes;
+   the hold sweeper releases unclaimed holds every minute.
+4. The volunteer collects at the centre, then delivers. Delivery needs the
+   shelter's handover PIN; repeated wrong PINs lock delivery out for a while.
+   The shelter's stock rises.
+5. Every step is idempotent (retries don't double-count) and audited.
+
+**Shelters.** Managers update occupancy and stock on hand daily (versioned:
+a stale screen gets "changed by someone else" instead of overwriting) and set
+the handover PIN, which they give to volunteers in person.
+
+**Vans.** Admins (Administration → Vans) and the home centre's manager can take
+a van out of service, with a confirmation, and return it. New runs can't
+choose an out-of-service van; runs already on it carry on. Each change is
+versioned and audited. There is **no GPS**: positions are never shown.
+
+**Manager places.** Administration → People → Change places. Pick shelters (or
+centres), review what's added and removed, confirm. A manager keeps at least
+one place; to remove all access, suspend the account. The manager's open
+screen updates its controls after a reload or within 15 minutes; the API
+enforces the new scope immediately.
+
+**Audit log.** Activity → Audit log (admins only): any UTC day in the last
+400 days, filters by kind, 50 at a time with Load more. Shows who, what and
+which place by name, plus operational details. Emails, PIN hashes and tokens
+are never stored in audit entries or shown.
+
+**Weather-driven demand.** Every hour at :05 IST the cold-wave job reads the
+forecast for each shelter with a position and occupancy, and writes tonight's
+suggested quantity. The shelter manager accepts, edits or rejects it on
+Shelters & Demand ("Awaiting review" until then). If demand changes after
+stock is on the road, a confirmed route change reduces holds still at the
+centre, and the volunteer must acknowledge anything already collected; nothing
+is re-pointed silently. Between 00:00 and 08:00 the run still targets the
+night in progress (an open decision, section 16).
+
+## 7. API security and reliability
+
+- **Authorisation:** JWT authorizer on `/v1`, then `can()` with ids from the
+  path or stored record, for every write. Hidden buttons are never the guard.
+- **Browser protections:** `/auth` requires the `x-br-csrf: 1` header and an
+  allowed `Origin` (403 otherwise); CORS allows only the site. No tokens in
+  localStorage or sessionStorage.
+- **Input:** validated on the server (400 with a plain message); assignment
+  ids must exist and fit the role.
+- **Concurrency:** versioned writes (`expectedVersion`, 409 when stale) for
+  shelters, vans and account places; transactional stock moves; idempotency
+  keys for donations and claims.
+- **Rate limits:** API stage 25 requests/s (burst 50); `/auth` 5/s (burst 10);
+  sign-in 90 per network per 15 minutes; password reset 10 per network per
+  hour; access requests limited per network.
+- **Retries:** the browser retries GETs only, on 503 or 429, twice (0.4 s,
+  1.2 s). It keeps at most 2 calls in flight per tab and spreads push-triggered
+  re-reads over up to 4 s. Writes are never retried automatically.
+- **Errors:** JSON `{error}` messages; a 500 never includes internals. Logs
+  carry ids and counts, not emails or PINs; the API access log has no IPs.
+- **Live mode stays live:** a signed-in production build never shows sample
+  data; on API errors it shows the error, not a fallback.
+- **Failure recovery:** a failed invitation rolls back the Cognito user; failed
+  scheduled runs retry and are recorded per hour (`RUN#cold-wave`); the hold
+  sweeper is idempotent; live-update batches that fail go to a dead-letter
+  queue (screens still refresh by polling).
+
+## 8. Monitoring and alerts
 
 Every alarm sends to `blanketrun-ops-alerts`
-(`arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`), on ALARM and,
-for most, again on OK. CloudWatch's delivery to the topic is proven: the
-alarm history shows "Successfully executed action" to it for three alarms
-on 2026-12-19. One email subscriber is confirmed (2026-12-20); add a backup
-person the same way.
-
-1. AWS console → SNS (Asia Pacific (Mumbai)) → Topics →
-   `blanketrun-ops-alerts` → Create subscription → Protocol: Email →
-   the ops lead's address. Repeat for a backup person.
-2. Each person clicks "Confirm subscription" in the email AWS sends.
-3. An engineer checks: `aws sns list-subscriptions-by-topic --profile BlanketRun --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`
-   lists them with real ARNs (not `PendingConfirmation`).
-4. Test delivery without touching any alarm (approval needed: it sends one
-   email to every subscriber, nothing else changes):
-   `aws sns publish --profile BlanketRun --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts --subject "Blanket Run alert test" --message "Test of the operations alert channel. No action needed."`
-   Every subscriber should get it within a minute; check spam too. Don't use
-   `set-alarm-state` on a production alarm to test: it can wake people for
-   nothing and hides real state until the next evaluation.
-
-What each alarm means:
+(`arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`).
 
 | Alarm | Means | First step |
 |---|---|---|
-| `blanketrun-release-expired-holds-errors` | The hold sweeper failed; expired holds may not be released | Its log group; stock stays reserved until it runs again |
-| `blanketrun-cold-wave-scheduled-errors` | The hourly demand run failed | Its log group; the last run's status is in `RUN#cold-wave` |
-| `blanketrun-events-publisher-errors` / `-lagging` | Live updates are failing or behind | Screens still refresh every minute by polling |
-| `blanketrun-events-dlq-not-empty` | Some live-update batches were given up on | Inspect the queue; no data is lost, only pushes |
-| `blanketrun-http-api-errors` / `blanketrun-auth-api-errors` (PR #30) | An API function crashed | Its log group; users saw a 500 |
-| `blanketrun-api-5xx` (PR #30) | More than 5 server errors in 5 minutes | The API access log, then the function logs |
-| `blanketrun-release-expired-holds-not-running` / `blanketrun-cold-wave-scheduled-not-running` (PR #30) | A schedule stopped (10 minutes / 2 hours without a run) | EventBridge Scheduler: is the schedule enabled? |
+| `blanketrun-http-api-errors` / `blanketrun-auth-api-errors` | An API function crashed | Its log group; users saw a 500 |
+| `blanketrun-api-5xx` | More than 5 server errors in 5 minutes | API access log, then function logs. A 503 "throttled" means the concurrency limit (section 10) |
+| `blanketrun-release-expired-holds-errors` | The hold sweeper failed | Its log group; expired holds wait for the next run |
+| `blanketrun-release-expired-holds-not-running` | No sweeper run for 10 minutes | EventBridge Scheduler: is the schedule enabled? |
+| `blanketrun-cold-wave-scheduled-errors` | The hourly demand run failed | Its log group; `RUN#cold-wave` records each hour's status |
+| `blanketrun-cold-wave-scheduled-not-running` | No demand run for 2 hours | Scheduler, as above |
+| `blanketrun-events-publisher-errors` / `-lagging` | Live updates failing or behind | Screens still poll every 5 minutes |
+| `blanketrun-events-dlq-not-empty` | Live-update batches were given up on | Inspect the queue; no data is lost, only pushes |
 
-| Alarm | Statistic, period | Fires when | Missing data | Notifies |
-|---|---|---|---|---|
-| `*-errors` (5 functions) | Sum, 5 min, 1 period | > 0 | not breaching | ALARM and OK |
-| `events-dlq-not-empty` | Max, 5 min, 1 period | > 0 messages | not breaching | ALARM |
-| `events-publisher-lagging` | Max iterator age, 5 min, 2 periods | > 5 min behind | not breaching | ALARM |
-| `api-5xx` | Sum, 5 min, 1 period | > 5 | not breaching | ALARM and OK |
-| `*-not-running` (2 jobs) | Sum of invocations; 5 min × 2 or 1 h × 2 | < 1 | **breaching** | ALARM and OK |
+Subscribers: 2 confirmed, 1 pending confirmation. To add one: SNS console
+(Mumbai) → topic → Create subscription → Email; the person confirms by email;
+check with `aws sns list-subscriptions-by-topic --profile BlanketRun --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`.
+Test delivery with one `aws sns publish` to the topic (it emails every
+subscriber); never use `set-alarm-state` on a production alarm.
 
-## 7. Backup and recovery
+**Incident response.** 1) Acknowledge in the team channel. 2) Check the alarm's
+first step above. 3) If users are affected, suspend the faulty action rather
+than writing to DynamoDB by hand. 4) Fix by pull request; CI deploys.
+5) Record what happened and the fix.
+
+## 9. Browser acceptance test (2026-12-20, production)
+
+Run on `https://blanket-run.antiroot.tech` with run `ae39ad15`'s six accounts
+(credentials in the run's state file, readable only by its owner; never pasted
+anywhere). Only E2E records were changed.
+
+| # | Check | Result |
+|---|---|---|
+| 1–2 | Every role signs in; menus match the role; wrong TOTP refused; sign-out | Pass |
+| 3–4 | Admin lists load in pages; invite a `+e2e-ae39ad15-browser` volunteer | Pass |
+| 5 | Change the e2e shelter manager's places (add Shelter Two, then back); none-selected refused; manager's session scope follows | Pass |
+| 6 | Suspend the viewer with its browser open; reactivate | Pass |
+| 7 | e2e Van out of service (confirmation), not offered to volunteers, back in service | Pass |
+| 8 | Audit log: entries for the above by name, kind filter, Load more, earlier day; no emails or tokens; non-admins get no panel and send no audit request | Pass |
+| 9 | Donation + intake check: stock 15 → 18; other centre not offered | Pass |
+| 10 | Shelter counts saved; stale save refused (409); PIN set; demand "Awaiting review" | Pass |
+| 11 | Claim, hold timer, cancel: stock 18 → 16 → 18 | Pass |
+| 12 | Collect, wrong PIN refused, deliver: shelter blankets 8 → 10 | Pass |
+| 13 | A volunteer can't see another's runs | Pass |
+| 14 | Viewer: every action refused | Pass |
+| 15 | Admin's screen updates within 4–9 s of a volunteer's claim | Pass |
+| 16 | Network off, act, reconnect: clear error, recovery, no sample data | Pass |
+| Auth | Volunteer sign-up request; password-reset request and wrong code; 17-minute session; sign-out | Pass (see section 4 for what needs an inbox) |
+
+Across all runs: no console errors apart from the expected signed-out
+`/auth/refresh` 401, no unexpected 4xx/5xx, requests only to the site, the API,
+AppSync and map tiles, and no sample names.
+
+**Cleaning up a test run (not done yet, on purpose).**
+`apps/api/scripts/e2e-live.ts cleanup-plan` lists exactly what would be deleted
+(the run's Cognito users, and records naming its `e2e-` ids or users); audit
+entries, job history and forecasts are kept. Review it, then run `cleanup`
+with the same state file, only with approval.
+
+## 10. AWS quota status
+
+| Quota | Value | Status |
+|---|---|---|
+| Lambda concurrent executions (`L-B99A9384`, ap-south-1) | **10** | Increase to 1,000 requested (request `e3399a4de67f4854a129fd7f02d55cbeqqBRaSVc`), status `CASE_OPENED`, support case **179776781700100**. Not approved |
+
+What 10 means in practice: 10 executions shared by all five functions. On
+2026-12-20 a few open dashboards reached 10 several times and one request was
+throttled (the browser retried it). The browser now sends fewer calls at once
+(section 7), which helps but doesn't replace the increase.
+
+Following up: the account has no paid Support plan, so the Support API isn't
+available; reply on case 179776781700100 in the **AWS Support Center console**
+(account owner), asking for at least **100** if 1,000 isn't possible. Service
+Quotas allows only one open request per quota, so don't file a duplicate.
+Check the result with
+`aws service-quotas get-service-quota --profile BlanketRun --region ap-south-1 --service-code lambda --quota-code L-B99A9384 --query Quota.Value`.
+Don't set reserved concurrency to work around it: AWS keeps 10 unreserved, so
+none is possible today, and it would starve the other functions.
+
+## 11. Backup and recovery
 
 Point-in-time recovery is on with 35 days of history, and the table has
 deletion protection. A restore creates a **new** table and never touches
@@ -206,104 +308,8 @@ A real recovery restores the same way, then points the app at the restored
 table (`TABLE_NAME` in infra) through a reviewed PR, and re-enables the
 stream, TTL, PITR and deletion protection on it.
 
-## 8. Browser acceptance test
 
-Run after section 2, step 5, on `https://blanket-run.antiroot.tech`, using the
-e2e run's six accounts (run `ae39ad15`). Their passwords and the admin's TOTP
-secret are in the run's state file, readable only by its owner; never paste
-them into a ticket or chat. Use a separate browser profile per role, and
-keep DevTools open (Console and Network).
-
-Anything created during the test must stay findable by cleanup: invite only
-`+e2e-ae39ad15-…` addresses, register places as `e2e-…-ae39ad15`, and work
-only with the e2e centre, shelter and van. Re-run `cleanup-plan` afterwards
-and check every new record appears in it before approving cleanup.
-
-| # | Role (account) | Steps | Pass when |
-|---|---|---|---|
-| 1 | Every role | Sign in; reload; open each page in the menu; sign out; reload | Signed in after reload; only that role's data; after sign-out the village is empty with "Signed out", no sample names |
-| 2 | Admin (`admin`) | Sign in with password and TOTP | TOTP asked every time; wrong code refused |
-| 3 | Admin | Admin page: users and access requests lists | Lists load in pages; no errors |
-| 4 | Admin | Invite `ranasushant807+e2e-ae39ad15-browser@gmail.com` as a volunteer | Created as INVITED; Cognito sends the email |
-| 5 | Admin | Change the e2e shelter manager's shelters to add `e2e-shelter2-ae39ad15`, then back | Saved; the manager sees the change after a refresh |
-| 6 | Admin, viewer | Suspend `viewer` while its browser is open; then reactivate | The viewer's next action signs it out with a clear message; after reactivation it can sign in |
-| 7 | Admin | Mark `e2e-van-ae39ad15` out of service and back | Version conflict shown if another tab changed it first |
-| 8 | Admin | Audit page for today | Entries for the actions above, newest first, no emails shown |
-| 9 | Centre manager (`centre`) | Open inventory; record a donation of 4 blankets with an intake check (3 accepted, 1 rejected, size M) | Available stock rises by 3; can't select `e2e-centre2-ae39ad15` |
-| 10 | Shelter manager (`shelter`) | Update occupancy and stock on hand; open tonight's demand | Saved; tonight's decision shows (accepted earlier); a stale save in a second tab is refused, not overwritten |
-| 11 | Volunteer (`vol1`) | Claim 2 blankets for the e2e shelter; watch the hold timer; cancel | Held then released; stock back |
-| 12 | Volunteer (`vol1`) | Claim again, collect, deliver with a wrong PIN, then the right one | Wrong PIN refused; delivery recorded; shelter stock rises |
-| 13 | Volunteer (`vol2`) | Look for `vol1`'s reservations | Not visible |
-| 14 | Viewer (`viewer`) | Try every action button | Each is refused with a message; nothing changes |
-| 15 | Two browsers | Admin and `vol1` side by side; `vol1` claims | The admin's screen updates within seconds without reload |
-| 16 | Any, with the network off | Disconnect, act, reconnect | A clear error, then recovery; no sample data appears |
-
-Overall pass: every row passes, the Console shows no errors (the first
-signed-out `/auth/refresh` 401 is expected), and the Network panel shows
-calls only to the site, `api.blanket-run.antiroot.tech`, the AppSync
-realtime host and map tiles.
-
-## 9. Cleaning up a test run
-
-`apps/api/scripts/e2e-live.ts cleanup-plan` lists exactly what a run's
-cleanup would delete (its Cognito users, and records whose keys name its
-`e2e-` ids or its users). It keeps audit entries, job history, forecasts
-and locks. Review the list, then run `cleanup` with the same state file.
-
-## 10. Decisions still open
-
-**Suspended users and live updates.** The API refuses a suspended user at
-once. AppSync Events authorises subscriptions with the Cognito access
-token, which stays valid for up to 60 minutes, and a socket that is already
-open isn't closed when the user is suspended. What leaks is ids and counts
-(no names, emails or positions). Options:
-
-| Option | Effect | Cost |
-|---|---|---|
-| Accept, shorten token lifetime to 15 min | Exposure drops from 60 to 15 minutes; one more refresh per user per 15 minutes | $0 |
-| Lambda authorizer on the channel namespace that checks the user's status | New subscriptions refused at once; open sockets stay until they reconnect | About $0.20 per million subscribe checks |
-| Above, plus per-user channels | Open sockets also stop, because the old channel goes quiet | Redesign of the publisher; days of work |
-
-Recommendation: the 15-minute token now, the authorizer later if the data
-on the channel ever becomes sensitive.
-
-**Sign-in flood.** The `/auth` routes share one limit (5 per second, burst
-10), so a flood from one source slows sign-in for everyone. Access requests
-already have a per-IP limit. WAF can't attach to an HTTP API directly; it
-needs CloudFront in front of the API.
-
-| Option | Effect | Cost |
-|---|---|---|
-| Accept | A flood delays sign-ins until it stops; no data at risk | $0 |
-| Per-IP counter on `/auth/login` in DynamoDB (as for access requests) | A single source is cut off after N tries; a spread-out flood still hits the shared limit | A few cents a month |
-| CloudFront + WAF rate-based rule | Floods are dropped at the edge | About $5 per month for the web ACL, $1 per rule, $0.60 per million requests, plus CloudFront |
-
-Recommendation: the per-IP counter now (it's the pattern already in the
-code), WAF only if a flood actually happens.
-
-**Email.** Cognito's built-in sender allows about 50 emails a day, sends
-from `no-reply@verificationemail.com`, and reports nothing about delivery.
-Amazon SES with a verified `antiroot.tech` sender (SPF, DKIM, DMARC records
-in Cloudflare) fixes all three. Cost: $0.10 per 1,000 emails; a new SES
-account starts in the sandbox and needs a production-access request (about
-a day). Recommendation: do it before inviting more than a few dozen people.
-
-**Cold-wave runs after midnight.** Between 00:00 and 08:00 the hourly run
-targets the night still in progress (its remaining hours), so a manager can
-get a new pending suggestion at 3 a.m. for a night that's already being
-served. The coming night only gets its suggestion from the 08:05 run.
-
-| Option | Effect |
-|---|---|
-| Keep | Overnight temperature drops still raise tonight's suggestion; possible 3 a.m. review prompts |
-| Target the next night from midnight | Planning happens in the day; the in-progress night is shown but not revised |
-| Target the next night from a set hour (for example 04:00) | A compromise; one more setting to explain |
-
-Recommendation: target the next night from midnight, if (as assumed)
-deliveries don't happen overnight. This changes demand behaviour, so it needs a
-product owner's yes before anyone codes it.
-
-## 11. Cost
+## 12. Cost
 
 **Actual billing** (Cost Explorer, 2026-12-20): November $0.00; 1–20
 December $0.006 of usage, fully covered by credits. Budget
@@ -366,14 +372,9 @@ most of it. API Gateway's 1M-request free tier applies only in the
 account's first 12 months. Whatever remains is drawn from the $100 of
 credits before any card charge.
 
-**Lambda concurrency quota.** Requesting an increase from 10 to 1,000 in
-Service Quotas (Lambda, "Concurrent executions", ap-south-1) is free and
-removes the throttling risk. It needs approval because it's an account
-change. After that, reserved concurrency of 2 for the hold sweeper would
-keep stock release running during an API burst; it isn't possible today,
-because AWS keeps at least 10 unreserved.
+**Lambda concurrency quota:** see section 10. A quota increase is free.
 
-## 12. Performance notes
+## 13. Performance notes
 
 - Lambda: http-api averages 128 ms (cold starts up to 1.4 s) and peaks at
   239 MB of 512 MB; no throttles. Memory is about right.
@@ -381,6 +382,54 @@ because AWS keeps at least 10 unreserved.
   updates one), well within one partition's 1,000 writes per second.
 - API throttling: 25 requests per second (burst 50) for the whole API, and
   only 10 concurrent Lambda executions in the account (see Cost). With
-  PR #33, about 30 open dashboards stay well inside both; see Cost for
-  what has to change beyond that.
+  PR #33 the request *rate* is fine for about 30 open dashboards, but the
+  concurrency limit of 10 is reached by bursts from a few tabs (section 10).
 - Web assets are content-hashed and served by Amplify's CDN.
+
+## 14. Production checklist
+
+- [ ] All PR checks completed and passed before merge; `main`'s `ci`, `infra`
+      and `deploy-web` runs succeeded on the merged commit
+- [ ] Amplify's latest job is `SUCCEED` for that commit; the site and
+      `https://api.blanket-run.antiroot.tech/v1/config/realtime` (expect 401
+      signed out) answer
+- [ ] 10 alarms `OK`; DLQ empty; at least two confirmed alert subscribers
+- [ ] Lambda concurrency quota approved (currently **not**)
+- [ ] Two platform admins, each with their own TOTP
+- [ ] Real centres, shelters (with positions), vans and managers loaded
+      (section 5); handover PINs set and given out in person
+- [ ] E2E run `ae39ad15` cleaned up, with approval, before real use
+- [ ] SES set up before inviting more than a few dozen people (section 16)
+
+## 15. Demo walkthrough (about 10 minutes)
+
+1. Open the site signed out: the 3D village and public pages.
+2. Sign in as the admin (password + TOTP). Administration: People, Vans,
+   Change places on a manager (review → confirm).
+3. Sign in as a centre manager in a second browser: record a donation and its
+   intake check; available stock rises.
+4. As a volunteer: claim for a shelter (the hold timer starts), collect,
+   deliver with the shelter's PIN. The admin's screen updates within seconds.
+5. As the shelter manager: tonight's demand from the cold-wave run; accept it.
+6. Back as admin: Activity → Audit log shows each step by name.
+Use the E2E accounts and records only; never real people's data in a demo.
+
+## 16. Known limitations (not done)
+
+- **Lambda concurrency is 10** until AWS approves the increase; heavier use
+  will see occasional throttling (retried for reads).
+- Invitation acceptance, a completed password reset and TOTP enrolment by a
+  new admin were **not** browser-tested (they need a real inbox).
+- Email goes through Cognito's built-in sender: about 50 a day, no delivery
+  reports, from `no-reply@verificationemail.com`. SES is recommended.
+- No vehicle tracking: vans have status and capacity only.
+- A manager's open screen shows new place controls only after a reload or
+  within 15 minutes (the API enforces changes at once).
+- AppSync subscriptions of a suspended user stay open until the 15-minute
+  token expires; the channel carries ids and counts only.
+- `/auth` shares one rate limit across sources, so a flood slows sign-in for
+  everyone (per-network limits soften it); no WAF.
+- Cold-wave runs after midnight still target the night in progress; changing
+  that waits for the product owner's decision.
+- The restore drill (section 11) hasn't been run.
+- Yashraj's alert subscription is still pending confirmation.
