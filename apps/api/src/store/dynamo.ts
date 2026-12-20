@@ -48,7 +48,33 @@ type WriteOp =
  * Returns false when the write's own condition failed; throws LeaseLostError
  * when the lease check failed.
  */
-async function conditionalWrite(doc: Doc, op: WriteOp, guard?: WriteGuard): Promise<boolean> {
+/**
+ * A fenced write's transaction also checks the job's lock item, and a job
+ * writes several shelters at once, so sibling transactions can collide on
+ * that shared item ("TransactionConflict"; seen live 2026-12-20). That is
+ * contention, not a lost lease: retry with jitter, re-checking the guard each
+ * time. Exported for tests.
+ */
+export const GUARD_CONFLICT_RETRIES = 5;
+export let guardConflictDelay = (attempt: number) => 40 * 2 ** attempt + Math.random() * 60;
+export function setGuardConflictDelayForTests(fn: (attempt: number) => number) {
+  guardConflictDelay = fn;
+}
+
+export async function conditionalWrite(doc: Doc, op: WriteOp, guard?: WriteGuard): Promise<boolean> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await conditionalWriteOnce(doc, op, guard);
+    } catch (err) {
+      const codes = guard ? cancellationCodes(err) : null;
+      const contention = !!codes && codes.includes("TransactionConflict") && !codes.includes("ConditionalCheckFailed");
+      if (!contention || attempt >= GUARD_CONFLICT_RETRIES) throw err;
+      await new Promise((r) => setTimeout(r, guardConflictDelay(attempt)));
+    }
+  }
+}
+
+async function conditionalWriteOnce(doc: Doc, op: WriteOp, guard?: WriteGuard): Promise<boolean> {
   try {
     if (!guard) {
       if ("Put" in op) await doc.send(new PutCommand(op.Put));
