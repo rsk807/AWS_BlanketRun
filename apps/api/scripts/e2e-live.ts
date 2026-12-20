@@ -1,0 +1,719 @@
+import {
+  AdminAddUserToGroupCommand,
+  AdminCreateUserCommand,
+  AdminDeleteUserCommand,
+  AdminSetUserPasswordCommand,
+  CognitoIdentityProviderClient,
+  DescribeUserPoolCommand,
+} from "@aws-sdk/client-cognito-identity-provider";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { defaultProvider } from "@aws-sdk/credential-provider-node";
+import { DeleteCommand, DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
+/**
+ * Live end-to-end check against the deployed Blanket Run stack (real Cognito,
+ * API Gateway, Lambda, DynamoDB and AppSync Events). Nothing here is mocked.
+ *
+ *   AWS_PROFILE=BlanketRun E2E_API=https://<api> E2E_STATE=/path/state.json \
+ *     bun apps/api/scripts/e2e-live.ts run|later|cleanup
+ *
+ * - run:     creates e2e- people and places, then drives every workflow.
+ * - later:   run 16+ minutes after `run`: hold expiry, and the hourly demand
+ *            suggestion for the e2e shelter once the cold-wave job has run.
+ * - cleanup: deletes the e2e Cognito users and every e2e record except the
+ *            audit log, which is listed instead.
+ *
+ * Every record and user it creates is prefixed e2e-, invitations go to
+ * plus-addresses of E2E_MAILBOX, and it refuses to run outside account
+ * 466578118722. The state file holds the throwaway e2e passwords and TOTP
+ * secret until cleanup: keep it out of the repo.
+ */
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+const ACCOUNT = "466578118722";
+const REGION = "ap-south-1";
+const PROFILE = "BlanketRun";
+const POOL = process.env.E2E_POOL_ID ?? "ap-south-1_tCO8qvMoV";
+const TABLE = process.env.E2E_TABLE ?? "blanketrun";
+const ORIGIN = process.env.E2E_ORIGIN ?? "https://blanket-run.antiroot.tech";
+const API = (process.env.E2E_API ?? "").replace(/\/+$/, "");
+const STATE = process.env.E2E_STATE ?? "";
+const MAILBOX = process.env.E2E_MAILBOX ?? "";
+
+if (process.env.AWS_ACCESS_KEY_ID) throw new Error("STOP: env credentials set; use the BlanketRun profile only.");
+if (!API || !STATE || !MAILBOX.includes("@")) throw new Error("Set E2E_API, E2E_STATE and E2E_MAILBOX.");
+
+// Env credentials are refused above, so this resolves the named profile only.
+const credentials = defaultProvider({ profile: PROFILE });
+const idp = new CognitoIdentityProviderClient({ region: REGION, credentials });
+const doc = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION, credentials }));
+
+/* ------------------------------------------------------------------ report */
+
+type Check = { name: string; ok: boolean; detail?: string };
+const checks: Check[] = [];
+const out = (line: string) => void process.stdout.write(`${line}\n`);
+function check(name: string, ok: boolean, detail?: unknown) {
+  checks.push({ name, ok, detail: detail === undefined ? undefined : JSON.stringify(detail).slice(0, 300) });
+  out(
+    `${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  ${JSON.stringify(detail).slice(0, 300)}`}`,
+  );
+}
+
+/* ------------------------------------------------------------------- state */
+
+interface Person {
+  email: string;
+  password: string;
+  sub?: string;
+  totp?: string;
+}
+interface State {
+  runId: string;
+  startedAt: string;
+  people: Record<string, Person>;
+  expiryHold?: { requestId: string; claimedAt: number; availableBefore: number };
+  checks?: Check[];
+}
+const load = (): State => JSON.parse(readFileSync(STATE, "utf8")) as State;
+const save = (s: State) => writeFileSync(STATE, JSON.stringify(s, null, 2), { mode: 0o600 });
+
+const mail = (tag: string) => MAILBOX.replace("@", `+e2e-${tag}@`);
+const password = () => `E2e-${randomBytes(12).toString("base64url")}9!`;
+
+/* -------------------------------------------------------------------- TOTP */
+
+function base32(s: string): Buffer {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const c of s.replace(/=+$/, "").toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
+  const bytes: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  return Buffer.from(bytes);
+}
+function totp(secret: string, at = Date.now()): string {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30_000)));
+  const h = createHmac("sha1", base32(secret)).update(counter).digest();
+  const o = h[h.length - 1]! & 0xf;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+/* --------------------------------------------------------------------- API */
+
+type Res = { status: number; body: Record<string, unknown> };
+
+async function auth(path: string, body: Record<string, unknown>): Promise<Res> {
+  const r = await fetch(`${API}/auth/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN, "x-br-csrf": "1" },
+    body: JSON.stringify(body),
+  });
+  return { status: r.status, body: ((await r.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
+}
+
+async function call(token: string | null, method: string, path: string, body?: unknown): Promise<Res> {
+  const r = await fetch(`${API}${path}`, {
+    method,
+    headers: {
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: r.status, body: ((await r.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
+}
+
+/** Sign in through the real auth API, enrolling or answering TOTP for admins. */
+async function signIn(p: Person): Promise<string> {
+  let r = await auth("login", { email: p.email, password: p.password });
+  if (r.body.kind === "challenge" && r.body.challenge === "MFA_SETUP") {
+    p.totp = String(r.body.secretCode);
+    r = await auth("challenge", { challenge: "MFA_SETUP", session: r.body.session, code: totp(p.totp) });
+  } else if (r.body.kind === "challenge" && r.body.challenge === "SOFTWARE_TOKEN_MFA") {
+    if (!p.totp) throw new Error(`${p.email}: TOTP secret missing`);
+    r = await auth("challenge", { challenge: "SOFTWARE_TOKEN_MFA", session: r.body.session, code: totp(p.totp) });
+  }
+  if (r.body.kind !== "signed-in")
+    throw new Error(`sign-in failed for ${p.email}: ${r.status} ${JSON.stringify(r.body)}`);
+  return String(r.body.accessToken);
+}
+
+/* ----------------------------------------------------------------- helpers */
+
+/** Refuse to touch anything unless the profile resolves to the BlanketRun account. */
+async function accountOk() {
+  const pool = await idp.send(new DescribeUserPoolCommand({ UserPoolId: POOL }));
+  if (!pool.UserPool?.Arn?.includes(`:${ACCOUNT}:userpool/`)) {
+    throw new Error(`STOP: the pool resolved through this profile is not in ${ACCOUNT}`);
+  }
+}
+
+async function setPassword(email: string, pw: string) {
+  await idp.send(new AdminSetUserPasswordCommand({ UserPoolId: POOL, Username: email, Password: pw, Permanent: true }));
+}
+
+const stockOf = async (token: string, centreId: string, item: string) => {
+  const r = await call(token, "GET", "/v1/centres");
+  const c = (
+    r.body.centres as {
+      centreId: string;
+      stock: { item: string; available: number; held: number; delivered: number }[];
+    }[]
+  ).find((x) => x.centreId === centreId);
+  return c?.stock.find((s) => s.item === item) ?? { item, available: 0, held: 0, delivered: 0 };
+};
+
+/* ---------------------------------------------------------------- realtime */
+
+function listen(body: Record<string, unknown>, token: string) {
+  const cfg = body as { httpHost: string; realtimeHost: string; channel: string };
+  const { httpHost, realtimeHost } = cfg;
+  const header = Buffer.from(JSON.stringify({ host: httpHost, Authorization: token })).toString("base64url");
+  const events: string[] = [];
+  let subscribed = false;
+  let error: string | null = null;
+  const ws = new WebSocket(`wss://${realtimeHost}/event/realtime`, ["aws-appsync-event-ws", `header-${header}`]);
+  const ready = new Promise<void>((resolve) => {
+    const id = randomUUID();
+    ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "connection_init" })));
+    ws.addEventListener("message", (m) => {
+      const msg = JSON.parse(String(m.data)) as Record<string, unknown>;
+      if (msg.type === "connection_ack") {
+        ws.send(
+          JSON.stringify({
+            type: "subscribe",
+            id,
+            channel: cfg.channel,
+            authorization: { host: httpHost, Authorization: token },
+          }),
+        );
+      } else if (msg.type === "subscribe_success") {
+        subscribed = true;
+        resolve();
+      } else if (msg.type === "data") {
+        for (const e of [msg.event].flat()) {
+          try {
+            events.push(String((JSON.parse(String(e)) as { type?: string }).type));
+          } catch {
+            events.push("unparsed");
+          }
+        }
+      } else if (String(msg.type).endsWith("error")) {
+        error = JSON.stringify(msg).slice(0, 300);
+        resolve();
+      }
+    });
+    ws.addEventListener("error", () => {
+      error = "socket error";
+      resolve();
+    });
+    setTimeout(resolve, 15_000);
+  });
+  return { ready, events, close: () => ws.close(), status: () => ({ subscribed, error }) };
+}
+
+/* -------------------------------------------------------------------- run */
+
+async function run() {
+  if (existsSync(STATE)) throw new Error(`${STATE} exists: run cleanup first.`);
+  const s: State = { runId: randomUUID().slice(0, 8), startedAt: new Date().toISOString(), people: {} };
+  const centre = "e2e-centre";
+  const shelter = "e2e-shelter";
+  const van = "e2e-van";
+  const people = s.people;
+  save(s);
+
+  // 1. Bootstrap an e2e admin the same way the first admin was (no email sent).
+  people.admin = { email: mail("admin"), password: password() };
+  save(s);
+  const created = await idp.send(
+    new AdminCreateUserCommand({
+      UserPoolId: POOL,
+      Username: people.admin.email,
+      MessageAction: "SUPPRESS",
+      UserAttributes: [
+        { Name: "email", Value: people.admin.email },
+        { Name: "email_verified", Value: "true" },
+        { Name: "name", Value: "e2e Admin" },
+      ],
+    }),
+  );
+  people.admin.sub = created.User?.Attributes?.find((x) => x.Name === "sub")?.Value;
+  save(s);
+  await setPassword(people.admin.email, people.admin.password);
+  await idp.send(
+    new AdminAddUserToGroupCommand({ UserPoolId: POOL, Username: people.admin.email, GroupName: "admin" }),
+  );
+  await doc.send(
+    new PutCommand({
+      TableName: TABLE,
+      Item: {
+        pk: `USER#${people.admin.sub}`,
+        sk: "PROFILE",
+        sub: people.admin.sub,
+        email: people.admin.email,
+        name: "e2e Admin",
+        role: "PLATFORM_ADMIN",
+        status: "INVITED",
+        createdAt: new Date().toISOString(),
+        invitedBy: "e2e-harness",
+        gsi1pk: "USERS",
+        gsi1sk: `PLATFORM_ADMIN#${people.admin.email}`,
+      },
+      ConditionExpression: "attribute_not_exists(pk)",
+    }),
+  );
+
+  // 2. Authentication.
+  const firstStep = await auth("login", { email: people.admin.email, password: people.admin.password });
+  check(
+    "admin sign-in demands TOTP enrolment before any session",
+    firstStep.body.challenge === "MFA_SETUP" && !firstStep.body.accessToken,
+    firstStep.body.kind,
+  );
+  const wrongPw = await auth("login", { email: people.admin.email, password: "Wrong-password-1!" });
+  check("wrong password is refused", wrongPw.status >= 400 && !wrongPw.body.accessToken, wrongPw.status);
+  const badOrigin = await fetch(`${API}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: "https://evil.example", "x-br-csrf": "1" },
+    body: "{}",
+  });
+  check("auth API refuses other origins", badOrigin.status === 403, badOrigin.status);
+  // Enrol through the challenge the first step opened.
+  people.admin.totp = String(firstStep.body.secretCode);
+  const enrolled = await auth("challenge", {
+    challenge: "MFA_SETUP",
+    session: firstStep.body.session,
+    code: totp(people.admin.totp),
+  });
+  check(
+    "admin enrols an authenticator and gets a session",
+    enrolled.body.kind === "signed-in",
+    enrolled.body.kind ?? enrolled.status,
+  );
+  save(s);
+  const admin = String(enrolled.body.accessToken);
+  const me = await call(admin, "GET", "/v1/me");
+  check(
+    "GET /v1/me shows the admin as ACTIVE after first sign-in",
+    me.status === 200 && (me.body.user as { status?: string })?.status === "ACTIVE",
+    me.body,
+  );
+  check("data API refuses requests without a token", (await call(null, "GET", "/v1/me")).status === 401);
+  check("data API refuses a forged token", (await call("e30.e30.e30", "GET", "/v1/me")).status === 401);
+
+  // 3. Places.
+  const c1 = await call(admin, "POST", "/v1/centres", {
+    centreId: centre,
+    name: "e2e Centre",
+    latitude: 28.6139,
+    longitude: 77.209,
+  });
+  check("admin registers a collection centre", c1.status === 201, c1);
+  const c2 = await call(admin, "POST", "/v1/centres", { centreId: centre, name: "dup" });
+  check("registering the same centre id twice is refused", c2.status === 409, c2.status);
+  const sh = await call(admin, "POST", "/v1/shelters", {
+    shelterId: shelter,
+    name: "e2e Shelter",
+    district: "e2e",
+    latitude: 28.6519,
+    longitude: 77.2315,
+    occupancy: 40,
+    capacity: 60,
+  });
+  check("admin registers a shelter", sh.status === 201, sh);
+  const v = await call(admin, "POST", "/v1/vehicles", {
+    vehicleId: van,
+    label: "e2e Van",
+    capacitySlots: 10,
+    homeCentreId: centre,
+  });
+  check("admin registers a van", v.status === 201, v);
+
+  // 4. People: invitations (real Cognito emails to plus-addresses), approval, rejection.
+  const invite = async (tag: string, name: string, role: string, scope: Record<string, string[]>) => {
+    const p: Person = { email: mail(tag), password: password() };
+    people[tag] = p;
+    const r = await call(admin, "POST", "/v1/users", { email: p.email, name, role, ...scope });
+    check(`admin invites a ${role}`, r.status === 201, r);
+    p.sub = String(r.body.sub);
+    save(s);
+    await setPassword(p.email, p.password); // stands in for the emailed temporary password
+    return p;
+  };
+  await invite("centre", "e2e Centre Manager", "COLLECTION_CENTRE_MANAGER", { centreIds: [centre] });
+  await invite("shelter", "e2e Shelter Manager", "SHELTER_MANAGER", { shelterIds: [shelter] });
+  await invite("viewer", "e2e Viewer", "OPERATIONS_VIEWER", {});
+
+  const askFor = async (tag: string, name: string) => {
+    const r = await auth("access-request", { name, email: mail(tag), note: `e2e ${s.runId}` });
+    check(`public access request accepted (${tag})`, r.status === 202, r.status);
+  };
+  await askFor("vol1", "e2e Volunteer One");
+  await askFor("vol2", "e2e Volunteer Two");
+  await askFor("reject", "e2e Rejected");
+  const pending = (await call(admin, "GET", "/v1/access-requests")).body.requests as { id: string; email: string }[];
+  const reqFor = (tag: string) => pending.find((r) => r.email === mail(tag));
+  check(
+    "admin sees the three requests",
+    ["vol1", "vol2", "reject"].every((t) => reqFor(t)),
+    pending.length,
+  );
+  for (const tag of ["vol1", "vol2"]) {
+    const r = await call(admin, "POST", `/v1/access-requests/${reqFor(tag)!.id}/approve`, {});
+    check(`admin approves ${tag}: invited as a volunteer`, r.status === 201 && Boolean(r.body.sub), r);
+    const p: Person = { email: mail(tag), password: password(), sub: String(r.body.sub) };
+    people[tag] = p;
+    save(s);
+    await setPassword(p.email, p.password);
+  }
+  const again = await call(admin, "POST", `/v1/access-requests/${reqFor("vol1")!.id}/approve`, {});
+  check("approving the same request twice is refused", again.status === 409, again.status);
+  const rej = await call(admin, "POST", `/v1/access-requests/${reqFor("reject")!.id}/reject`, {});
+  check("admin rejects a request", rej.status === 200, rej);
+  const rejLogin = await auth("login", { email: mail("reject"), password: "Anything-123!" });
+  check(
+    "a rejected person has no account to sign in to",
+    rejLogin.status >= 400 && !rejLogin.body.accessToken,
+    rejLogin.status,
+  );
+
+  const centreMgr = await signIn(people.centre!);
+  const shelterMgr = await signIn(people.shelter!);
+  const viewer = await signIn(people.viewer!);
+  const vol1 = await signIn(people.vol1!);
+  const vol2 = await signIn(people.vol2!);
+  check("every invited role signs in through the auth API", true);
+
+  // 5. Live updates: subscribe as the volunteer before anything changes.
+  const rtCfg = await call(vol1, "GET", "/v1/config/realtime");
+  check("realtime config is served to signed-in users", rtCfg.status === 200, rtCfg);
+  const rt = listen(rtCfg.body, vol1);
+  await rt.ready;
+  check("AppSync Events: volunteer's Cognito token subscribes to /village/*", rt.status().subscribed, rt.status());
+
+  // 6. Role permissions (server-side).
+  const deny = async (name: string, token: string, method: string, path: string, body?: unknown) => {
+    const r = await call(token, method, path, body);
+    check(`refused: ${name}`, r.status === 403, r.status);
+  };
+  await deny("volunteer registers a centre", vol1, "POST", "/v1/centres", { centreId: "e2e-x", name: "x" });
+  await deny("volunteer reads the audit log", vol1, "GET", "/v1/audit");
+  await deny("volunteer lists users", vol1, "GET", "/v1/users");
+  await deny("viewer claims stock", viewer, "POST", "/v1/reservations", {
+    requestId: "e2e-viewer",
+    centreId: centre,
+    item: "THERMAL_BLANKET",
+    quantity: 1,
+    shelterId: shelter,
+  });
+  await deny("viewer records a donation", viewer, "POST", `/v1/centres/${centre}/donations`, {
+    intakeId: "e2e-v",
+    item: "THERMAL_BLANKET",
+    quantity: 1,
+  });
+  await deny("shelter manager records a donation", shelterMgr, "POST", `/v1/centres/${centre}/donations`, {
+    intakeId: "e2e-s",
+    item: "THERMAL_BLANKET",
+    quantity: 1,
+  });
+  await deny("centre manager edits shelter counts", centreMgr, "PUT", `/v1/shelters/${shelter}/counts`, {
+    occupancy: 1,
+    stock: { BLANKET: 0, JACKET: 0 },
+    expectedVersion: 1,
+  });
+  await deny("centre manager sets the handover PIN", centreMgr, "PUT", `/v1/shelters/${shelter}/pin`, { pin: "1111" });
+
+  // 7. Donations and intake.
+  const intakeId = `e2e-in-${s.runId}`;
+  const d1 = await call(centreMgr, "POST", `/v1/centres/${centre}/donations`, {
+    intakeId,
+    item: "THERMAL_BLANKET",
+    quantity: 20,
+    donorRef: "e2e donor",
+  });
+  check("centre manager records a donation", d1.status === 201, d1);
+  const d2 = await call(centreMgr, "POST", `/v1/centres/${centre}/donations`, {
+    intakeId,
+    item: "THERMAL_BLANKET",
+    quantity: 20,
+    donorRef: "e2e donor",
+  });
+  check("retrying the same donation is not counted twice", d2.status === 200 && d2.body.duplicate === true, d2);
+  const intake = await call(centreMgr, "GET", `/v1/centres/${centre}/intake`);
+  check(
+    "the donation waits in intake",
+    (intake.body.intake as { intakeId: string }[]).some((i) => i.intakeId === intakeId),
+    intake.status,
+  );
+  check(
+    "nothing is available before the intake check",
+    (await stockOf(admin, centre, "THERMAL_BLANKET")).available === 0,
+  );
+  const p1 = await call(centreMgr, "POST", `/v1/centres/${centre}/intake/${intakeId}/process`, {
+    accepted: 18,
+    rejected: 2,
+    reasons: ["e2e: torn"],
+    size: "ADULT",
+  });
+  check("intake check accepts 18 and rejects 2", p1.status === 200, p1);
+  const p2 = await call(centreMgr, "POST", `/v1/centres/${centre}/intake/${intakeId}/process`, {
+    accepted: 18,
+    rejected: 2,
+  });
+  check("an intake batch can only be checked once", p2.status === 409, p2.status);
+  const afterIntake = await stockOf(admin, centre, "THERMAL_BLANKET");
+  check("18 blankets are available at the centre", afterIntake.available === 18, afterIntake);
+
+  // 8. Shelter: PIN and counts with optimistic concurrency.
+  const pin = String(100000 + Math.floor(Math.random() * 899999));
+  check(
+    "shelter manager sets the handover PIN",
+    (await call(shelterMgr, "PUT", `/v1/shelters/${shelter}/pin`, { pin })).status === 200,
+  );
+  const shelters = (await call(shelterMgr, "GET", "/v1/shelters")).body.shelters as {
+    shelterId: string;
+    version: number;
+  }[];
+  const version = shelters.find((x) => x.shelterId === shelter)?.version ?? 0;
+  const counts = await call(shelterMgr, "PUT", `/v1/shelters/${shelter}/counts`, {
+    occupancy: 45,
+    stock: { BLANKET: 2, JACKET: 1 },
+    expectedVersion: version,
+  });
+  check("shelter manager updates tonight's counts", counts.status === 200, counts);
+  const stale = await call(shelterMgr, "PUT", `/v1/shelters/${shelter}/counts`, {
+    occupancy: 50,
+    stock: { BLANKET: 2, JACKET: 1 },
+    expectedVersion: version,
+  });
+  check("a stale count update is refused (409), not overwritten", stale.status === 409, stale.status);
+
+  // 9. Reservations: claim, idempotent retry, oversell, and a real race.
+  const claim = (token: string, requestId: string, quantity: number, vehicleId?: string) =>
+    call(token, "POST", "/v1/reservations", {
+      requestId,
+      centreId: centre,
+      item: "THERMAL_BLANKET",
+      quantity,
+      shelterId: shelter,
+      ...(vehicleId ? { vehicleId } : {}),
+    });
+  const r1 = `e2e-r1-${s.runId}`;
+  const cl = await claim(vol1, r1, 5, van);
+  check("volunteer claims 5 blankets on the e2e van", cl.status === 201, cl);
+  const cl2 = await claim(vol1, r1, 5, van);
+  check(
+    "retrying the same claim returns the same hold (no double hold)",
+    cl2.status === 200 && cl2.body.duplicate === true,
+    cl2,
+  );
+  const steal = await claim(vol2, r1, 5);
+  check("another volunteer can't reuse someone's request id", steal.status === 409, steal);
+  const over = await claim(vol2, `e2e-over-${s.runId}`, 50);
+  check("claiming more than is available is refused", over.status === 409, over);
+  const [a, b] = await Promise.all([claim(vol1, `e2e-race-a-${s.runId}`, 8), claim(vol2, `e2e-race-b-${s.runId}`, 8)]);
+  const winners = [a, b].filter((x) => x.status === 201).length;
+  check(
+    "two simultaneous claims for 8 of the last 13: exactly one wins",
+    winners === 1 && [a, b].some((x) => x.status === 409),
+    [a.status, b.status],
+  );
+  const winner = a.status === 201 ? `e2e-race-a-${s.runId}` : `e2e-race-b-${s.runId}`;
+  const winnerToken = a.status === 201 ? vol1 : vol2;
+  const held = await stockOf(admin, centre, "THERMAL_BLANKET");
+  check("stock after claims: 5 available, 13 held", held.available === 5 && held.held === 13, held);
+
+  // 10. Pickup and delivery.
+  await deny("a volunteer confirms someone else's pickup", vol2, "POST", `/v1/reservations/${r1}/collect`);
+  check("volunteer confirms pickup", (await call(vol1, "POST", `/v1/reservations/${r1}/collect`)).status === 200);
+  check(
+    "a pickup can't be confirmed twice",
+    (await call(vol1, "POST", `/v1/reservations/${r1}/collect`)).status === 409,
+  );
+  const wrong = await call(vol1, "POST", `/v1/reservations/${r1}/deliver`, {
+    pin: pin === "123456" ? "654321" : "123456",
+  });
+  check("handover with the wrong PIN is refused", wrong.status === 403, wrong);
+  check(
+    "handover with the shelter's PIN completes the delivery",
+    (await call(vol1, "POST", `/v1/reservations/${r1}/deliver`, { pin })).status === 200,
+  );
+  check(
+    "a delivery can't be completed twice",
+    (await call(vol1, "POST", `/v1/reservations/${r1}/deliver`, { pin })).status === 409,
+  );
+  const delivered = await stockOf(admin, centre, "THERMAL_BLANKET");
+  check("5 blankets recorded as delivered", delivered.delivered === 5 && delivered.held === 8, delivered);
+
+  // 11. Cancel returns stock.
+  check(
+    "the race winner cancels their hold",
+    (await call(winnerToken, "POST", `/v1/reservations/${winner}/cancel`)).status === 200,
+  );
+  check(
+    "a cancelled hold can't be cancelled again",
+    (await call(winnerToken, "POST", `/v1/reservations/${winner}/cancel`)).status === 409,
+  );
+  const back = await stockOf(admin, centre, "THERMAL_BLANKET");
+  check("cancelled stock is available again (13)", back.available === 13 && back.held === 0, back);
+
+  // 12. A hold left to expire (checked by `later`).
+  const exp = `e2e-expire-${s.runId}`;
+  check("volunteer holds 2 blankets and walks away", (await claim(vol2, exp, 2)).status === 201);
+  s.expiryHold = { requestId: exp, claimedAt: Date.now(), availableBefore: back.available - 2 };
+
+  // 13. Scoped reads.
+  const mine = await call(vol1, "GET", "/v1/reservations/mine");
+  check("volunteer sees their own reservations", mine.status === 200, mine.status);
+  const vols = await call(centreMgr, "GET", "/v1/volunteers");
+  const volList = (vols.body.volunteers ?? []) as Record<string, unknown>[];
+  check(
+    "volunteer roster shows display names, never emails",
+    vols.status === 200 && volList.length >= 2 && !JSON.stringify(volList).includes("@"),
+    { status: vols.status, n: volList.length },
+  );
+  const activeList = await call(centreMgr, "GET", "/v1/reservations");
+  check(
+    "GET /v1/reservations (scoped active list) — needs PR #24 deployed",
+    activeList.status === 200,
+    activeList.status === 404 ? "not deployed yet" : activeList.status,
+  );
+  const audit = await call(admin, "GET", "/v1/audit");
+  const actions = new Set(((audit.body.events ?? []) as { action: string }[]).map((e) => e.action));
+  check(
+    "audit log records the workflow",
+    ["reservation.reserved", "reservation.collected", "reservation.delivered", "donation.record"].every((x) =>
+      actions.has(x),
+    ),
+    [...actions],
+  );
+
+  // 14. Suspension.
+  const susp = await call(admin, "PATCH", `/v1/users/${people.viewer!.sub}`, { status: "SUSPENDED" });
+  check("admin suspends the viewer", susp.status === 200, susp);
+  const suspLogin = await auth("login", { email: people.viewer!.email, password: people.viewer!.password });
+  check("a suspended account can't sign in", suspLogin.status === 403 && !suspLogin.body.accessToken, suspLogin.body);
+  const suspData = await call(viewer, "GET", "/v1/shelters");
+  check("a suspended account's existing token is refused by the data API", suspData.status === 403, suspData.status);
+
+  // 15. Live events arrived for what changed.
+  await new Promise((r) => setTimeout(r, 5_000));
+  check("AppSync Events delivered change events during the run", rt.events.length > 0, [...new Set(rt.events)]);
+  rt.close();
+
+  s.checks = checks;
+  save(s);
+}
+
+/* ------------------------------------------------------------------ later */
+
+async function later() {
+  const s = load();
+  const admin = await signIn(s.people.admin!);
+  save(s);
+  const centre = "e2e-centre";
+  const shelter = "e2e-shelter";
+  if (s.expiryHold) {
+    const waited = (Date.now() - s.expiryHold.claimedAt) / 60_000;
+    if (waited < 16) {
+      out(`Only ${waited.toFixed(1)} minutes since the hold; run again after 16.`);
+    } else {
+      const stock = await stockOf(admin, centre, "THERMAL_BLANKET");
+      check(
+        "an abandoned hold expires and its stock comes back",
+        stock.available === s.expiryHold.availableBefore + 2 && stock.held === 0,
+        stock,
+      );
+      const vol2 = await signIn(s.people.vol2!);
+      const r = await call(vol2, "POST", `/v1/reservations/${s.expiryHold.requestId}/collect`);
+      check("an expired hold can't be collected", r.status === 409, r.status);
+    }
+  }
+  const list = (await call(admin, "GET", "/v1/shelters")).body.shelters as {
+    shelterId: string;
+    forecast?: { periodKey?: string } | null;
+  }[];
+  const sh = list.find((x) => x.shelterId === shelter);
+  const period = sh?.forecast?.periodKey;
+  check("the hourly cold-wave run produced a forecast for the e2e shelter", Boolean(period), sh?.forecast ?? null);
+  if (period) {
+    const need = await call(admin, "GET", `/v1/shelters/${shelter}/needs/${period}`);
+    check("a demand suggestion exists for tonight", need.status === 200, need);
+    const shelterMgr = await signIn(s.people.shelter!);
+    const n = need.body.need as { revision?: number } | undefined;
+    if (n?.revision !== undefined) {
+      const dec = await call(shelterMgr, "POST", `/v1/shelters/${shelter}/needs/${period}/decision`, {
+        item: "BLANKET",
+        kind: "accept",
+        expectedRevision: n.revision,
+      });
+      check("shelter manager accepts tonight's blanket suggestion", dec.status === 200, dec);
+      const stale = await call(shelterMgr, "POST", `/v1/shelters/${shelter}/needs/${period}/decision`, {
+        item: "JACKET",
+        kind: "accept",
+        expectedRevision: n.revision,
+      });
+      check("a decision on a stale revision is refused", stale.status === 409, stale.status);
+    }
+  }
+  s.checks = [...(s.checks ?? []), ...checks];
+  save(s);
+}
+
+/* ---------------------------------------------------------------- cleanup */
+
+async function cleanup() {
+  const s = load();
+  const subs = Object.values(s.people)
+    .map((p) => p.sub)
+    .filter((x): x is string => Boolean(x));
+  for (const p of Object.values(s.people)) {
+    try {
+      await idp.send(new AdminDeleteUserCommand({ UserPoolId: POOL, Username: p.email }));
+      out(`deleted Cognito user ${p.email}`);
+    } catch (err) {
+      out(`Cognito user ${p.email}: ${(err as Error).name}`);
+    }
+  }
+  const mine = (v: unknown) => {
+    const t = typeof v === "string" ? v : JSON.stringify(v ?? "");
+    return t.includes("e2e-") || t.includes("+e2e-") || subs.some((x) => t.includes(x));
+  };
+  const kept: string[] = [];
+  let deleted = 0;
+  let start: Record<string, unknown> | undefined;
+  do {
+    const page = await doc.send(new ScanCommand({ TableName: TABLE, ExclusiveStartKey: start }));
+    for (const item of page.Items ?? []) {
+      // Job history and locks are shared with real runs: never deleted here.
+      if (/^(RUN|LOCK)#/.test(String(item.pk)) || !mine(item)) continue;
+      const key = { pk: item.pk, sk: item.sk };
+      if (String(item.pk).startsWith("AUDIT#")) {
+        kept.push(`${String(item.pk)} ${String(item.sk)} ${String(item.action ?? "")}`);
+        continue;
+      }
+      await doc.send(new DeleteCommand({ TableName: TABLE, Key: key }));
+      deleted++;
+    }
+    start = page.LastEvaluatedKey;
+  } while (start);
+  out(`deleted ${deleted} e2e records; kept ${kept.length} audit entries:`);
+  for (const k of kept) out(`  ${k}`);
+}
+
+/* -------------------------------------------------------------------- main */
+
+const mode = process.argv[2];
+await accountOk();
+try {
+  if (mode === "run") await run();
+  else if (mode === "later") await later();
+  else if (mode === "cleanup") await cleanup();
+  else throw new Error("mode: run | later | cleanup");
+} finally {
+  const failed = checks.filter((c) => !c.ok).length;
+  if (checks.length) out(`\n${checks.length - failed} passed, ${failed} failed`);
+  if (failed) process.exitCode = 1;
+}
