@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Uploads the built web app (apps/web/dist/client) to Amplify Hosting.
 #
-#   bun run --filter @blanketrun/web build
-#   AWS_PROFILE=BlanketRun scripts/deploy-web.sh    # locally
-#   scripts/deploy-web.sh                           # in CI, with OIDC credentials
+# Only production builds are published (sign-in on). Locally:
+#   export VITE_AUTH_MODE=cognito VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech
+#   BLANKETRUN_REQUIRE_LIVE=1 bun run --filter @blanketrun/web build
+#   AWS_PROFILE=BlanketRun scripts/deploy-web.sh
+# In CI the deploy-web workflow does the same with OIDC credentials.
 set -euo pipefail
 
 APP_NAME="blanketrun-web"
@@ -22,6 +24,13 @@ fi
 
 if [ ! -f "$SITE_DIR/index.html" ]; then
   echo "No build found at $SITE_DIR. Build the web app first." >&2
+  exit 1
+fi
+
+# Only production builds are published: sign-in on, calling the configured API.
+if [ -z "${VITE_API_BASE_URL:-}" ] || ! grep -rqF "$VITE_API_BASE_URL" "$SITE_DIR/assets"; then
+  echo "Refusing to deploy: set VITE_API_BASE_URL to the API this build was made for" >&2
+  echo "(built with VITE_AUTH_MODE=cognito). Sample-mode builds are never published." >&2
   exit 1
 fi
 

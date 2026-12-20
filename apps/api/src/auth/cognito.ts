@@ -1,6 +1,7 @@
 import {
   AdminAddUserToGroupCommand,
   AdminCreateUserCommand,
+  AdminDeleteUserCommand,
   AdminRemoveUserFromGroupCommand,
   AdminUserGlobalSignOutCommand,
   AssociateSoftwareTokenCommand,
@@ -62,6 +63,8 @@ export interface IdentityProvider {
   addToGroup(username: string, group: string): Promise<void>;
   removeFromGroup(username: string, group: string): Promise<void>;
   globalSignOut(username: string): Promise<void>;
+  /** Undoes an invitation whose database records couldn't be written. */
+  deleteInvited(username: string): Promise<void>;
 }
 
 /** Claims from an ID token that came straight from Cognito over TLS (not from a client). */
@@ -277,6 +280,9 @@ export function cognitoProvider(cfg: { userPoolId: string; clientId: string; cli
       await call(() =>
         client.send(new AdminUserGlobalSignOutCommand({ UserPoolId: cfg.userPoolId, Username: username })),
       );
+    },
+    async deleteInvited(username) {
+      await call(() => client.send(new AdminDeleteUserCommand({ UserPoolId: cfg.userPoolId, Username: username })));
     },
   };
 }

@@ -3,6 +3,7 @@ import {
   AdminCreateUserCommand,
   AdminDeleteUserCommand,
   AdminGetUserCommand,
+  ListUsersCommand,
   AdminSetUserPasswordCommand,
   CognitoIdentityProviderClient,
   DescribeUserPoolCommand,
@@ -31,6 +32,8 @@ import {
  *                 hourly demand suggestion once the cold-wave job has run.
  * - decide:       writes (shelter manager sign-in, two demand decisions).
  *                 Accepts tonight's blankets, then checks a stale-revision 409.
+ * - pages:        writes only sign-ins (sessions, audit). Walks every paged
+ *                 list with small pages and checks cursor scope.
  * - later:        writes (sign-ins, a demand decision). Demand decisions through
  *                 the API, including a stale-revision refusal.
  * - cleanup-plan: read-only. Lists and saves the exact users and keys cleanup
@@ -40,12 +43,14 @@ import {
  *                 audit log, job history and cached forecasts.
  *
  * Every record and user it creates is prefixed e2e-, invitations go to
- * plus-addresses of E2E_MAILBOX, and it refuses to run outside account
+ * plus-addresses of E2E_MAILBOX (or per role, E2E_MAILBOXES), and it refuses to run outside account
  * 466578118722. The state file holds the throwaway e2e passwords and TOTP
  * secret until cleanup: keep it out of the repo.
  */
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+
+import { e2eAddress, parseMailboxes, redact } from "./e2e-mailboxes";
 
 const ACCOUNT = "466578118722";
 const REGION = "ap-south-1";
@@ -58,8 +63,8 @@ const STATE = process.env.E2E_STATE ?? "";
 const MAILBOX = process.env.E2E_MAILBOX ?? "";
 
 if (process.env.AWS_ACCESS_KEY_ID) throw new Error("STOP: env credentials set; use the BlanketRun profile only.");
-if (!API || !STATE) throw new Error("Set E2E_API and E2E_STATE (and E2E_MAILBOX for run).");
-if (process.argv[2] === "run" && !MAILBOX.includes("@")) throw new Error("Set E2E_MAILBOX for run.");
+if (!API || !STATE) throw new Error("Set E2E_API and E2E_STATE (and E2E_MAILBOX / E2E_MAILBOXES for run).");
+const MAILBOXES = process.argv[2] === "run" ? parseMailboxes(process.env.E2E_MAILBOXES, MAILBOX) : {};
 
 // Env credentials are refused above, so this resolves the named profile only.
 const credentials = defaultProvider({ profile: PROFILE });
@@ -72,10 +77,9 @@ type Check = { name: string; ok: boolean; detail?: string };
 const checks: Check[] = [];
 const out = (line: string) => void process.stdout.write(`${line}\n`);
 function check(name: string, ok: boolean, detail?: unknown) {
-  checks.push({ name, ok, detail: detail === undefined ? undefined : JSON.stringify(detail).slice(0, 300) });
-  out(
-    `${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  ${JSON.stringify(detail).slice(0, 300)}`}`,
-  );
+  const shown = detail === undefined ? undefined : redact(detail).slice(0, 300);
+  checks.push({ name, ok, detail: shown });
+  out(`${ok ? "PASS" : "FAIL"}  ${name}${ok || shown === undefined ? "" : `  ${shown}`}`);
 }
 
 /* ------------------------------------------------------------------- state */
@@ -106,7 +110,11 @@ const save = (s: State) => writeFileSync(STATE, JSON.stringify(s, null, 2), { mo
 
 /** A fresh plus-address per run and role, e.g. you+e2e-1a2b3c4d-admin@example.com. */
 let runTag = "";
-const mail = (tag: string) => MAILBOX.replace("@", `+e2e-${runTag}-${tag}@`);
+const mail = (tag: string) => {
+  const box = MAILBOXES[tag];
+  if (!box) throw new Error(`No mailbox for "${tag}"`);
+  return e2eAddress(box, runTag, tag);
+};
 const password = () => `E2e-${randomBytes(12).toString("base64url")}9!`;
 
 /* -------------------------------------------------------------------- TOTP */
@@ -1003,6 +1011,31 @@ async function cleanupPlan() {
     users.push({ email: p.email, username: u.Username ?? "", sub });
     out(`user  ${tag.padEnd(7)} ${p.email}  sub ${sub}  username ${u.Username ?? "?"}  ${u.UserStatus ?? "?"}`);
   }
+  // Accounts made during manual or browser testing of this run (for example
+  // an invitation sent from the admin screen) carry the run's plus-tag too.
+  const known = new Set(users.map((u) => u.sub));
+  const locals = [...new Set(people.map(([, p]) => p.email.split("+")[0]!))];
+  for (const local of locals) {
+    const prefix = `${local}+e2e-${s.runId}-`;
+    let token: string | undefined;
+    do {
+      const page = await idp.send(
+        new ListUsersCommand({ UserPoolId: POOL, Filter: `email ^= "${prefix}"`, PaginationToken: token }),
+      );
+      for (const u of page.Users ?? []) {
+        const email = u.Attributes?.find((x) => x.Name === "email")?.Value ?? "";
+        const sub = u.Attributes?.find((x) => x.Name === "sub")?.Value ?? "";
+        if (!email.startsWith(prefix) || !sub || known.has(sub)) continue;
+        known.add(sub);
+        subs.push(sub);
+        users.push({ email, username: u.Username ?? "", sub });
+        out(
+          `user  extra   ${email}  sub ${sub}  username ${u.Username ?? "?"}  ${u.UserStatus ?? "?"}  (made during testing)`,
+        );
+      }
+      token = page.PaginationToken;
+    } while (token);
+  }
   const plan: CleanupPlan = { at: Date.now(), users, keys: [], auditKept: [], sharedKept: [] };
   let start: Record<string, unknown> | undefined;
   do {
@@ -1091,6 +1124,106 @@ async function cleanupApply() {
 }
 
 /** The stored need record for a shelter and night, read straight from DynamoDB. */
+/**
+ * Writes only sign-ins (sessions and audit entries), approved separately.
+ * Walks every paged list against the deployed API with small pages: each item
+ * once, no page over the limit, no email in any cursor, and cursors that
+ * can't leave the caller's scope. Its sessions stay until cleanup removes them.
+ */
+async function pages() {
+  const s = load();
+  const { centre, shelter2 } = s.ids;
+  const tokens: Record<string, string> = {};
+  for (const tag of ["admin", "centre", "shelter", "vol1"]) {
+    const p = s.people[tag];
+    if (!p?.sub) throw new Error(`No e2e ${tag} in the state file.`);
+    tokens[tag] = await signIn(p);
+    check(`${tag} signs in${tag === "admin" ? " with TOTP" : ""}`, Boolean(tokens[tag]));
+  }
+  save(s);
+  const walk = async (who: string, path: string, key: string, limit: number) => {
+    const seen: unknown[] = [];
+    let cursor: string | null = null;
+    let pagesRead = 0;
+    let overLimit = false;
+    let emailInCursor = false;
+    do {
+      const sep = path.includes("?") ? "&" : "?";
+      const r = await call(
+        tokens[who]!,
+        "GET",
+        `${path}${sep}limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      if (r.status !== 200) {
+        check(`${who} pages ${path}`, false, r.status);
+        return [];
+      }
+      const items = (r.body[key] as unknown[] | undefined) ?? [];
+      if (items.length > limit) overLimit = true;
+      seen.push(...items);
+      cursor = typeof r.body.nextCursor === "string" ? r.body.nextCursor : null;
+      if (cursor && Buffer.from(cursor, "base64url").toString("utf8").includes("@")) emailInCursor = true;
+      pagesRead += 1;
+    } while (cursor && pagesRead < 60);
+    check(
+      `${who} pages ${path} (limit ${limit}): ${seen.length} items over ${pagesRead} pages, none over the limit, no email in any cursor`,
+      !overLimit && !emailInCursor && !cursor,
+      { overLimit, emailInCursor, unfinished: Boolean(cursor) },
+    );
+    return seen as Record<string, unknown>[];
+  };
+  const uniq = (xs: unknown[]) => new Set(xs.map((x) => JSON.stringify(x))).size === xs.length;
+
+  const users = await walk("admin", "/v1/users", "users", 2);
+  const subs = users.map((u) => u.sub);
+  check(
+    "users: every e2e person appears exactly once",
+    uniq(subs) &&
+      ["admin", "centre", "shelter", "viewer", "vol1", "vol2"].every((t) => subs.includes(s.people[t]?.sub)),
+  );
+  const vols = await walk("admin", "/v1/volunteers", "volunteers", 1);
+  const volIds = vols.map((v) => v.volunteerId);
+  check(
+    "volunteers: both e2e volunteers appear exactly once, without emails",
+    uniq(volIds) &&
+      [s.people.vol1?.sub, s.people.vol2?.sub].every((x) => volIds.includes(x)) &&
+      !JSON.stringify(vols).includes("@"),
+  );
+  const all = await walk("admin", "/v1/reservations", "reservations", 1);
+  const one = await call(tokens.admin!, "GET", "/v1/reservations?limit=100");
+  check(
+    "reservations: paging one at a time returns the same set as one big page",
+    uniq(all.map((r) => r.requestId)) &&
+      all.length === ((one.body.reservations as unknown[] | undefined)?.length ?? -1) &&
+      !one.body.nextCursor,
+    { paged: all.length, single: (one.body.reservations as unknown[] | undefined)?.length },
+  );
+  const day = new Date().toISOString().slice(0, 10);
+  const audit = await walk("admin", `/v1/audit/${day}`, "events", 5);
+  check(
+    "audit: today's entries page without repeats",
+    audit.length > 0 && uniq(audit.map((e) => `${String(e.pk)} ${String(e.sk)}`)),
+  );
+  const intake = await walk("centre", `/v1/centres/${centre}/intake`, "intake", 1);
+  check("intake: the centre manager pages their own intake", intake.length >= 1 && uniq(intake.map((i) => i.intakeId)));
+  await walk("centre", `/v1/centres/${centre}/movements`, "movements", 3);
+  const mine = await walk("vol1", "/v1/reservations/mine", "reservations", 1);
+  const heldAt = mine.map((r) => Number(r.heldAt));
+  check(
+    "a volunteer's own list pages newest first",
+    mine.length >= 1 && heldAt.every((t, i) => i === 0 || t <= heldAt[i - 1]!),
+    heldAt,
+  );
+  const forged = Buffer.from(JSON.stringify({ s: shelter2 })).toString("base64url");
+  const scoped = await call(tokens.shelter!, "GET", `/v1/reservations?cursor=${forged}`);
+  check("a shelter manager's cursor can't name another shelter (400)", scoped.status === 400, scoped.status);
+  const otherDay = Buffer.from(JSON.stringify({ pk: "AUDIT#2000-01-01", sk: "x" })).toString("base64url");
+  const crossAudit = await call(tokens.admin!, "GET", `/v1/audit/${day}?cursor=${otherDay}`);
+  check("an audit cursor can't jump to another day (400)", crossAudit.status === 400, crossAudit.status);
+  const tooBig = await call(tokens.admin!, "GET", "/v1/users?limit=1000");
+  check("a page size over 100 is refused (400)", tooBig.status === 400, tooBig.status);
+}
+
 async function readNeed(shelterId: string, periodKey: string) {
   const res = await doc.send(
     new GetCommand({
@@ -1105,7 +1238,14 @@ type NeedView = {
   revision: number;
   items: Record<
     string,
-    { suggested: number; approved: number | null; status: string; suggestedAtDecision: number | null }
+    {
+      required: number;
+      existing: number;
+      suggested: number;
+      approved: number | null;
+      status: string;
+      suggestedAtDecision: number | null;
+    }
   >;
   history: { action: string; actor: string; at: string; item?: string }[];
 };
@@ -1126,14 +1266,23 @@ async function decide() {
   );
   const period = (profile.Item as { forecast?: { periodKey?: string } } | undefined)?.forecast?.periodKey ?? "";
   const before = await readNeed(shelter, period);
+  // Tonight's forecast decides the number; the arithmetic must hold whatever it is.
+  const blanket = before?.record?.items.BLANKET;
+  const expected = blanket ? Math.max(0, blanket.required - blanket.existing) : -1;
   check(
-    "current suggestion is revision 1 with 83 blankets pending review",
-    before?.record?.revision === 1 &&
-      before.record.items.BLANKET?.suggested === 83 &&
-      before.record.items.BLANKET.status === "PENDING_REVIEW",
-    before?.record?.items.BLANKET,
+    // The hourly job may already have revised it as stock arrived; any revision
+    // works, as long as only the system has touched it and it awaits review.
+    "current suggestion awaits review (system revisions only), suggested = required - on hand",
+    (before?.record?.revision ?? 0) >= 1 &&
+      before?.record?.history.every((h) => h.actor === "system") === true &&
+      blanket?.status === "PENDING_REVIEW" &&
+      blanket.suggested === expected &&
+      blanket.suggested > 0,
+    blanket,
   );
-  if (!before?.record) return;
+  if (!before?.record || !blanket) return;
+  const suggested = blanket.suggested;
+  out(`  tonight: required ${blanket.required}, on hand ${blanket.existing}, suggested ${suggested}`);
   const startedAt = new Date().toISOString();
 
   const token = await signIn(manager);
@@ -1157,7 +1306,7 @@ async function decide() {
     expectedRevision: before.record.revision,
   });
   check(
-    "accepting 83 blankets on revision 1 succeeds",
+    `accepting ${suggested} blankets on revision ${before.record.revision} succeeds`,
     accept.status === 200,
     accept.status === 200 ? undefined : accept,
   );
@@ -1165,13 +1314,13 @@ async function decide() {
   const afterAccept = await readNeed(shelter, period);
   const b = afterAccept?.record?.items.BLANKET;
   check(
-    "DynamoDB: revision is now 2",
-    afterAccept?.record?.revision === 2 && afterAccept.revision === 2,
+    `DynamoDB: revision is now ${before.record.revision + 1}`,
+    afterAccept?.record?.revision === before.record.revision + 1 && afterAccept.revision === before.record.revision + 1,
     afterAccept?.revision,
   );
   check(
-    "DynamoDB: blankets ACCEPTED, approved 83, suggested-at-decision 83",
-    b?.status === "ACCEPTED" && b.approved === 83 && b.suggestedAtDecision === 83,
+    `DynamoDB: blankets ACCEPTED, approved ${suggested}, suggested-at-decision ${suggested}`,
+    b?.status === "ACCEPTED" && b.approved === suggested && b.suggestedAtDecision === suggested,
     b,
   );
   check(
@@ -1192,7 +1341,7 @@ async function decide() {
     kind: "accept",
     expectedRevision: before.record.revision,
   });
-  check("a decision on stale revision 1 is refused with HTTP 409", stale.status === 409, stale);
+  check(`a decision on stale revision ${before.record.revision} is refused with HTTP 409`, stale.status === 409, stale);
   const afterStale = await readNeed(shelter, period);
   check(
     "DynamoDB: the stale decision changed nothing",
@@ -1406,9 +1555,10 @@ try {
   else if (mode === "later") await later();
   else if (mode === "verify") await verify();
   else if (mode === "decide") await decide();
+  else if (mode === "pages") await pages();
   else if (mode === "cleanup-plan") await cleanupPlan();
   else if (mode === "cleanup") await cleanupApply();
-  else throw new Error("mode: preflight | run | verify | decide | later | cleanup-plan | cleanup");
+  else throw new Error("mode: preflight | run | verify | decide | pages | later | cleanup-plan | cleanup");
 } finally {
   const failed = checks.filter((c) => !c.ok).length;
   if (checks.length) out(`\n${checks.length - failed} passed, ${failed} failed`);
