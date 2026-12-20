@@ -38,6 +38,15 @@ resource "aws_apigatewayv2_domain_name" "api" {
     endpoint_type   = "REGIONAL"
     security_policy = "TLS_1_2"
   }
+
+  lifecycle {
+    # API Gateway refuses a certificate that isn't ISSUED, and the apply would
+    # fail half-way on main. Fail the plan instead, before anything changes.
+    precondition {
+      condition     = aws_acm_certificate.api[0].status == "ISSUED"
+      error_message = "The API certificate is not ISSUED yet. Add the api_dns_records.certificate_validation CNAME in Cloudflare (DNS only) and wait for ACM to issue it."
+    }
+  }
 }
 
 resource "aws_apigatewayv2_api_mapping" "api" {

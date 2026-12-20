@@ -19,7 +19,7 @@ variable "app_domain" {
 variable "api_domain_phase" {
   description = "API custom domain rollout: \"off\" (nothing), \"certificate\" (request the ACM certificate), \"on\" (domain and mapping; the certificate must be ISSUED). See api_domain.tf."
   type        = string
-  default     = "certificate"
+  default     = "on"
   validation {
     condition     = contains(["off", "certificate", "on"], var.api_domain_phase)
     error_message = "api_domain_phase must be off, certificate or on."
