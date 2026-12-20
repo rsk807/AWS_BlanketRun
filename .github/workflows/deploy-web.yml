@@ -26,31 +26,45 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      # Sign-in stays off until both repository variables are set (Settings →
-      # Secrets and variables → Actions → Variables). They are public build
-      # settings, not secrets. See docs/infra-backend.md, "Deployment order".
-      - run: bun run build --filter=@blanketrun/web
-        env:
-          VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
-          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-          # Set to 1 once production is switched on: the build then refuses to
-          # produce the sample-data preview if either variable goes missing.
-          BLANKETRUN_REQUIRE_LIVE: ${{ vars.BLANKETRUN_REQUIRE_LIVE }}
-      - name: Say which mode was built
+      # The production site is only ever published with sign-in on. Until both
+      # repository variables are set (Settings → Secrets and variables →
+      # Actions → Variables; public build settings, not secrets) this job
+      # builds nothing and publishes nothing, so a sample-data build can't
+      # replace a live one. See docs/launch.md, "Go-live sequence".
+      - name: Check the production configuration
+        id: cfg
         env:
           VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
         run: |
-          if [ "$VITE_AUTH_MODE" = cognito ]; then
+          if [ "$VITE_AUTH_MODE" = cognito ] && [ -n "$VITE_API_BASE_URL" ]; then
+            echo "live=true" >> "$GITHUB_OUTPUT"
             echo "Production build: sign-in on, API $VITE_API_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning::Preview build: sign-in off, labelled sample data only. Not a production release."
-            echo "Preview build: sign-in off, sample data only" >> "$GITHUB_STEP_SUMMARY"
+            echo "live=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Not published: VITE_AUTH_MODE and VITE_API_BASE_URL aren't both set, and the site is never published in sample mode."
+            echo "Not published: sign-in isn't configured, and sample-mode builds are never published." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - if: steps.cfg.outputs.live == 'true'
+        run: bun run build --filter=@blanketrun/web
+        env:
+          VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          # The build itself refuses to produce a sample-data preview.
+          BLANKETRUN_REQUIRE_LIVE: "1"
+      - name: Check the build calls the configured API
+        if: steps.cfg.outputs.live == 'true'
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: grep -rqF "$VITE_API_BASE_URL" apps/web/dist/client/assets
       # Uses the Amplify-only deploy role once the DEPLOY_WEB_ROLE_ARN repository
       # variable is set (after infra creates the role); until then, the apply role.
-      - uses: aws-actions/configure-aws-credentials@v4
+      - if: steps.cfg.outputs.live == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.DEPLOY_WEB_ROLE_ARN || 'arn:aws:iam::466578118722:role/blanketrun-gha-apply' }}
           aws-region: ap-south-1
-      - run: scripts/deploy-web.sh
+      - if: steps.cfg.outputs.live == 'true'
+        run: scripts/deploy-web.sh
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}

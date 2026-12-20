@@ -1,8 +1,8 @@
 /**
  * Refuses a half-configured build. Sign-in needs both variables, and a build
  * that sets only one would quietly ship the sample-data preview instead.
- * BLANKETRUN_REQUIRE_LIVE=1 (set by the deploy workflow once production is
- * switched on) also refuses a build with neither.
+ * BLANKETRUN_REQUIRE_LIVE=1 (always set by the deploy workflow, which
+ * publishes only production builds) also refuses a build with neither.
  */
 export function checkAuthConfig(env: Record<string, string | undefined>): string | null {
   const mode = env.VITE_AUTH_MODE ?? "";
