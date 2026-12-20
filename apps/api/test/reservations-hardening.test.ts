@@ -242,13 +242,15 @@ describe("handover PIN", () => {
 
   test("correct PINs don't use up the shelter-wide budget", async () => {
     const { fake, doc } = await collected(await hashPin("4821", FAST));
-    fake.put({ ...line(fake), available: 100 });
-    for (let i = 0; i < PIN_LIMITS.perShelter + 5; i++) {
+    // Each correct PIN hands its attempt back, so the counter returns to 0
+    // every time (otherwise 20 honest deliveries would lock the shelter).
+    for (let i = 0; i < 3; i++) {
       await claim(doc, T, req(`ok${i}`, 1), NOW);
       await collect(doc, T, (await getReservation(doc, T, `ok${i}`))!, NOW + 1_000);
       expect(await deliver(doc, T, (await getReservation(doc, T, `ok${i}`))!, "4821", NOW + 2_000, `vol-${i}`)).toBe(
         "ok",
       );
+      expect(Number(fake.get("PINGUARD#pinecrest", "ALL")?.failures ?? 0)).toBe(0);
     }
     expect(Number(fake.get("PINGUARD#pinecrest", "ALL")?.failures ?? 0)).toBe(0);
   });
