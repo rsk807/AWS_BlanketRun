@@ -24,7 +24,8 @@ describe("re-reads caused by push updates", () => {
     expect(eventReadDelay(now, now, 0)).toBe(EVENT_READ_FLOOR_MS);
   });
 
-  test("jitter spreads tabs over up to 2 more seconds", () => {
-    expect(eventReadDelay(0, -60_000, 1)).toBe(2_400);
+  test("jitter spreads tabs over up to 4 more seconds", () => {
+    expect(eventReadDelay(0, -60_000, 1)).toBe(4_400);
+    expect(eventReadDelay(0, -60_000, 0.5)).toBe(2_400);
   });
 });

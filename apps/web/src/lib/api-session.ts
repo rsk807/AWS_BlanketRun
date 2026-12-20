@@ -123,8 +123,11 @@ export const currentAccessToken = () => accessToken();
  * to two calls per shelter, one per centre and eight lists; sent all at once
  * they exceeded the account's Lambda concurrency (10, shared by every
  * function) and some came back 503 "throttled" for a single signed-in user.
+ * At 4, a push update re-read by three or four open tabs at once still
+ * reached 10 (live, 2026-12-20); 2 keeps that under the limit while the
+ * quota increase is pending, for about half a second more per full read.
  */
-export const MAX_IN_FLIGHT = 4;
+export const MAX_IN_FLIGHT = 2;
 let inFlight = 0;
 const waiting: (() => void)[] = [];
 async function slot<T>(work: () => Promise<T>): Promise<T> {

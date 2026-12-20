@@ -37,6 +37,8 @@ describe("API calls stay within the account's Lambda concurrency", () => {
     const all = await Promise.all(Array.from({ length: 20 }, (_, i) => apiFetch(`/v1/x/${i}`)));
     expect(all).toHaveLength(20);
     expect(peak).toBe(MAX_IN_FLIGHT);
+    // Two per tab keeps a few tabs' simultaneous re-reads under the account's 10.
+    expect(MAX_IN_FLIGHT).toBe(2);
   });
 
   test("a throttled read is retried and then succeeds", async () => {

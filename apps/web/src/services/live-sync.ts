@@ -34,10 +34,13 @@ const EVENT_DEBOUNCE_MS = 400;
  */
 export const EVENT_READ_FLOOR_MS = 15_000;
 
+/** Tabs spread their push-triggered re-reads over this much time, so they don't hit the API together. */
+export const EVENT_JITTER_MS = 4_000;
+
 /** Delay before a push-triggered re-read: debounce, the per-tab floor, and jitter so tabs don't read in lockstep. */
 export function eventReadDelay(nowMs: number, lastReadAt: number, jitter: number): number {
   const floor = Math.max(0, lastReadAt + EVENT_READ_FLOOR_MS - nowMs);
-  return Math.max(EVENT_DEBOUNCE_MS, floor) + Math.round(jitter * 2000);
+  return Math.max(EVENT_DEBOUNCE_MS, floor) + Math.round(jitter * EVENT_JITTER_MS);
 }
 /** Plot assignments, so each record keeps its place in the village on this device. Ids only, no personal data. */
 const PLOTS_KEY = "br-plots";
