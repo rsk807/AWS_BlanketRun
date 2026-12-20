@@ -380,8 +380,9 @@ describe("administration", () => {
     const { deps, fake, people } = await world();
     const a = caller(people.admin);
     const [x, y] = await Promise.all([
-      route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["cedarvale"] }),
-      route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["pinecrest", "cedarvale"] }),
+      // Both admins loaded the same screen (version 0).
+      route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["cedarvale"], expectedVersion: 0 }),
+      route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["pinecrest", "cedarvale"], expectedVersion: 0 }),
     ]);
     expect([x.status, y.status].toSorted((p, q) => p - q)).toEqual([200, 409]);
     expect([...fake.items.values()].filter((i) => i.action === "user.update")).toHaveLength(1);

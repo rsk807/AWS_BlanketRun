@@ -166,12 +166,29 @@ function allocationCursor(
   }
 }
 
-async function auditPage(deps: HttpDeps, day: string, query: Record<string, string | undefined>) {
+/** Audit entries are kept 400 days (store/records.ts); older days are simply empty. */
+const AUDIT_DAYS = 400;
+
+async function auditPage(deps: HttpDeps, day: string, query: Record<string, string | undefined>, nowMs: number) {
+  const dayMs = Date.parse(`${day}T00:00:00.000Z`);
+  if (!Number.isFinite(dayMs) || new Date(dayMs).toISOString().slice(0, 10) !== day) return fail(400, "Invalid date.");
+  const today = Date.parse(`${iso(nowMs).slice(0, 10)}T00:00:00.000Z`);
+  if (dayMs > today) return fail(400, "That date is in the future.");
+  if (dayMs < today - AUDIT_DAYS * 86_400_000) return fail(400, `Audit entries are kept for ${AUDIT_DAYS} days.`);
   const limit = pageLimit(query.limit);
   const cursor = decodeCursor(query.cursor, { pk: `AUDIT#${day}` });
   if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
   const page = await listAudit(deps.doc, deps.table, day, limit, cursor);
-  return ok({ day, events: page.events, nextCursor: encodeCursor(page.next) });
+  // Only the entry itself: no table keys, TTL or record type.
+  const events = page.events.map((e) => ({
+    at: e.at,
+    action: e.action,
+    actor: e.actor,
+    target: e.target,
+    ref: e.ref,
+    detail: e.detail ?? {},
+  }));
+  return ok({ day, events, nextCursor: encodeCursor(page.next) });
 }
 
 function userCursor(next: Record<string, unknown> | undefined): string | null {
@@ -908,11 +925,11 @@ export async function route(
   // ---------------------------------------------------------------- administration
   if (method === "GET" && a === "audit" && !b) {
     if (!can(caller, "admin")) return FORBIDDEN("read the audit log");
-    return auditPage(deps, iso(now).slice(0, 10), query);
+    return auditPage(deps, iso(now).slice(0, 10), query, now);
   }
   if (method === "GET" && a === "audit" && isPeriod(b) && !c) {
     if (!can(caller, "admin")) return FORBIDDEN("read the audit log");
-    return auditPage(deps, b, query);
+    return auditPage(deps, b, query, now);
   }
 
   if (method === "GET" && a === "config" && b === "demand-policy" && !c) {
@@ -1016,28 +1033,52 @@ export async function route(
         return fail(400, "status must be ACTIVE or SUSPENDED.");
       change.status = body.status;
     }
+    if (body.expectedVersion !== undefined && !isInt(body.expectedVersion, 0, Number.MAX_SAFE_INTEGER)) {
+      return fail(400, "expectedVersion must be a whole number.");
+    }
     if (body.shelterIds !== undefined || body.centreIds !== undefined) {
       const shelterIds = idList(body.shelterIds ?? user.shelterIds);
       const centreIds = idList(body.centreIds ?? user.centreIds);
       if (!shelterIds || !centreIds) return fail(400, "Invalid shelterIds / centreIds.");
+      // Places only mean something for the matching manager role (permissions.ts),
+      // and a manager with none could do nothing: refuse both, as invitations do.
+      if (user.role === "SHELTER_MANAGER") {
+        if (shelterIds.length === 0) return fail(400, "Assign at least one shelter.");
+        if (centreIds.length > 0) return fail(400, "Shelter managers aren't assigned centres.");
+      } else if (user.role === "COLLECTION_CENTRE_MANAGER") {
+        if (centreIds.length === 0) return fail(400, "Assign at least one centre.");
+        if (shelterIds.length > 0) return fail(400, "Centre managers aren't assigned shelters.");
+      } else if (shelterIds.length > 0 || centreIds.length > 0) {
+        return fail(400, "Only shelter and centre managers are assigned places.");
+      }
+      for (const id of shelterIds) if (!(await deps.shelters.get(id))) return fail(400, `Unknown shelter ${id}.`);
+      for (const id of centreIds)
+        if (!(await getCentre(deps.doc, deps.table, id))) return fail(400, `Unknown centre ${id}.`);
       change.shelterIds = shelterIds;
       change.centreIds = centreIds;
     }
     if (change.status === undefined && change.shelterIds === undefined) return fail(400, "Nothing to change.");
     // The change and its audit entry commit together, or not at all.
-    const result = await deps.users.update(b, change, {
-      actor: caller.sub,
-      action: "user.update",
-      target: `USER#${b}`,
-      ref: randomUUID(),
-      nowMs: now,
-      detail: {
-        status: change.status ?? null,
-        fromStatus: user.status,
-        shelterIds: change.shelterIds ?? null,
-        centreIds: change.centreIds ?? null,
+    const result = await deps.users.update(
+      b,
+      change,
+      {
+        actor: caller.sub,
+        action: "user.update",
+        target: `USER#${b}`,
+        ref: randomUUID(),
+        nowMs: now,
+        detail: {
+          status: change.status ?? null,
+          fromStatus: user.status,
+          shelterIds: change.shelterIds ?? null,
+          centreIds: change.centreIds ?? null,
+          fromShelterIds: change.shelterIds ? user.shelterIds : null,
+          fromCentreIds: change.centreIds ? user.centreIds : null,
+        },
       },
-    });
+      body.expectedVersion as number | undefined,
+    );
     if (result === "missing") return fail(404, "Unknown user.");
     if (result === "conflict") return fail(409, "This user was changed by someone else. Reload and try again.");
     let sessionsEnded = true;

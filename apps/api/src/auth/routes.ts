@@ -118,6 +118,8 @@ export const publicUser = (u: UserRecord) => ({
   status: u.status === "ACTIVE" ? "ACTIVE" : u.status === "SUSPENDED" ? "SUSPENDED" : "PENDING",
   shelterIds: u.shelterIds,
   centreIds: u.centreIds,
+  // Changes with every admin edit; sent back as expectedVersion so a stale screen can't overwrite.
+  version: u.version ?? 0,
 });
 
 /** Request checks shared by every route. Returns a response to send if the request is refused. */
