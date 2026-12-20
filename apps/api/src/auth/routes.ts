@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { errorName, log } from "../log";
 import { withinRate } from "../security/rate-limit";
 import { writeAudit } from "../store/records";
-import { AuthError, idTokenClaims, type CognitoResult, type IdentityProvider } from "./cognito";
+import { AuthError, idTokenClaims, secondsLeft, type CognitoResult, type IdentityProvider } from "./cognito";
 import { originJtiOf, revokeOrigin } from "./revocation";
 
 import type { Doc } from "../store/dynamo";
@@ -306,7 +306,9 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
             username: pending.username,
             accessToken: pending.accessToken,
             refreshToken: pending.refreshToken,
-            expiresIn: 3600,
+            // The token was issued at the password step; it has less than a
+            // full lifetime left.
+            expiresIn: secondsLeft(pending.accessToken, deps.nowMs()),
             mfaDone: true,
           });
         }

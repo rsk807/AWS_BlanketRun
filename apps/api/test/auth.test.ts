@@ -144,6 +144,9 @@ describe("admin MFA", () => {
     expect(wrong.status).toBe(400);
     const ok = await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "123456" });
     expect(ok.status).toBe(200);
+    // Expiry comes from the token itself (15 minutes from issue, 5 already
+    // spent enrolling), not an assumed hour.
+    expect((ok.body as { expiresAt: number }).expiresAt).toBeLessThanOrEqual(NOW + 900_000);
     expect(cookieValue(ok.cookies)).toBeTruthy();
     expect(sessionRows()).toHaveLength(1);
     expect(idp.calls).toContain("prefer");
