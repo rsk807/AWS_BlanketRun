@@ -13,6 +13,13 @@ import { cognitoAuthAdapter } from "./cognito-auth-adapter";
  */
 export const AUTH_ENABLED: boolean = import.meta.env.VITE_AUTH_MODE === "cognito" && apiBaseUrl() !== null;
 
+/**
+ * A build with sign-in on is a production build: it never shows the sample
+ * dataset, not even to a signed-out visitor or after an error. Signed out,
+ * the village is empty and asks for sign-in.
+ */
+export const SAMPLE_DATA_ALLOWED: boolean = !AUTH_ENABLED;
+
 /** The adapter the sign-in screens use. */
 export function authAdapter(): AuthAdapter {
   return AUTH_ENABLED ? cognitoAuthAdapter : previewAuthAdapter;

@@ -43,6 +43,7 @@ import {
   createCentre,
   recordDonation,
 } from "../inventory/intake";
+import { errorName, log } from "../log";
 import { assignmentsOf, displayName, listVolunteers } from "../people/volunteers";
 import {
   activeAllocations,
@@ -958,8 +959,15 @@ export async function route(
     for (const id of shelterIds) if (!(await deps.shelters.get(id))) return fail(400, `Unknown shelter ${id}.`);
     for (const id of centreIds)
       if (!(await getCentre(deps.doc, deps.table, id))) return fail(400, `Unknown centre ${id}.`);
+    let invited: { sub: string; username: string };
     try {
-      const invited = await deps.idp.invite(email, name);
+      invited = await deps.idp.invite(email, name);
+    } catch (err) {
+      if (err instanceof AuthError && err.code === "USER_EXISTS")
+        return fail(409, "That email already has an account.");
+      throw err;
+    }
+    try {
       await deps.idp.addToGroup(invited.username, GROUP_FOR_ROLE[body.role]);
       const created = await deps.users.create(
         {
@@ -982,12 +990,17 @@ export async function route(
           detail: { role: body.role, shelterIds, centreIds },
         },
       );
-      if (created === "exists") return fail(409, "That user already exists.");
+      if (created === "exists") {
+        await undoInvite(deps, invited);
+        return fail(409, "That user already exists.");
+      }
       return ok({ sub: invited.sub, status: "INVITED" }, 201);
     } catch (err) {
-      if (err instanceof AuthError && err.code === "USER_EXISTS")
-        return fail(409, "That email already has an account.");
-      throw err;
+      // The Cognito account exists but its profile doesn't: remove the account,
+      // so the address can be invited again and no orphan is left behind.
+      log.error("user.invite_failed", { sub: invited.sub, error: errorName(err) });
+      await undoInvite(deps, invited);
+      return fail(503, "The invitation couldn't be completed, so nothing was created. Try again.");
     }
   }
 
@@ -1067,10 +1080,33 @@ export async function route(
     });
     if (!decided) return fail(409, "This request has already been decided.");
     if (c === "reject") return ok({ status: "REJECTED" });
+    // If the invitation fails, the approval is undone and the request goes back
+    // in the queue, so it is never "approved" with no account behind it.
+    const reopen = async (reason: string) => {
+      const back = await deps.requests.reopen(b, caller.sub, {
+        actor: caller.sub,
+        action: "access_request.reopen",
+        target: `REQUEST#${b}`,
+        ref: `${b}#reopen#${now}`,
+        nowMs: now,
+        detail: { reason },
+      });
+      if (!back) log.error("access_request.reopen_failed", { requestId: b });
+      return fail(503, "The invitation couldn't be sent, so the request is back in the queue. Try again.");
+    };
+    let invited: { sub: string; username: string };
     try {
-      const invited = await deps.idp.invite(req.email, req.name);
+      invited = await deps.idp.invite(req.email, req.name);
+    } catch (err) {
+      if (err instanceof AuthError && err.code === "USER_EXISTS") {
+        return ok({ status: "APPROVED", note: "That email already has an account; no new invitation was sent." });
+      }
+      log.error("access_request.invite_failed", { requestId: b, error: errorName(err) });
+      return reopen("invite_failed");
+    }
+    try {
       await deps.idp.addToGroup(invited.username, GROUP_FOR_ROLE.VOLUNTEER);
-      await deps.users.create({
+      const created = await deps.users.create({
         sub: invited.sub,
         email: req.email,
         name: req.name,
@@ -1081,14 +1117,25 @@ export async function route(
         createdAt: iso(now),
         invitedBy: caller.sub,
       });
+      if (created === "exists") throw new Error("profile already exists");
       return ok({ status: "APPROVED", sub: invited.sub }, 201);
     } catch (err) {
-      if (err instanceof AuthError && err.code === "USER_EXISTS") {
-        return ok({ status: "APPROVED", note: "That email already has an account; no new invitation was sent." });
-      }
-      throw err;
+      log.error("access_request.invite_failed", { requestId: b, sub: invited.sub, error: errorName(err) });
+      await undoInvite(deps, invited);
+      return reopen("profile_failed");
     }
   }
 
   return fail(404, "Not found");
+}
+
+/** Removes a Cognito account created moments ago whose records couldn't be written. */
+async function undoInvite(deps: HttpDeps, invited: { sub: string; username: string }) {
+  try {
+    await deps.idp.deleteInvited(invited.username);
+    log.warn("user.invite_rolled_back", { sub: invited.sub });
+  } catch (err) {
+    // Left for an admin: the runbook's orphan check lists accounts with no profile.
+    log.error("user.invite_rollback_failed", { sub: invited.sub, error: errorName(err) });
+  }
 }
