@@ -171,13 +171,22 @@ export function deliveryPipeline(
   ];
 }
 
-/** Daily received (passed intake) and delivered units for completed sample days, plus this session's totals. */
-export function inventoryMovement(intake: IntakeBatch[], reservations: readonly Reservation[], days: number) {
+/**
+ * Daily received (passed intake) and delivered units for completed sample
+ * days, plus this session's totals. Live, there is no stored daily history
+ * yet, so no days are plotted rather than sample ones.
+ */
+export function inventoryMovement(
+  intake: IntakeBatch[],
+  reservations: readonly Reservation[],
+  days: number,
+  live = false,
+) {
   const todayReceived = intake.reduce((n, b) => n + (b.result?.accepted ?? 0), 0);
   const todayDelivered = reservations.filter((r) => r.status === "DELIVERED").reduce((n, r) => n + r.quantity, 0);
   // Only completed days are plotted: a partial "today" point would read as a collapse.
-  const received = SAMPLE_DAILY_RECEIVED.slice(-days);
-  const delivered = SAMPLE_DAILY_DELIVERED.slice(-days);
+  const received = live ? [] : SAMPLE_DAILY_RECEIVED.slice(-days);
+  const delivered = live ? [] : SAMPLE_DAILY_DELIVERED.slice(-days);
   const labels = received.map((_, i) => (i === received.length - 1 ? "Yesterday" : `${received.length - i} days ago`));
   return { labels, received, delivered, today: { received: todayReceived, delivered: todayDelivered } };
 }

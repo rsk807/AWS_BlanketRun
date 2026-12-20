@@ -33,6 +33,20 @@ jobs:
         env:
           VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
           VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          # Set to 1 once production is switched on: the build then refuses to
+          # produce the sample-data preview if either variable goes missing.
+          BLANKETRUN_REQUIRE_LIVE: ${{ vars.BLANKETRUN_REQUIRE_LIVE }}
+      - name: Say which mode was built
+        env:
+          VITE_AUTH_MODE: ${{ vars.VITE_AUTH_MODE }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+        run: |
+          if [ "$VITE_AUTH_MODE" = cognito ]; then
+            echo "Production build: sign-in on, API $VITE_API_BASE_URL" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Preview build: sign-in off, labelled sample data only. Not a production release."
+            echo "Preview build: sign-in off, sample data only" >> "$GITHUB_STEP_SUMMARY"
+          fi
       # Uses the Amplify-only deploy role once the DEPLOY_WEB_ROLE_ARN repository
       # variable is set (after infra creates the role); until then, the apply role.
       - uses: aws-actions/configure-aws-credentials@v4
