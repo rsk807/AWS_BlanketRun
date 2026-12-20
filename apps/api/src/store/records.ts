@@ -88,7 +88,13 @@ export async function writeAudit(doc: Doc, table: string, a: Parameters<typeof a
   await doc.send(new PutCommand(auditItem(table, a).Put));
 }
 
-export async function listMovements(doc: Doc, table: string, centreId: string, limit = 100) {
+export async function listMovements(
+  doc: Doc,
+  table: string,
+  centreId: string,
+  limit = 100,
+  startKey?: Record<string, unknown>,
+) {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
@@ -96,12 +102,13 @@ export async function listMovements(doc: Doc, table: string, centreId: string, l
       ExpressionAttributeValues: { ":pk": `CENTRE#${centreId}`, ":m": "MOVE#" },
       ScanIndexForward: false,
       Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
-  return res.Items ?? [];
+  return { movements: res.Items ?? [], next: res.LastEvaluatedKey };
 }
 
-export async function listAudit(doc: Doc, table: string, day: string, limit = 200) {
+export async function listAudit(doc: Doc, table: string, day: string, limit = 100, startKey?: Record<string, unknown>) {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
@@ -109,7 +116,8 @@ export async function listAudit(doc: Doc, table: string, day: string, limit = 20
       ExpressionAttributeValues: { ":pk": `AUDIT#${day}` },
       ScanIndexForward: false,
       Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
-  return res.Items ?? [];
+  return { events: res.Items ?? [], next: res.LastEvaluatedKey };
 }

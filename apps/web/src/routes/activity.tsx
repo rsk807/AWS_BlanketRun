@@ -24,6 +24,7 @@ const FILTERS: { id: ActivityEvent["type"] | "ALL"; label: string }[] = [
 
 function ActivityPage() {
   const events = useVillageStore((s) => s.events);
+  const live = useVillageStore((s) => s.dataMode === "live");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("ALL");
   const shown = filter === "ALL" ? events : events.filter((e) => e.type === filter);
   return (
@@ -32,7 +33,11 @@ function ActivityPage() {
         title="Activity"
         purpose="What happened, newest first. Aggregate only: no donor or resident details."
       />
-      <SourceNotice>Session log for the sample scenario. It resets when the scenario restarts.</SourceNotice>
+      <SourceNotice>
+        {live
+          ? "Live activity from Blanket Run: today's audit log for administrators, stock movements at the centres for everyone else."
+          : "Session log for the sample scenario. It resets when the scenario restarts."}
+      </SourceNotice>
       <Panel
         id="activity"
         tour="activity-filters"

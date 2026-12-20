@@ -17,6 +17,7 @@ import {
   type DemandPolicy,
   type NeedDecision,
   type NeedRecord,
+  type Reservation,
   type SupplyItem,
 } from "@blanketrun/domain";
 import { randomUUID } from "node:crypto";
@@ -35,6 +36,7 @@ import {
   centreStock,
   getCentre,
   isDonationItem,
+  isGarmentSize,
   listCentres,
   listIntake,
   processIntake,
@@ -51,12 +53,14 @@ import {
   reduceHeldReservation,
   release,
   reservationsForVolunteer,
+  reservationsForVolunteerPage,
+  activeAllocationsPage,
 } from "../reservations/dynamo-reservations";
 import { hashPin } from "../security/pin";
 import { loadPolicy, savePolicy } from "../store/policy";
 import { listAudit, listMovements, writeAudit } from "../store/records";
 import { keys, type NeedRepo, type ShelterProfile, type ShelterRepo } from "../store/types";
-import { GROUP_FOR_ROLE, isRole, type Caller } from "./auth";
+import { GROUP_FOR_ROLE, isRole, type Caller, type Role } from "./auth";
 import { decodeCursor, encodeCursor, pageLimit } from "./paging";
 import { can } from "./permissions";
 
@@ -135,6 +139,64 @@ async function recalculate(deps: HttpDeps, shelterId: string) {
  * has produced one. `capacity` and `district` are null when never recorded:
  * nothing is invented.
  */
+/**
+ * User lists page through an index whose sort key holds the email, so their
+ * cursor carries only the last user's id (already in the page) and the key is
+ * rebuilt from the stored profile here.
+ */
+/** Cursor for the cross-shelter reservation list: shelter id plus the position inside it. */
+function encodeAllocationCursor(shelterId: string, key: Record<string, string> | undefined): string {
+  return Buffer.from(JSON.stringify({ s: shelterId, ...(key ? { k: key.sk } : {}) })).toString("base64url");
+}
+
+function allocationCursor(
+  raw: string | undefined,
+): { shelterId: string; key?: Record<string, string> } | undefined | "invalid" {
+  if (raw === undefined || raw === "") return undefined;
+  if (raw.length > 400) return "invalid";
+  try {
+    const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as { s?: unknown; k?: unknown };
+    if (!isId(c.s)) return "invalid";
+    if (c.k === undefined) return { shelterId: c.s };
+    if (typeof c.k !== "string" || !/^ALLOC#[A-Za-z0-9_-]{1,64}$/.test(c.k)) return "invalid";
+    return { shelterId: c.s, key: { pk: `SHELTER#${c.s}`, sk: c.k } };
+  } catch {
+    return "invalid";
+  }
+}
+
+async function auditPage(deps: HttpDeps, day: string, query: Record<string, string | undefined>) {
+  const limit = pageLimit(query.limit);
+  const cursor = decodeCursor(query.cursor, { pk: `AUDIT#${day}` });
+  if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+  const page = await listAudit(deps.doc, deps.table, day, limit, cursor);
+  return ok({ day, events: page.events, nextCursor: encodeCursor(page.next) });
+}
+
+function userCursor(next: Record<string, unknown> | undefined): string | null {
+  const sub = typeof next?.pk === "string" ? next.pk.replace(/^USER#/, "") : "";
+  return sub ? Buffer.from(JSON.stringify({ after: sub })).toString("base64url") : null;
+}
+
+async function userCursorKey(
+  deps: HttpDeps,
+  raw: string | undefined,
+  role?: Role,
+): Promise<Record<string, string> | undefined | "invalid"> {
+  if (raw === undefined || raw === "") return undefined;
+  if (raw.length > 200) return "invalid";
+  let after: unknown;
+  try {
+    after = (JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as { after?: unknown }).after;
+  } catch {
+    return "invalid";
+  }
+  if (typeof after !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(after)) return "invalid";
+  const user = await deps.users.get(after);
+  if (!user || (role && user.role !== role)) return "invalid";
+  return { gsi1pk: "USERS", gsi1sk: `${user.role}#${user.email}`, pk: `USER#${user.sub}`, sk: "PROFILE" };
+}
+
 async function shelterView(deps: HttpDeps, s: ShelterProfile) {
   const need = s.forecast?.periodKey ? await deps.needs.get(s.shelterId, s.forecast.periodKey) : null;
   return {
@@ -309,6 +371,17 @@ export async function route(
     return ok({ shelterId: body.shelterId }, 201);
   }
 
+  // GET /v1/shelters/{id}/forecast: the hourly forecast the cold-wave run
+  // stored for this shelter's location (never fetched on a user request).
+  // 404 when the shelter has no location or nothing is stored yet.
+  if (method === "GET" && a === "shelters" && isId(b) && c === "forecast" && !d) {
+    const profile = await deps.shelters.get(b);
+    if (!profile) return fail(404, "Unknown shelter.");
+    if (profile.latitude === null || profile.longitude === null) return fail(404, "This shelter has no location.");
+    const snapshot = await deps.forecasts.get(forecastCacheKey(profile.latitude, profile.longitude));
+    return snapshot ? ok({ forecast: snapshot }) : fail(404, "No forecast stored for this shelter yet.");
+  }
+
   // GET /v1/shelters/{id}/needs/{period}
   if (method === "GET" && a === "shelters" && isId(b) && c === "needs" && isPeriod(d) && !e) {
     const record = await deps.needs.get(b, d);
@@ -385,7 +458,13 @@ export async function route(
         target: `SHELTER#${b}`,
         ref: `${d}-${body.item}-${next.revision}`,
         nowMs: now,
-        detail: { item: body.item, quantity: typeof body.quantity === "number" ? body.quantity : null },
+        // What was decided, not what was typed: an accept approves the suggestion.
+        detail: {
+          item: body.item,
+          approved: next.items[body.item].approved,
+          previous: record.items[body.item].approved,
+          suggested: record.items[body.item].suggested,
+        },
       });
       return ok({ need: next });
     } catch (err) {
@@ -517,13 +596,21 @@ export async function route(
   }
 
   if (method === "GET" && a === "centres" && isId(b) && c === "movements" && !d) {
-    return ok({ movements: await listMovements(deps.doc, deps.table, b) });
+    const limit = pageLimit(query.limit);
+    const cursor = decodeCursor(query.cursor, { pk: `CENTRE#${b}` });
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    const page = await listMovements(deps.doc, deps.table, b, limit, cursor);
+    return ok({ movements: page.movements, nextCursor: encodeCursor(page.next) });
   }
 
   // Intake batches carry a free-text donor reference, so only that centre's staff see them.
   if (method === "GET" && a === "centres" && isId(b) && c === "intake" && !d) {
     if (!can(caller, "centre.manage", { centreId: b })) return FORBIDDEN("see this centre's intake");
-    return ok({ intake: await listIntake(deps.doc, deps.table, b) });
+    const limit = pageLimit(query.limit);
+    const cursor = decodeCursor(query.cursor, { pk: `CENTRE#${b}` });
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    const page = await listIntake(deps.doc, deps.table, b, limit, cursor);
+    return ok({ intake: page.intake, nextCursor: encodeCursor(page.next) });
   }
 
   // POST /v1/centres/{id}/donations  { intakeId, item, quantity, donorRef? }
@@ -551,6 +638,7 @@ export async function route(
   if (method === "POST" && a === "centres" && isId(b) && c === "intake" && isId(d) && e === "process") {
     if (!can(caller, "centre.manage", { centreId: b })) return FORBIDDEN("process intake at this centre");
     const reasons = Array.isArray(body.reasons) ? body.reasons.filter((x): x is string => typeof x === "string") : [];
+    if (body.size !== undefined && !isGarmentSize(body.size)) return fail(400, "size must be ADULT, CHILD or MIXED.");
     const res = await processIntake(
       deps.doc,
       deps.table,
@@ -560,6 +648,7 @@ export async function route(
         accepted: Number(body.accepted),
         rejected: Number(body.rejected),
         reasons,
+        size: body.size,
         actor: caller.sub,
       },
       now,
@@ -569,7 +658,75 @@ export async function route(
 
   // ---------------------------------------------------------------- reservations and deliveries
   if (method === "GET" && a === "reservations" && b === "mine" && !c) {
-    return ok({ reservations: await reservationsForVolunteer(deps.doc, deps.table, caller.sub) });
+    const limit = pageLimit(query.limit);
+    const cursor = decodeCursor(query.cursor, { pk: `VOLRES#${caller.sub}` });
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    const page = await reservationsForVolunteerPage(deps.doc, deps.table, caller.sub, limit, cursor);
+    return ok({ reservations: page.reservations, nextCursor: encodeCursor(page.next) });
+  }
+
+  // GET /v1/reservations: active (HELD or COLLECTED) reservations the caller
+  // may see. Volunteers: their own. Shelter managers: allocated to their
+  // shelters. Centre managers: at their centres. Admins and viewers: all.
+  // Read from the per-shelter allocation pointers, which hold exactly the
+  // active set (release and delivery delete them). Volunteers appear by
+  // display name only.
+  // Paged (?limit=&cursor=): the cursor names the shelter reached and the
+  // position inside it, and shelters are walked in id order, so it is stable.
+  if (method === "GET" && a === "reservations" && !b) {
+    const limit = pageLimit(query.limit);
+    if (limit === "invalid") return fail(400, "Invalid limit or cursor.");
+    let active: Reservation[];
+    let nextCursor: string | null = null;
+    if (caller.role === "VOLUNTEER") {
+      if (query.cursor) return fail(400, "Invalid limit or cursor.");
+      active = (await reservationsForVolunteer(deps.doc, deps.table, caller.sub)).filter(
+        (r) => r.status === "HELD" || r.status === "COLLECTED",
+      );
+    } else {
+      const shelterIds = (
+        caller.role === "SHELTER_MANAGER"
+          ? [...caller.shelterIds]
+          : (await deps.shelters.list()).map((s) => s.shelterId)
+      ).toSorted();
+      const at = allocationCursor(query.cursor);
+      // A cursor only ever names a shelter this caller may list.
+      if (at === "invalid" || (at && !shelterIds.includes(at.shelterId))) return fail(400, "Invalid limit or cursor.");
+      active = [];
+      let i = at ? shelterIds.indexOf(at.shelterId) : 0;
+      let start = at?.key;
+      while (i >= 0 && i < shelterIds.length && active.length < limit) {
+        const shelterId = shelterIds[i]!;
+        const page = await activeAllocationsPage(deps.doc, deps.table, shelterId, limit - active.length, start);
+        active.push(
+          ...(caller.role === "COLLECTION_CENTRE_MANAGER"
+            ? page.reservations.filter((r) => caller.centreIds.has(r.centreId))
+            : page.reservations),
+        );
+        if (page.next) {
+          start = page.next;
+          if (active.length >= limit) nextCursor = encodeAllocationCursor(shelterId, page.next);
+        } else {
+          start = undefined;
+          i += 1;
+          if (active.length >= limit && i < shelterIds.length)
+            nextCursor = encodeAllocationCursor(shelterIds[i]!, undefined);
+        }
+      }
+    }
+    const names = new Map<string, string>();
+    await Promise.all(
+      [...new Set(active.map((r) => r.volunteerId))].map(async (sub) => {
+        const u = await deps.users.get(sub);
+        names.set(sub, u ? displayName(u.name) : "Volunteer");
+      }),
+    );
+    return ok({
+      reservations: active
+        .map((r) => ({ ...r, volunteerName: names.get(r.volunteerId) ?? "Volunteer" }))
+        .toSorted((x, y) => x.expiresAt - y.expiresAt),
+      nextCursor,
+    });
   }
 
   // POST /v1/reservations  { requestId, centreId, item, quantity, shelterId, vehicleId? }
@@ -578,6 +735,7 @@ export async function route(
     if (!isId(body.requestId) || !isId(body.centreId) || !isId(body.shelterId) || typeof body.item !== "string") {
       return fail(400, "requestId, centreId, item and shelterId are required.");
     }
+    if (!isDonationItem(body.item)) return fail(400, "item must be THERMAL_BLANKET, WINTER_COAT or SLEEPING_BAG.");
     if (body.vehicleId !== undefined && !isId(body.vehicleId)) return fail(400, "Invalid vehicleId.");
     const centre = await getCentre(deps.doc, deps.table, body.centreId);
     if (!centre?.active) return fail(400, "Unknown or inactive collection centre.");
@@ -636,7 +794,9 @@ export async function route(
   // (ACTIVE, INVITED); admins also see SUSPENDED ones. Never emails or full names.
   if (method === "GET" && a === "volunteers" && !b) {
     const limit = pageLimit(query.limit);
-    const cursor = decodeCursor(query.cursor, { gsi1pk: "USERS" });
+    // The index key holds the volunteer's email, so the cursor carries only
+    // the last volunteer's id (already in the list) and the key is rebuilt here.
+    const cursor = await userCursorKey(deps, query.cursor, "VOLUNTEER");
     if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
     if (caller.role === "VOLUNTEER") {
       const me = await deps.users.get(caller.sub);
@@ -659,7 +819,7 @@ export async function route(
       caller.role === "PLATFORM_ADMIN" ? ["ACTIVE", "INVITED", "SUSPENDED"] : ["ACTIVE", "INVITED"],
     );
     const page = await listVolunteers(deps.doc, deps.table, { limit, startKey: cursor, statuses });
-    return ok({ volunteers: page.volunteers, nextCursor: encodeCursor(page.next) });
+    return ok({ volunteers: page.volunteers, nextCursor: userCursor(page.next) });
   }
 
   // GET /v1/vehicles?limit=&cursor=
@@ -747,11 +907,11 @@ export async function route(
   // ---------------------------------------------------------------- administration
   if (method === "GET" && a === "audit" && !b) {
     if (!can(caller, "admin")) return FORBIDDEN("read the audit log");
-    return ok({ day: iso(now).slice(0, 10), events: await listAudit(deps.doc, deps.table, iso(now).slice(0, 10)) });
+    return auditPage(deps, iso(now).slice(0, 10), query);
   }
   if (method === "GET" && a === "audit" && isPeriod(b) && !c) {
     if (!can(caller, "admin")) return FORBIDDEN("read the audit log");
-    return ok({ day: b, events: await listAudit(deps.doc, deps.table, b) });
+    return auditPage(deps, b, query);
   }
 
   if (method === "GET" && a === "config" && b === "demand-policy" && !c) {
@@ -759,15 +919,15 @@ export async function route(
   }
   if (method === "PUT" && a === "config" && b === "demand-policy" && !c) {
     if (!can(caller, "admin")) return FORBIDDEN("change the demand policy");
-    const policy = body.policy as DemandPolicy | undefined;
-    const problems = policy && typeof policy === "object" ? validatePolicy(policy) : ["policy is required."];
+    const problems = validatePolicy(body.policy);
     if (problems.length) return fail(400, problems.join(" "));
-    await savePolicy(deps.doc, deps.table, policy!, caller.sub, iso(now));
+    const policy = body.policy as DemandPolicy;
+    await savePolicy(deps.doc, deps.table, policy, caller.sub, iso(now));
     await writeAudit(deps.doc, deps.table, {
       actor: caller.sub,
       action: "config.demand_policy",
       target: "CONFIG#demand-policy",
-      ref: policy!.version,
+      ref: policy.version,
       nowMs: now,
     });
     return ok({ policy });
@@ -775,7 +935,11 @@ export async function route(
 
   if (method === "GET" && a === "users" && !b) {
     if (!can(caller, "admin")) return FORBIDDEN("list users");
-    return ok({ users: (await deps.users.list()).map(publicUser) });
+    const limit = pageLimit(query.limit);
+    const cursor = await userCursorKey(deps, query.cursor);
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    const page = await deps.users.listPage(limit, cursor);
+    return ok({ users: page.users.map(publicUser), nextCursor: userCursor(page.next) });
   }
 
   // POST /v1/users  { email, name, role, shelterIds?, centreIds? }  (invitation)
@@ -797,26 +961,28 @@ export async function route(
     try {
       const invited = await deps.idp.invite(email, name);
       await deps.idp.addToGroup(invited.username, GROUP_FOR_ROLE[body.role]);
-      const created = await deps.users.create({
-        sub: invited.sub,
-        email,
-        name,
-        role: body.role,
-        status: "INVITED",
-        shelterIds: body.role === "SHELTER_MANAGER" ? shelterIds : [],
-        centreIds: body.role === "COLLECTION_CENTRE_MANAGER" ? centreIds : [],
-        createdAt: iso(now),
-        invitedBy: caller.sub,
-      });
+      const created = await deps.users.create(
+        {
+          sub: invited.sub,
+          email,
+          name,
+          role: body.role,
+          status: "INVITED",
+          shelterIds: body.role === "SHELTER_MANAGER" ? shelterIds : [],
+          centreIds: body.role === "COLLECTION_CENTRE_MANAGER" ? centreIds : [],
+          createdAt: iso(now),
+          invitedBy: caller.sub,
+        },
+        {
+          actor: caller.sub,
+          action: "user.invite",
+          target: `USER#${invited.sub}`,
+          ref: randomUUID(),
+          nowMs: now,
+          detail: { role: body.role, shelterIds, centreIds },
+        },
+      );
       if (created === "exists") return fail(409, "That user already exists.");
-      await writeAudit(deps.doc, deps.table, {
-        actor: caller.sub,
-        action: "user.invite",
-        target: `USER#${invited.sub}`,
-        ref: randomUUID(),
-        nowMs: now,
-        detail: { role: body.role, shelterIds, centreIds },
-      });
       return ok({ sub: invited.sub, status: "INVITED" }, 201);
     } catch (err) {
       if (err instanceof AuthError && err.code === "USER_EXISTS")
@@ -831,34 +997,59 @@ export async function route(
     if (b === caller.sub && body.status === "SUSPENDED") return fail(400, "You can't suspend yourself.");
     const user = await deps.users.get(b);
     if (!user) return fail(404, "Unknown user.");
+    const change: { status?: "ACTIVE" | "SUSPENDED"; shelterIds?: string[]; centreIds?: string[] } = {};
     if (body.status !== undefined) {
       if (body.status !== "ACTIVE" && body.status !== "SUSPENDED")
         return fail(400, "status must be ACTIVE or SUSPENDED.");
-      await deps.users.setStatus(b, body.status);
-      // Suspension ends every session now: refresh tokens are revoked by Cognito,
-      // and the data API rejects the user on their next request (status check).
-      if (body.status === "SUSPENDED") await deps.idp.globalSignOut(user.email);
+      change.status = body.status;
     }
     if (body.shelterIds !== undefined || body.centreIds !== undefined) {
       const shelterIds = idList(body.shelterIds ?? user.shelterIds);
       const centreIds = idList(body.centreIds ?? user.centreIds);
       if (!shelterIds || !centreIds) return fail(400, "Invalid shelterIds / centreIds.");
-      await deps.users.setScopes(b, shelterIds, centreIds);
+      change.shelterIds = shelterIds;
+      change.centreIds = centreIds;
     }
-    await writeAudit(deps.doc, deps.table, {
+    if (change.status === undefined && change.shelterIds === undefined) return fail(400, "Nothing to change.");
+    // The change and its audit entry commit together, or not at all.
+    const result = await deps.users.update(b, change, {
       actor: caller.sub,
       action: "user.update",
       target: `USER#${b}`,
       ref: randomUUID(),
       nowMs: now,
-      detail: { status: typeof body.status === "string" ? body.status : null },
+      detail: {
+        status: change.status ?? null,
+        fromStatus: user.status,
+        shelterIds: change.shelterIds ?? null,
+        centreIds: change.centreIds ?? null,
+      },
     });
-    return ok({ user: publicUser((await deps.users.get(b))!) });
+    if (result === "missing") return fail(404, "Unknown user.");
+    if (result === "conflict") return fail(409, "This user was changed by someone else. Reload and try again.");
+    let sessionsEnded = true;
+    if (change.status === "SUSPENDED") {
+      // The data API already refuses this user (status is checked on every
+      // request). Ending their Cognito sessions stops new tokens; if Cognito is
+      // unreachable the suspension still stands, and the admin is told.
+      sessionsEnded = await deps.idp.globalSignOut(user.email).then(
+        () => true,
+        () => false,
+      );
+    }
+    return ok({
+      user: publicUser((await deps.users.get(b))!),
+      ...(change.status === "SUSPENDED" ? { sessionsEnded } : {}),
+    });
   }
 
   if (method === "GET" && a === "access-requests" && !b) {
     if (!can(caller, "admin")) return FORBIDDEN("review access requests");
-    return ok({ requests: await deps.requests.listPending() });
+    const limit = pageLimit(query.limit);
+    const cursor = decodeCursor(query.cursor, { gsi1pk: "REQUEST#PENDING" });
+    if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
+    const page = await deps.requests.listPending(limit, cursor);
+    return ok({ requests: page.requests, nextCursor: encodeCursor(page.next) });
   }
 
   // POST /v1/access-requests/{id}/{approve|reject}
@@ -867,16 +1058,14 @@ export async function route(
     const req = await deps.requests.get(b);
     if (!req) return fail(404, "Unknown request.");
     // The conditional decision makes approval happen once, even if two admins click.
-    if (!(await deps.requests.decide(b, c === "approve" ? "APPROVED" : "REJECTED", caller.sub, iso(now)))) {
-      return fail(409, "This request has already been decided.");
-    }
-    await writeAudit(deps.doc, deps.table, {
+    const decided = await deps.requests.decide(b, c === "approve" ? "APPROVED" : "REJECTED", caller.sub, iso(now), {
       actor: caller.sub,
       action: `access_request.${c}`,
       target: `REQUEST#${b}`,
       ref: b,
       nowMs: now,
     });
+    if (!decided) return fail(409, "This request has already been decided.");
     if (c === "reject") return ok({ status: "REJECTED" });
     try {
       const invited = await deps.idp.invite(req.email, req.name);

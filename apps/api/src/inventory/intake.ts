@@ -34,7 +34,13 @@ export interface IntakeBatch {
   accepted?: number;
   rejected?: number;
   reasons?: string[];
+  /** Garment size recorded at quality check, when given. */
+  garmentSize?: GarmentSize;
 }
+
+export const GARMENT_SIZES = ["ADULT", "CHILD", "MIXED"] as const;
+export type GarmentSize = (typeof GARMENT_SIZES)[number];
+export const isGarmentSize = (v: unknown): v is GarmentSize => GARMENT_SIZES.includes(v as GarmentSize);
 
 export interface CentreProfile {
   centreId: string;
@@ -180,15 +186,23 @@ export async function getIntake(doc: Doc, table: string, centreId: string, intak
   return (res.Item as IntakeBatch | undefined) ?? null;
 }
 
-export async function listIntake(doc: Doc, table: string, centreId: string) {
+export async function listIntake(
+  doc: Doc,
+  table: string,
+  centreId: string,
+  limit = 50,
+  startKey?: Record<string, unknown>,
+) {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
       KeyConditionExpression: "pk = :pk AND begins_with(sk, :i)",
       ExpressionAttributeValues: { ":pk": `CENTRE#${centreId}`, ":i": "INTAKE#" },
+      Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
-  return (res.Items ?? []) as IntakeBatch[];
+  return { intake: (res.Items ?? []) as IntakeBatch[], next: res.LastEvaluatedKey };
 }
 
 export type ProcessIntakeResult =
@@ -204,7 +218,15 @@ export type ProcessIntakeResult =
 export async function processIntake(
   doc: Doc,
   table: string,
-  input: { centreId: string; intakeId: string; accepted: number; rejected: number; reasons: string[]; actor: string },
+  input: {
+    centreId: string;
+    intakeId: string;
+    accepted: number;
+    rejected: number;
+    reasons: string[];
+    size?: GarmentSize;
+    actor: string;
+  },
   nowMs: number,
 ): Promise<ProcessIntakeResult> {
   const batch = await getIntake(doc, table, input.centreId, input.intakeId);
@@ -228,7 +250,7 @@ export async function processIntake(
               TableName: table,
               Key: intakeKey(input.centreId, input.intakeId),
               UpdateExpression:
-                "SET #s = :done, accepted = :a, rejected = :r, reasons = :why, processedAt = :now, processedBy = :by REMOVE gsi1pk, gsi1sk",
+                "SET #s = :done, accepted = :a, rejected = :r, reasons = :why, garmentSize = :size, processedAt = :now, processedBy = :by REMOVE gsi1pk, gsi1sk",
               ConditionExpression: "#s = :pending",
               ExpressionAttributeNames: { "#s": "status" },
               ExpressionAttributeValues: {
@@ -237,6 +259,7 @@ export async function processIntake(
                 ":a": accepted,
                 ":r": rejected,
                 ":why": input.reasons.slice(0, 5).map((x) => x.slice(0, 80)),
+                ":size": input.size ?? "MIXED",
                 ":now": iso,
                 ":by": input.actor,
               },

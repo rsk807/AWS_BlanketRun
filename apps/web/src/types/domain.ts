@@ -52,8 +52,10 @@ export interface Shelter {
   rotationY?: number;
   geo: LatLng | null;
   occupancy: number;
-  /** Beds. Null when the source doesn't record it (the API has no capacity field). */
+  /** Beds. Null when the source doesn't record it (until a manager enters it). */
   capacity: number | null;
+  /** The API's record version, sent back with count updates so a stale edit is refused (live data only). */
+  version?: number;
   /** Blankets and jackets the shelter already holds (last verified count). */
   stock: { BLANKET: number; JACKET: number };
   /** Sample data: minutes before page load the stock was last counted. */
@@ -96,6 +98,8 @@ export interface Vehicle {
   kind: "Cargo van" | "Hatchback";
   /** Cargo slots: a folded blanket or jacket takes 1, a sleeping bag 2. */
   capacitySlots: number;
+  /** Slots not taken by active runs (live data only). */
+  freeSlots?: number;
 }
 
 export interface Delivery {

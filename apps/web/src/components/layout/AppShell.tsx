@@ -12,6 +12,7 @@ import {
   Menu,
   Moon,
   Mountain,
+  ShieldCheck,
   Sparkles,
   Sun,
   Truck,
@@ -45,6 +46,7 @@ export const NAV_ITEMS = [
   { href: "/volunteer", label: "Volunteers & Dispatch", icon: Truck },
   { href: "/concurrency", label: "Concurrency Lab", icon: FlaskConical },
   { href: "/activity", label: "Activity", icon: Activity },
+  { href: "/admin", label: "Administration", icon: ShieldCheck },
 ] as const;
 
 /** Pages that take the whole screen, with no sidebar or top bar. */

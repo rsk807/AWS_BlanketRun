@@ -1,4 +1,5 @@
 import { cognitoProvider } from "../auth/cognito";
+import { isRevoked } from "../auth/revocation";
 import { loadCognitoConfig, loadConfig } from "../config";
 import { claimsFrom, resolveCaller } from "../http/auth";
 import { route, type HttpDeps } from "../http/router";
@@ -53,7 +54,9 @@ export async function handler(event: APIGatewayProxyEventV2WithJWTAuthorizer): P
     }
   }
   try {
-    const who = await resolveCaller(deps.users, claimsFrom(event));
+    const who = await resolveCaller(deps.users, claimsFrom(event, cognito.clientId), (jti) =>
+      isRevoked(doc, config.tableName, jti),
+    );
     if (!who.ok) return json(who.status, { error: who.error });
     const result = await route(
       deps,

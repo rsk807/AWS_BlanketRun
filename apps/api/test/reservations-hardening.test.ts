@@ -45,6 +45,44 @@ const req = (requestId: string, quantity: number, extra: Record<string, unknown>
 
 const line = (fake: ReturnType<typeof seed>["fake"]) => fake.get("CENTRE#harbor", "ITEM#THERMAL_BLANKET")!;
 
+describe("a delivery and a manager's count update can't overwrite each other", () => {
+  test("a delivery bumps the shelter version, so counts loaded before it are refused", async () => {
+    const { fake, doc } = seed(10);
+    const shelter = fake.get("SHELTER#pinecrest", "PROFILE")!;
+    fake.put({ ...shelter, version: 3, handoverPinHash: await hashPin("4821", FAST) });
+    await claim(doc, T, req("d1", 4), NOW);
+    await collect(doc, T, (await getReservation(doc, T, "d1"))!, NOW + 1000, "vol-1");
+    expect(await deliver(doc, T, (await getReservation(doc, T, "d1"))!, "4821", NOW + 2000, "vol-1")).toBe("ok");
+    const after = fake.get("SHELTER#pinecrest", "PROFILE")!;
+    expect(after.stock_BLANKET).toBe(4);
+    expect(after.version).toBe(4);
+  });
+});
+
+describe("van slots stay consistent when a hold is reduced", () => {
+  test("reducing a hold on a van gives the van back the slots it no longer needs", async () => {
+    const { fake, doc } = seed(20);
+    fake.put({
+      pk: "VEHICLE#van1",
+      sk: "PROFILE",
+      vehicleId: "van1",
+      status: "AVAILABLE",
+      capacitySlots: 40,
+      freeSlots: 40,
+    });
+    await claim(doc, T, req("v1", 10, { vehicleId: "van1" }), NOW);
+    const afterClaim = fake.get("VEHICLE#van1", "PROFILE")!.freeSlots as number;
+    expect(afterClaim).toBeLessThan(40);
+    const held = (await getReservation(doc, T, "v1"))!;
+    expect(await reduceHeldReservation(doc, T, held, 4, "manager", NOW + 60_000)).toBe("ok");
+    expect(fake.get("VEHICLE#van1", "PROFILE")!.freeSlots).toBeGreaterThan(afterClaim);
+    const reduced = (await getReservation(doc, T, "v1"))!;
+    expect(await release(doc, T, reduced, "CANCELLED", NOW + 120_000, "vol-1")).toBe(true);
+    // Before the fix the van ended with fewer slots than it started with.
+    expect(fake.get("VEHICLE#van1", "PROFILE")!.freeSlots).toBe(40);
+  });
+});
+
 describe("stock stays consistent when a hold changes under the sweeper", () => {
   test("a hold reduced after the sweeper read it returns only what it still holds", async () => {
     const { fake, doc } = seed(10);
@@ -189,6 +227,32 @@ describe("handover PIN", () => {
     expect(await deliver(doc, T, r, "4821", NOW + 3_000, "vol-1")).toBe("pin-locked");
     // After the lockout window the right PIN works.
     expect(await deliver(doc, T, r, "4821", NOW + 3_000 + PIN_LIMITS.lockMs, "vol-1")).toBe("ok");
+  });
+
+  test("parallel wrong PINs from one caller: no more than the limit are ever checked", async () => {
+    const { doc, r } = await collected(await hashPin("4821", FAST));
+    const outcomes = await Promise.all(
+      Array.from({ length: 12 }, () => deliver(doc, T, r, "0000", NOW + 2_000, "vol-1")),
+    );
+    // Before the fix all 12 passed the lock check and were verified.
+    expect(outcomes.filter((o) => o === "pin-mismatch").length).toBeLessThan(PIN_LIMITS.perCaller);
+    expect(outcomes.filter((o) => o === "pin-locked").length).toBeGreaterThanOrEqual(12 - PIN_LIMITS.perCaller + 1);
+    expect(await deliver(doc, T, r, "4821", NOW + 3_000, "vol-1")).toBe("pin-locked");
+  });
+
+  test("correct PINs don't use up the shelter-wide budget", async () => {
+    const { fake, doc } = await collected(await hashPin("4821", FAST));
+    // Each correct PIN hands its attempt back, so the counter returns to 0
+    // every time (otherwise 20 honest deliveries would lock the shelter).
+    for (let i = 0; i < 3; i++) {
+      await claim(doc, T, req(`ok${i}`, 1), NOW);
+      await collect(doc, T, (await getReservation(doc, T, `ok${i}`))!, NOW + 1_000);
+      expect(await deliver(doc, T, (await getReservation(doc, T, `ok${i}`))!, "4821", NOW + 2_000, `vol-${i}`)).toBe(
+        "ok",
+      );
+      expect(Number(fake.get("PINGUARD#pinecrest", "ALL")?.failures ?? 0)).toBe(0);
+    }
+    expect(Number(fake.get("PINGUARD#pinecrest", "ALL")?.failures ?? 0)).toBe(0);
   });
 
   test("many callers guessing together lock the shelter", async () => {

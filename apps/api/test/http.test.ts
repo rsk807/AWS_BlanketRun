@@ -8,19 +8,40 @@ import { caller, NOW, user, world } from "./helpers";
 
 import type { APIGatewayProxyEventV2WithJWTAuthorizer } from "aws-lambda";
 
+/** True if the promise rejects (a failed write surfaces as a 500 in the handler). */
+const threw = (p: Promise<unknown>) =>
+  p.then(
+    () => false,
+    () => true,
+  );
+const byText = (x: unknown, y: unknown) => String(x).localeCompare(String(y));
+
 const eventWith = (claims: Record<string, unknown>) =>
   ({ requestContext: { authorizer: { jwt: { claims } } } }) as unknown as APIGatewayProxyEventV2WithJWTAuthorizer;
 
 describe("who the caller is", () => {
   test("reads sub and the flattened groups claim from an access token", () => {
-    expect(claimsFrom(eventWith({ sub: "u1", token_use: "access", "cognito:groups": "[volunteer admin]" }))).toEqual({
+    expect(
+      claimsFrom(
+        eventWith({ sub: "u1", token_use: "access", client_id: "bff", "cognito:groups": "[volunteer admin]" }),
+        "bff",
+      ),
+    ).toEqual({
       sub: "u1",
       groups: ["volunteer", "admin"],
     });
   });
 
+  test("a token from another app client in the pool is refused (it skipped the sign-in service's admin TOTP)", () => {
+    expect(
+      claimsFrom(eventWith({ sub: "u1", token_use: "access", client_id: "web", "cognito:groups": "admin" }), "bff"),
+    ).toBeNull();
+    expect(claimsFrom(eventWith({ sub: "u1", token_use: "access", "cognito:groups": "admin" }), "bff")).toBeNull();
+    expect(claimsFrom(eventWith({ sub: "u1", token_use: "access", client_id: "bff" }), "")).toBeNull();
+  });
+
   test("an ID token is not accepted as an API credential", () => {
-    expect(claimsFrom(eventWith({ sub: "u1", token_use: "id" }))).toBeNull();
+    expect(claimsFrom(eventWith({ sub: "u1", token_use: "id", client_id: "bff" }), "bff")).toBeNull();
   });
 
   test("role and scope come from the stored record, never the token", async () => {
@@ -241,7 +262,7 @@ describe("intake accounting", () => {
     await route(deps, m, "POST", "/v1/centres/harbor/intake/in-1/process", { accepted: 3, rejected: 0 });
     const audit = await route(deps, caller(people.admin), "GET", "/v1/audit", {});
     const events = (audit.body as { events: { action: string; detail: unknown }[] }).events;
-    expect(events.map((e) => e.action).toSorted()).toEqual(["donation.record", "intake.process"]);
+    expect(events.map((e) => e.action).toSorted(byText)).toEqual(["donation.record", "intake.process"]);
     expect(JSON.stringify(events)).not.toContain("555-0100");
   });
 });
@@ -316,7 +337,7 @@ describe("administration", () => {
     ]);
     expect([x.status, y.status].toSorted((p, q) => p - q)).toEqual([201, 409]);
     expect(idp.invited).toHaveLength(1);
-    expect(await deps.requests.listPending()).toHaveLength(0);
+    expect((await deps.requests.listPending()).requests).toHaveLength(0);
   });
 
   test("suspending a user signs them out everywhere and blocks the next request", async () => {
@@ -325,6 +346,90 @@ describe("administration", () => {
     expect(res.status).toBe(200);
     expect(idp.calls).toContain("signout:volunteer@example.org");
     expect(await resolveCaller(deps.users, { sub: "volunteer", groups: ["volunteer"] })).toMatchObject({ ok: false });
+  });
+
+  test("a status or scope change and its audit entry commit together, or not at all", async () => {
+    const { deps, fake, people } = await world();
+    const a = caller(people.admin);
+    const audits = () => [...fake.items.values()].filter((i) => i.action === "user.update");
+    const scopes = () =>
+      [...fake.items.values()]
+        .filter((i) => i.pk === "USER#shelter" && String(i.sk).startsWith("SCOPE#"))
+        .map((i) => i.sk);
+
+    // The write fails: neither the scope nor the audit entry changes.
+    fake.failNext("TransactWrite");
+    expect(await threw(route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["cedarvale"] }))).toBe(true);
+    expect(scopes()).toEqual(["SCOPE#SHELTER#pinecrest"]);
+    expect(audits()).toHaveLength(0);
+
+    fake.failNext("TransactWrite");
+    expect(await threw(route(deps, a, "PATCH", "/v1/users/volunteer", { status: "SUSPENDED" }))).toBe(true);
+    expect((await deps.users.get("volunteer"))!.status).toBe("ACTIVE");
+    expect(audits()).toHaveLength(0);
+
+    // It succeeds: both are there, and the scope rows are exactly the new set.
+    const ok = await route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["cedarvale", "pinecrest"] });
+    expect(ok.status).toBe(200);
+    expect(scopes().toSorted(byText)).toEqual(["SCOPE#SHELTER#cedarvale", "SCOPE#SHELTER#pinecrest"]);
+    expect(audits()).toHaveLength(1);
+    expect(audits()[0]!.detail).toMatchObject({ shelterIds: ["cedarvale", "pinecrest"] });
+  });
+
+  test("two admins editing one user's scopes at once: one wins, the other gets 409", async () => {
+    const { deps, fake, people } = await world();
+    const a = caller(people.admin);
+    const [x, y] = await Promise.all([
+      route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["cedarvale"] }),
+      route(deps, a, "PATCH", "/v1/users/shelter", { shelterIds: ["pinecrest", "cedarvale"] }),
+    ]);
+    expect([x.status, y.status].toSorted((p, q) => p - q)).toEqual([200, 409]);
+    expect([...fake.items.values()].filter((i) => i.action === "user.update")).toHaveLength(1);
+  });
+
+  test("a request decision and its audit entry commit together", async () => {
+    const { deps, fake, people } = await world();
+    await deps.requests.create(
+      {
+        id: "req-9",
+        name: "R",
+        email: "r@example.org",
+        note: "",
+        status: "PENDING",
+        createdAt: "2026-12-19T00:00:00.000Z",
+      },
+      3600,
+    );
+    fake.failNext("TransactWrite");
+    expect(await threw(route(deps, caller(people.admin), "POST", "/v1/access-requests/req-9/reject", {}))).toBe(true);
+    expect((await deps.requests.get("req-9"))!.status).toBe("PENDING");
+    expect([...fake.items.values()].filter((i) => String(i.action).startsWith("access_request."))).toHaveLength(0);
+    expect((await route(deps, caller(people.admin), "POST", "/v1/access-requests/req-9/reject", {})).status).toBe(200);
+    expect([...fake.items.values()].filter((i) => i.action === "access_request.reject")).toHaveLength(1);
+  });
+
+  test("an invitation's profile and audit entry commit together", async () => {
+    const { deps, fake, people } = await world();
+    fake.failNext("TransactWrite");
+    expect(
+      await threw(
+        route(deps, caller(people.admin), "POST", "/v1/users", {
+          email: "new@example.org",
+          name: "New",
+          role: "VOLUNTEER",
+        }),
+      ),
+    ).toBe(true);
+    expect([...fake.items.values()].filter((i) => i.action === "user.invite")).toHaveLength(0);
+    expect([...fake.items.values()].filter((i) => i.sk === "PROFILE" && i.email === "new@example.org")).toHaveLength(0);
+  });
+
+  test("suspension stands even if Cognito sign-out fails, and the admin is told", async () => {
+    const { deps, idp, people } = await world();
+    idp.globalSignOut = () => Promise.reject(new Error("cognito down"));
+    const res = await route(deps, caller(people.admin), "PATCH", "/v1/users/volunteer", { status: "SUSPENDED" });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ sessionsEnded: false, user: { status: "SUSPENDED" } });
   });
 
   test("the demand policy is validated and versioned", async () => {

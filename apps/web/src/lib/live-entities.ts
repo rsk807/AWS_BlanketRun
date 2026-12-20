@@ -8,7 +8,7 @@ import type { Coordinates3D, DonationCentre, InventoryItem, ItemType, Shelter } 
  * Shapes follow apps/api: GET /v1/centres (inventory/intake.ts listCentres)
  * and GET /v1/shelters (store/types.ts ShelterProfile). Both are readable by
  * any signed-in, active role. Nothing here invents a value the API does not
- * send: shelters have no capacity in the API, so `capacity` stays null.
+ * send: a shelter's capacity and district stay null until a manager records them.
  */
 
 export interface ApiCentre {
@@ -26,6 +26,9 @@ export interface ApiShelter {
   latitude: number | null;
   longitude: number | null;
   occupancy: number;
+  capacity?: number | null;
+  district?: string | null;
+  active?: boolean;
   stock: { BLANKET: number; JACKET: number };
   inbound?: { BLANKET: number; JACKET: number };
   lastVerifiedAt: string | null;
@@ -33,6 +36,7 @@ export interface ApiShelter {
   forecast?: {
     minTemperatureC: number | null;
     urgency: UrgencyLevel | null;
+    periodKey?: string | null;
     status: "OK" | "NO_FORECAST" | "FORECAST_EXPIRED" | "INSUFFICIENT_DATA";
   };
 }
@@ -185,12 +189,13 @@ export function toShelter(api: ApiShelter, plot: Plot): Shelter {
   return {
     id: api.shelterId,
     name: api.name,
-    district: "",
+    district: api.district ?? "",
     coordinates: plot.coordinates,
     rotationY: plot.rotationY,
     geo: geoOf(api.latitude, api.longitude),
     occupancy: api.occupancy,
-    capacity: null,
+    capacity: typeof api.capacity === "number" ? api.capacity : null,
+    version: api.version,
     stock: { BLANKET: api.stock.BLANKET, JACKET: api.stock.JACKET },
     ...(Number.isFinite(verified) ? { stockVerifiedAt: verified } : {}),
     demands: [],

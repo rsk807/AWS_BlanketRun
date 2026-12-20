@@ -111,6 +111,9 @@ async function accessToken(): Promise<string | null> {
   return (await refreshSession())?.accessToken ?? null;
 }
 
+/** The current access token, renewed if close to expiry; null when signed out. Never stored. */
+export const currentAccessToken = () => accessToken();
+
 /**
  * Calls the data API with the in-memory bearer token. On 401 it refreshes
  * once and retries; a second 401 means signed out.

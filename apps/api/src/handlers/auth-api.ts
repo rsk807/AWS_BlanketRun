@@ -51,6 +51,7 @@ export async function handler(event: APIGatewayProxyEventV2): Promise<APIGateway
       headers,
       cookies: parseCookies(event.cookies),
       body,
+      sourceIp: event.requestContext.http.sourceIp,
     });
     return {
       statusCode: res.status,

@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 
+import { withinRate } from "../security/rate-limit";
 import { writeAudit } from "../store/records";
 import { AuthError, idTokenClaims, type CognitoResult, type IdentityProvider } from "./cognito";
+import { originJtiOf, revokeOrigin } from "./revocation";
 
 import type { Doc } from "../store/dynamo";
 import type { RequestRepo, UserRecord, UserRepo } from "../store/users";
@@ -40,6 +42,8 @@ export interface AuthRequest {
   headers: Record<string, string | undefined>;
   cookies: Record<string, string>;
   body: Record<string, unknown>;
+  /** The client address as API Gateway saw it (not a header the client sets). */
+  sourceIp?: string;
 }
 
 export interface AuthResponse {
@@ -165,7 +169,12 @@ async function finishSignIn(deps: AuthDeps, tokens: VerifiedSignIn): Promise<Aut
 
   if (user.status === "INVITED") await deps.users.setStatus(user.sub, "ACTIVE");
   const session = await deps.sessions.create(
-    { sub: user.sub, username: claims.username, refreshToken: tokens.refreshToken },
+    {
+      sub: user.sub,
+      username: claims.username,
+      refreshToken: tokens.refreshToken,
+      originJti: originJtiOf(tokens.accessToken),
+    },
     now,
     deps.sessionDays,
   );
@@ -332,6 +341,9 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
         if (id && session) {
           // Revoking the refresh token also invalidates access tokens issued from it.
           await deps.idp.revoke(session.refreshToken).catch(() => undefined);
+          // API Gateway doesn't see Cognito's revocation, so also mark this
+          // sign-in revoked for the data API.
+          if (session.originJti) await revokeOrigin(deps.doc, deps.table, session.originJti, deps.nowMs());
           await deps.sessions.delete(id);
           await writeAudit(deps.doc, deps.table, {
             actor: session.sub,
@@ -374,6 +386,22 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
         const email = str(b.email, 254)?.trim().toLowerCase();
         const note = typeof b.note === "string" ? b.note.slice(0, 500) : "";
         if (!name || !email || !EMAIL.test(email)) return fail(400, "INVALID_INPUT", "Enter your name and email.");
+        // A few requests per address per hour: generous for a shared mobile
+        // network, but a script can't fill the admins' queue.
+        if (
+          !(await withinRate(
+            deps.doc,
+            deps.table,
+            "access-request",
+            req.sourceIp ?? "unknown",
+            5,
+            3600_000,
+            deps.nowMs(),
+          ))
+        ) {
+          return fail(429, "TOO_MANY_REQUESTS", "Too many requests from this network. Try again in an hour.");
+        }
+        // One pending request per email ("exists" is answered the same way).
         await deps.requests.create(
           { id: randomUUID(), name, email, note, status: "PENDING", createdAt: new Date(deps.nowMs()).toISOString() },
           30 * 24 * 3600,

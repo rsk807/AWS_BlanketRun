@@ -40,7 +40,17 @@ export const ROLE_LABEL: Record<Role, string> = {
  * (apps/api/src/http/permissions.ts), whatever the browser shows.
  */
 const PAGES: Record<Role, readonly string[]> = {
-  PLATFORM_ADMIN: ["/", "/map", "/inventory", "/shelters", "/volunteer", "/concurrency", "/activity", "/village"],
+  PLATFORM_ADMIN: [
+    "/",
+    "/map",
+    "/inventory",
+    "/shelters",
+    "/volunteer",
+    "/concurrency",
+    "/activity",
+    "/village",
+    "/admin",
+  ],
   COLLECTION_CENTRE_MANAGER: ["/", "/map", "/inventory", "/activity", "/village"],
   SHELTER_MANAGER: ["/", "/map", "/shelters", "/activity", "/village"],
   VOLUNTEER: ["/", "/map", "/volunteer", "/activity", "/village"],
@@ -49,5 +59,7 @@ const PAGES: Record<Role, readonly string[]> = {
 
 /** Whether a page belongs in the navigation for this user (everything, when signed out). */
 export function pageAllowed(user: AuthUser | null, href: string): boolean {
-  return user === null || PAGES[user.role].includes(href);
+  // Administration only makes sense signed in as an admin; it is never part of the preview.
+  if (user === null) return href !== "/admin";
+  return PAGES[user.role].includes(href);
 }

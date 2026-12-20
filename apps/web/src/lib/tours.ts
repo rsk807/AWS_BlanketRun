@@ -32,6 +32,7 @@ export type TourId =
   | "volunteers"
   | "concurrency"
   | "activity"
+  | "admin"
   | "login";
 
 export const TOURS: Record<TourId, Tour> = {
@@ -289,6 +290,19 @@ export const TOURS: Record<TourId, Tour> = {
         target: "activity-filters",
         title: "Everything that happened",
         body: "Deliveries, claims, approvals and intake checks from this session. Filter by type to find a particular event.",
+      },
+    ],
+  },
+  admin: {
+    id: "admin",
+    version: 1,
+    title: "Administration",
+    path: "/admin",
+    steps: [
+      {
+        target: "admin-overview",
+        title: "Accounts and places",
+        body: "Approve volunteer requests, invite managers, suspend accounts, and register centres, shelters and vans. Every change is saved through Blanket Run and shows its result.",
       },
     ],
   },

@@ -23,6 +23,7 @@ import {
   INITIAL_VOLUNTEERS,
   SAMPLE_HANDOVER_PINS,
   SAMPLE_PRIOR_DECISIONS,
+  VEHICLES,
 } from "@/data/initial-village";
 import { reconcile } from "@/lib/live-entities";
 import { forecastService } from "@/services/demand-service";
@@ -50,6 +51,7 @@ import {
   type VolunteerNotice,
 } from "./operations";
 
+import type { LiveExtras } from "@/lib/live-world";
 import type { PersonActivity } from "@/simulation/people";
 import type { SimEvent, SimPhase } from "@/simulation/traffic";
 import type {
@@ -63,6 +65,7 @@ import type {
   IntakeBatch,
   SelectedEntity,
   Shelter,
+  Vehicle,
   Volunteer,
 } from "@/types/domain";
 
@@ -85,6 +88,10 @@ export interface LiveSyncState {
   message: string | null;
   /** Records that exist but have no plot left in the village view. */
   unplaced: string[];
+  /** Modules whose last read failed; they keep showing the previous values. */
+  partial: string[];
+  /** Push updates: "live" while subscribed; otherwise the minute poll carries on alone. */
+  realtime?: "connecting" | "live" | "offline" | "unavailable";
 }
 
 /** In live mode the in-browser workflow is off; changes go through the API, which this build doesn't call yet. */
@@ -117,6 +124,8 @@ interface VillageState {
   centres: DonationCentre[];
   shelters: Shelter[];
   volunteers: Volunteer[];
+  /** Vans that can take a run: the sample fleet, or the API's vans in service. */
+  vehicles: Vehicle[];
   deliveries: Delivery[];
   events: ActivityEvent[];
   selectedEntity: SelectedEntity;
@@ -188,7 +197,12 @@ interface VillageState {
   /** Switches to API data: clears every sample entity and stops the demonstration. */
   enterLiveMode: () => void;
   /** Applies one API read. Unchanged entities keep their objects, so only what changed re-renders. */
-  applyLiveSnapshot: (snapshot: { centres: DonationCentre[]; shelters: Shelter[]; unplaced: string[] }) => void;
+  applyLiveSnapshot: (snapshot: {
+    centres: DonationCentre[];
+    shelters: Shelter[];
+    unplaced: string[];
+    extras?: LiveExtras;
+  }) => void;
   /** A failed read keeps what is already shown, marked as stale. */
   setLiveSyncError: (message: string) => void;
   /** Back to the sample dataset (signed out). */
@@ -319,6 +333,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
   centres: INITIAL_DONATION_CENTRES,
   shelters: INITIAL_SHELTERS,
   volunteers: INITIAL_VOLUNTEERS,
+  vehicles: VEHICLES,
   deliveries: INITIAL_DELIVERIES,
   events: INITIAL_EVENTS,
   selectedEntity: null,
@@ -1057,10 +1072,11 @@ export const useVillageStore = create<VillageState>((set, get) => ({
     trafficRegistry.people = null;
     set((state) => ({
       dataMode: "live",
-      liveSync: { state: "loading", updatedAt: null, message: null, unplaced: [] },
+      liveSync: { state: "loading", updatedAt: null, message: null, unplaced: [], partial: [] },
       centres: [],
       shelters: [],
       volunteers: [],
+      vehicles: [],
       deliveries: [],
       events: [],
       reservations: [],
@@ -1082,16 +1098,38 @@ export const useVillageStore = create<VillageState>((set, get) => ({
       if (state.dataMode !== "live") return state;
       const centres = reconcile(state.centres, snapshot.centres);
       const shelters = reconcile(state.shelters, snapshot.shelters);
+      const x = snapshot.extras;
+      // A module whose read failed keeps its previous value instead of going blank.
+      const keep = (name: string) => x?.failed.includes(name) ?? true;
+      const extras = x
+        ? {
+            ...(keep("reservations") ? {} : { reservations: x.reservations }),
+            ...(keep("volunteers") ? {} : { volunteers: reconcile(state.volunteers, x.volunteers) }),
+            ...(keep("vans") ? {} : { vehicles: x.vehicles }),
+            ...(keep("donations") ? {} : { intake: x.intake }),
+            ...(keep("demand") ? {} : { needs: x.needs }),
+            ...(keep("forecasts") ? {} : { forecasts: x.forecasts }),
+            ...(keep("activity") ? {} : { events: x.events }),
+          }
+        : {};
       // A selection whose record is gone clears instead of pointing at nothing.
       const sel = state.selectedEntity;
       const gone =
         sel &&
         ((sel.kind === "centre" && !centres.some((c) => c.id === sel.id)) ||
           (sel.kind === "shelter" && !shelters.some((s) => s.id === sel.id)));
+      const partial = x?.failed ?? [];
       return {
         centres,
         shelters,
-        liveSync: { state: "ready", updatedAt: Date.now(), message: null, unplaced: snapshot.unplaced },
+        ...extras,
+        liveSync: {
+          state: "ready",
+          updatedAt: Date.now(),
+          message: partial.length ? `Couldn't refresh ${partial.join(", ")}. Showing the last values.` : null,
+          unplaced: snapshot.unplaced,
+          partial,
+        },
         ...(gone ? { selectedEntity: null } : {}),
       };
     }),
@@ -1104,6 +1142,7 @@ export const useVillageStore = create<VillageState>((set, get) => ({
               updatedAt: state.liveSync?.updatedAt ?? null,
               message,
               unplaced: state.liveSync?.unplaced ?? [],
+              partial: state.liveSync?.partial ?? [],
             },
           }
         : state,
@@ -1116,9 +1155,15 @@ export const useVillageStore = create<VillageState>((set, get) => ({
       centres: INITIAL_DONATION_CENTRES,
       shelters: INITIAL_SHELTERS,
       volunteers: INITIAL_VOLUNTEERS,
+      vehicles: VEHICLES,
       deliveries: INITIAL_DELIVERIES,
       events: INITIAL_EVENTS,
       intake: INITIAL_INTAKE,
+      reservations: [],
+      needs: {},
+      forecasts: {},
+      routeChanges: [],
+      notices: [],
       selectedEntity: null,
       hoveredEntity: null,
       simStatus: initialSimStatus(),

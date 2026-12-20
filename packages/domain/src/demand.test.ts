@@ -54,6 +54,19 @@ describe("temperature bands", () => {
   });
   test("the default policy is valid and a broken one is reported", () => {
     expect(validatePolicy(DEFAULT_DEMAND_POLICY)).toEqual([]);
+    // Untrusted input: missing or mistyped fields are refused, never passed on as NaN.
+    expect(validatePolicy({}).length).toBeGreaterThan(0);
+    expect(validatePolicy(null).length).toBeGreaterThan(0);
+    expect(
+      validatePolicy({ ...DEFAULT_DEMAND_POLICY, forecast: { ...DEFAULT_DEMAND_POLICY.forecast, nightStartHour: "x" } })
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      validatePolicy({
+        ...DEFAULT_DEMAND_POLICY,
+        bands: DEFAULT_DEMAND_POLICY.bands.map((b, i) => (i === 0 ? { ...b, perPerson: { BLANKET: "1" } } : b)),
+      }).length,
+    ).toBeGreaterThan(0);
     const broken = { ...DEFAULT_DEMAND_POLICY, bands: DEFAULT_DEMAND_POLICY.bands.slice(0, 2) };
     expect(validatePolicy(broken).length).toBeGreaterThan(0);
   });
