@@ -16,6 +16,8 @@ export interface Session {
   sub: string;
   username: string;
   refreshToken: string;
+  /** Cognito's origin_jti for this sign-in, so logout can refuse its access tokens. */
+  originJti?: string;
   createdAt: number;
   expiresAt: number;
 }

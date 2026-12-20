@@ -39,6 +39,8 @@ export interface Caller {
 export interface TokenClaims {
   sub: string;
   groups: string[];
+  /** Cognito's id for the sign-in this token came from; shared by refreshed tokens. */
+  originJti?: string;
 }
 
 /**
@@ -47,10 +49,20 @@ export interface TokenClaims {
  * HTTP APIs flatten list claims to a string such as "[admin volunteer]", so
  * both shapes are accepted.
  */
-export function claimsFrom(event: APIGatewayProxyEventV2WithJWTAuthorizer): TokenClaims | null {
+/**
+ * The caller's claims, or null. Only access tokens issued to the sign-in
+ * service's own client are accepted: that service enforces admin TOTP and
+ * owns logout, so a token from any other app client in the pool (signed in
+ * directly against Cognito) must not reach the data API.
+ */
+export function claimsFrom(
+  event: APIGatewayProxyEventV2WithJWTAuthorizer,
+  allowedClientId: string,
+): TokenClaims | null {
   const claims = event.requestContext?.authorizer?.jwt?.claims;
   if (!claims || typeof claims.sub !== "string" || !claims.sub) return null;
-  if (claims.token_use !== undefined && claims.token_use !== "access") return null;
+  if (claims.token_use !== "access") return null;
+  if (!allowedClientId || claims.client_id !== allowedClientId) return null;
   const raw = claims["cognito:groups"];
   const groups = Array.isArray(raw)
     ? raw.map(String)
@@ -60,7 +72,8 @@ export function claimsFrom(event: APIGatewayProxyEventV2WithJWTAuthorizer): Toke
           .split(/[\s,]+/)
           .filter(Boolean)
       : [];
-  return { sub: claims.sub, groups };
+  const originJti = typeof claims.origin_jti === "string" && claims.origin_jti ? claims.origin_jti : undefined;
+  return { sub: claims.sub, groups, originJti };
 }
 
 export type CallerResult = { ok: true; caller: Caller } | { ok: false; status: 401 | 403; error: string };
@@ -81,8 +94,17 @@ export function callerFromRecord(user: UserRecord): Caller {
  * change takes effect only after the user signs in again, and a token can
  * never grant more than the database says.
  */
-export async function resolveCaller(users: UserRepo, claims: TokenClaims | null): Promise<CallerResult> {
+export async function resolveCaller(
+  users: UserRepo,
+  claims: TokenClaims | null,
+  isRevoked?: (originJti: string) => Promise<boolean>,
+): Promise<CallerResult> {
   if (!claims) return { ok: false, status: 401, error: "Sign in required." };
+  // A token from a signed-out session stays cryptographically valid until it
+  // expires; the sign-out marker refuses it now.
+  if (claims.originJti && isRevoked && (await isRevoked(claims.originJti))) {
+    return { ok: false, status: 401, error: "Sign in required." };
+  }
   const user = await users.get(claims.sub);
   if (!user) return { ok: false, status: 403, error: "Your account has not been set up yet." };
   if (user.status === "PENDING") return { ok: false, status: 403, error: "Your account is waiting for approval." };

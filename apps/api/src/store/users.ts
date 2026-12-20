@@ -84,6 +84,9 @@ export function dynamoUserRepo(doc: Doc, table: string): UserRepo {
         TableName: table,
         KeyConditionExpression: "pk = :pk",
         ExpressionAttributeValues: { ":pk": userPk(sub) },
+        // Every /v1 request checks status and scope here: a suspension or a
+        // scope change must apply to the very next request.
+        ConsistentRead: true,
       }),
     );
     return res.Items ?? [];

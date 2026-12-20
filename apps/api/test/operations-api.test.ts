@@ -1,3 +1,4 @@
+import { applySuggestion, calculateShelterDemand } from "@blanketrun/domain";
 import { describe, expect, test } from "bun:test";
 
 import { route } from "../src/http/router";
@@ -103,6 +104,8 @@ describe("GET /v1/volunteers", () => {
       nextCursor: string;
     };
     expect(first.volunteers).toHaveLength(2);
+    // The cursor must not carry the index key, which holds the volunteer's email.
+    expect(Buffer.from(first.nextCursor, "base64url").toString("utf8")).not.toContain("@");
     const second = (await get("GET", "/v1/volunteers", {}, { limit: "2", cursor: first.nextCursor })).body as {
       volunteers: Body[];
     };
@@ -111,6 +114,8 @@ describe("GET /v1/volunteers", () => {
 
     const forged = Buffer.from(JSON.stringify({ gsi1pk: "SHELTERS", gsi1sk: "x" })).toString("base64url");
     expect((await get("GET", "/v1/volunteers", {}, { cursor: forged })).status).toBe(400);
+    const notAVolunteer = Buffer.from(JSON.stringify({ after: "admin" })).toString("base64url");
+    expect((await get("GET", "/v1/volunteers", {}, { cursor: notAVolunteer })).status).toBe(400);
     expect((await get("GET", "/v1/volunteers", {}, { limit: "1000" })).status).toBe(400);
   });
 });
@@ -283,5 +288,41 @@ describe("unauthenticated requests", () => {
       } as never);
       expect(res).toMatchObject({ statusCode: 401 });
     }
+  });
+});
+
+describe("demand decisions", () => {
+  test("an accept is audited with the quantity actually approved, and a stale revision is refused", async () => {
+    const w = await world();
+    const calc = calculateShelterDemand({ occupancy: 45, existing: { BLANKET: 7, JACKET: 0 } }, 10.4);
+    const { record } = applySuggestion(null, calc, {
+      shelterId: "pinecrest",
+      periodKey: "2026-12-19",
+      urgency: "HIGH",
+      now: "t0",
+      forecast: {
+        source: "sample",
+        periodStartLocal: "",
+        periodEndLocal: "",
+        minTemperatureC: 10.4,
+        minAtLocal: null,
+        timezone: "Asia/Kolkata",
+        retrievedAt: "t0",
+        freshness: "FRESH",
+      },
+    });
+    await w.deps.needs.create(record);
+    const suggested = record.items.BLANKET.suggested;
+    expect(suggested).toBe(83); // 45 people x 2 at 8-15 C, minus 7 on hand
+
+    const decide = await as(w, "shelter");
+    const path = "/v1/shelters/pinecrest/needs/2026-12-19/decision";
+    const res = await decide("POST", path, { item: "BLANKET", kind: "accept", expectedRevision: record.revision });
+    expect(res.status).toBe(200);
+    const audit = [...w.fake.items.values()].find((i) => i.action === "need.accept")!;
+    expect(audit.detail).toEqual({ item: "BLANKET", approved: suggested, previous: null, suggested });
+
+    const stale = await decide("POST", path, { item: "BLANKET", kind: "reject", expectedRevision: record.revision });
+    expect(stale.status).toBe(409);
   });
 });

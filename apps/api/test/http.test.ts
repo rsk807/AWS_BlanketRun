@@ -13,14 +13,27 @@ const eventWith = (claims: Record<string, unknown>) =>
 
 describe("who the caller is", () => {
   test("reads sub and the flattened groups claim from an access token", () => {
-    expect(claimsFrom(eventWith({ sub: "u1", token_use: "access", "cognito:groups": "[volunteer admin]" }))).toEqual({
+    expect(
+      claimsFrom(
+        eventWith({ sub: "u1", token_use: "access", client_id: "bff", "cognito:groups": "[volunteer admin]" }),
+        "bff",
+      ),
+    ).toEqual({
       sub: "u1",
       groups: ["volunteer", "admin"],
     });
   });
 
+  test("a token from another app client in the pool is refused (it skipped the sign-in service's admin TOTP)", () => {
+    expect(
+      claimsFrom(eventWith({ sub: "u1", token_use: "access", client_id: "web", "cognito:groups": "admin" }), "bff"),
+    ).toBeNull();
+    expect(claimsFrom(eventWith({ sub: "u1", token_use: "access", "cognito:groups": "admin" }), "bff")).toBeNull();
+    expect(claimsFrom(eventWith({ sub: "u1", token_use: "access", client_id: "bff" }), "")).toBeNull();
+  });
+
   test("an ID token is not accepted as an API credential", () => {
-    expect(claimsFrom(eventWith({ sub: "u1", token_use: "id" }))).toBeNull();
+    expect(claimsFrom(eventWith({ sub: "u1", token_use: "id", client_id: "bff" }), "bff")).toBeNull();
   });
 
   test("role and scope come from the stored record, never the token", async () => {

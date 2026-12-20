@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { writeAudit } from "../store/records";
 import { AuthError, idTokenClaims, type CognitoResult, type IdentityProvider } from "./cognito";
+import { originJtiOf, revokeOrigin } from "./revocation";
 
 import type { Doc } from "../store/dynamo";
 import type { RequestRepo, UserRecord, UserRepo } from "../store/users";
@@ -165,7 +166,12 @@ async function finishSignIn(deps: AuthDeps, tokens: VerifiedSignIn): Promise<Aut
 
   if (user.status === "INVITED") await deps.users.setStatus(user.sub, "ACTIVE");
   const session = await deps.sessions.create(
-    { sub: user.sub, username: claims.username, refreshToken: tokens.refreshToken },
+    {
+      sub: user.sub,
+      username: claims.username,
+      refreshToken: tokens.refreshToken,
+      originJti: originJtiOf(tokens.accessToken),
+    },
     now,
     deps.sessionDays,
   );
@@ -332,6 +338,9 @@ export async function routeAuth(deps: AuthDeps, req: AuthRequest): Promise<AuthR
         if (id && session) {
           // Revoking the refresh token also invalidates access tokens issued from it.
           await deps.idp.revoke(session.refreshToken).catch(() => undefined);
+          // API Gateway doesn't see Cognito's revocation, so also mark this
+          // sign-in revoked for the data API.
+          if (session.originJti) await revokeOrigin(deps.doc, deps.table, session.originJti, deps.nowMs());
           await deps.sessions.delete(id);
           await writeAudit(deps.doc, deps.table, {
             actor: session.sub,

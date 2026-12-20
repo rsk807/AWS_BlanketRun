@@ -135,8 +135,71 @@ export const DEFAULT_DEMAND_POLICY: DemandPolicy = {
   },
 };
 
-/** Returns a list of problems; an empty list means the policy is usable. */
-export function validatePolicy(policy: DemandPolicy): string[] {
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isNum = (v: unknown, min = -Infinity, max = Infinity): v is number =>
+  typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
+const isText = (v: unknown, max = 80): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
+
+/**
+ * Structural check of an untrusted policy (an admin's request body or a stored
+ * item): every field present with the right type and a sane range, so nothing
+ * reaches the engine as NaN or undefined.
+ */
+function policyShapeProblems(raw: unknown): string[] {
+  if (!isObj(raw)) return ["policy must be an object."];
+  const p: string[] = [];
+  if (!isText(raw.version, 64)) p.push("version must be a non-empty string.");
+  if (!Array.isArray(raw.bands) || raw.bands.length === 0 || raw.bands.length > 10) {
+    p.push("bands must be a list of 1 to 10 bands.");
+  } else {
+    raw.bands.forEach((b: unknown, i) => {
+      const ok =
+        isObj(b) &&
+        ["mild", "cold", "severe"].includes(String(b.id)) &&
+        isText(b.label) &&
+        (b.minC === null || isNum(b.minC, -60, 60)) &&
+        typeof b.includesMin === "boolean" &&
+        isNum(b.severity, 0, 10) &&
+        isObj(b.perPerson) &&
+        SUPPLY_ITEMS.every((item) => isNum((b.perPerson as Record<string, unknown>)[item], 0, 20));
+      if (!ok) p.push(`Band ${i + 1} is malformed.`);
+    });
+  }
+  if (!Array.isArray(raw.urgencyRules) || raw.urgencyRules.length > 10) {
+    p.push("urgencyRules must be a list of at most 10 rules.");
+  } else {
+    raw.urgencyRules.forEach((r: unknown, i) => {
+      const ok =
+        isObj(r) &&
+        ["ELEVATED", "HIGH", "CRITICAL"].includes(String(r.level)) &&
+        isNum(r.minBandSeverity, 0, 10) &&
+        isNum(r.minShortfallRatio, 0, 1);
+      if (!ok) p.push(`Urgency rule ${i + 1} is malformed.`);
+    });
+  }
+  const f = raw.forecast;
+  if (
+    !isObj(f) ||
+    !Number.isInteger(f.nightStartHour) ||
+    !Number.isInteger(f.nightEndHour) ||
+    !isNum(f.freshForMinutes, 1, 24 * 60) ||
+    !isNum(f.expiresAfterMinutes, 1, 7 * 24 * 60) ||
+    !isNum(f.minHourCoverage, 0, 1)
+  ) {
+    p.push("forecast settings are malformed.");
+  }
+  const c = raw.coldWave;
+  if (!isObj(c) || !isNum(c.thresholdC, -60, 60) || !isNum(c.dropC, 0, 60) || !isNum(c.horizonHours, 1, 7 * 24)) {
+    p.push("coldWave settings are malformed.");
+  }
+  return p;
+}
+
+/** Returns a list of problems; an empty list means the policy is usable. Accepts untrusted input. */
+export function validatePolicy(input: unknown): string[] {
+  const shape = policyShapeProblems(input);
+  if (shape.length) return shape;
+  const policy = input as DemandPolicy;
   const problems: string[] = [];
   if (policy.bands.length === 0) problems.push("At least one temperature band is required.");
   const last = policy.bands.at(-1);

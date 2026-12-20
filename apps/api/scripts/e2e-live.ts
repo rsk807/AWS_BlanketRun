@@ -781,18 +781,23 @@ async function run() {
       body: "{}",
     });
   const refreshed = await withCookie("refresh");
-  check(
-    "refresh with the session cookie issues a new access token",
-    refreshed.status === 200 && Boolean(((await refreshed.json()) as { accessToken?: string }).accessToken),
-    refreshed.status,
-  );
+  const sessionToken =
+    refreshed.status === 200 ? ((await refreshed.json()) as { accessToken?: string }).accessToken : undefined;
+  check("refresh with the session cookie issues a new access token", Boolean(sessionToken), refreshed.status);
+  const vansWith = (token: string | undefined) =>
+    fetch(`${API}/v1/vehicles`, { headers: { authorization: `Bearer ${token ?? ""}` } }).then((r) => r.status);
+  check("the refreshed access token works on the data API", (await vansWith(sessionToken)) === 200);
   check(
     "refresh without the CSRF header is refused",
     (await fetch(`${API}/auth/refresh`, { method: "POST", headers: { origin: ORIGIN, cookie }, body: "{}" })).status ===
       403,
   );
-  check("logout succeeds", (await withCookie("logout")).status === 200);
+  check("logout succeeds (204)", (await withCookie("logout")).status === 204);
   check("after logout, the same cookie can't refresh", (await withCookie("refresh")).status === 401);
+  check(
+    "after logout, that session's access token is refused by the data API (needs PR #24)",
+    (await vansWith(sessionToken)) === 401,
+  );
 
   // 15. Suspension.
   const susp = await call(admin, "PATCH", `/v1/users/${people.viewer!.sub}`, { status: "SUSPENDED" });
@@ -1181,6 +1186,11 @@ async function decide() {
       needs[0].target === `SHELTER#${shelter}` &&
       needs[0].detail?.item === "BLANKET",
     needs,
+  );
+  check(
+    "audit: the accept records the quantity approved (needs PR #24)",
+    typeof needs[0]?.detail?.approved === "number" && needs[0].detail.approved === needs[0].detail.suggested,
+    needs[0]?.detail,
   );
   check(
     "audit: the manager's sign-in is recorded",

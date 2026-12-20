@@ -90,66 +90,132 @@ export const PIN_LIMITS = { perCaller: 5, perShelter: 20, windowMs: 15 * 60_000,
 
 const guardKey = (shelterId: string, scope: string) => ({ pk: `PINGUARD#${shelterId}`, sk: scope });
 
-export async function pinLockedUntil(doc: Doc, table: string, shelterId: string, caller: string, nowMs: number) {
-  const reads = await Promise.all(
-    [`CALLER#${caller}`, "ALL"].map((sk) =>
-      doc.send(new GetCommand({ TableName: table, Key: guardKey(shelterId, sk), ConsistentRead: true })),
-    ),
-  );
-  const until = Math.max(...reads.map((r) => Number(r.Item?.lockedUntil ?? 0)));
-  return until > nowMs ? until : null;
-}
+type Guard = { allowed: boolean; count: number };
 
-async function countFailure(doc: Doc, table: string, shelterId: string, sk: string, limit: number, nowMs: number) {
+/**
+ * Counts one attempt against a guard key *before* the PIN is checked, in one
+ * atomic update, so parallel guesses each take their own number and only the
+ * first `limit` of them are ever checked. A new window is started with a
+ * conditional write, so two racing resets can't overwrite each other's count.
+ */
+async function takeAttempt(
+  doc: Doc,
+  table: string,
+  shelterId: string,
+  sk: string,
+  limit: number,
+  nowMs: number,
+): Promise<Guard> {
   const key = guardKey(shelterId, sk);
   const ttl = Math.floor((nowMs + PIN_LIMITS.windowMs + PIN_LIMITS.lockMs) / 1000) + 3600;
-  let failures: number;
-  try {
-    const res = await doc.send(
-      new UpdateCommand({
-        TableName: table,
-        Key: key,
-        UpdateExpression: "SET #ttl = :ttl ADD failures :one",
-        ConditionExpression: "windowStart > :floor",
-        ExpressionAttributeNames: { "#ttl": "ttl" },
-        ExpressionAttributeValues: { ":one": 1, ":floor": nowMs - PIN_LIMITS.windowMs, ":ttl": ttl },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    failures = Number(res.Attributes?.failures ?? 1);
-  } catch (err) {
-    if ((err as Error)?.name !== "ConditionalCheckFailedException") throw err;
-    // No window yet, or it is over: start a new one (keeping any lock still in force).
-    const existing = await doc.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: true }));
-    await doc.send(
-      new PutCommand({
-        TableName: table,
-        Item: { ...key, failures: 1, windowStart: nowMs, lockedUntil: Number(existing.Item?.lockedUntil ?? 0), ttl },
-      }),
-    );
-    failures = 1;
+  for (let round = 0; round < 3; round++) {
+    try {
+      const res = await doc.send(
+        new UpdateCommand({
+          TableName: table,
+          Key: key,
+          UpdateExpression: "SET #ttl = :ttl ADD failures :one",
+          ConditionExpression: "windowStart > :floor AND (attribute_not_exists(lockedUntil) OR lockedUntil <= :now)",
+          ExpressionAttributeNames: { "#ttl": "ttl" },
+          ExpressionAttributeValues: { ":one": 1, ":floor": nowMs - PIN_LIMITS.windowMs, ":now": nowMs, ":ttl": ttl },
+          ReturnValues: "ALL_NEW",
+        }),
+      );
+      const count = Number(res.Attributes?.failures ?? 1);
+      if (count > limit) {
+        await lock(doc, table, key, nowMs);
+        return { allowed: false, count };
+      }
+      return { allowed: true, count };
+    } catch (err) {
+      if ((err as Error)?.name !== "ConditionalCheckFailedException") throw err;
+    }
+    // Locked, or no window yet, or the window is over.
+    const existing = (await doc.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: true }))).Item;
+    if (Number(existing?.lockedUntil ?? 0) > nowMs) return { allowed: false, count: Number(existing?.failures ?? 0) };
+    try {
+      await doc.send(
+        new PutCommand({
+          TableName: table,
+          Item: { ...key, failures: 1, windowStart: nowMs, lockedUntil: 0, ttl },
+          // Only replace the window we just read; a racing request that started
+          // a new one first wins, and this one retries against it.
+          ConditionExpression: existing ? "windowStart = :seen" : "attribute_not_exists(pk)",
+          ExpressionAttributeValues: existing ? { ":seen": existing.windowStart ?? 0 } : undefined,
+        }),
+      );
+      return { allowed: true, count: 1 };
+    } catch (err) {
+      if ((err as Error)?.name !== "ConditionalCheckFailedException") throw err;
+    }
   }
-  if (failures >= limit) {
-    await doc.send(
-      new UpdateCommand({
-        TableName: table,
-        Key: key,
-        UpdateExpression: "SET lockedUntil = :until",
-        ExpressionAttributeValues: { ":until": nowMs + PIN_LIMITS.lockMs },
-      }),
-    );
-    return true;
-  }
-  return false;
+  // Heavy contention on one shelter's guard: refuse rather than check unguarded.
+  return { allowed: false, count: limit };
 }
 
-/** Counts one wrong PIN. Returns true if this attempt triggered a lockout. */
-export async function recordPinFailure(doc: Doc, table: string, shelterId: string, caller: string, nowMs: number) {
-  const [mine, all] = await Promise.all([
-    countFailure(doc, table, shelterId, `CALLER#${caller}`, PIN_LIMITS.perCaller, nowMs),
-    countFailure(doc, table, shelterId, "ALL", PIN_LIMITS.perShelter, nowMs),
-  ]);
-  return mine || all;
+async function lock(doc: Doc, table: string, key: { pk: string; sk: string }, nowMs: number) {
+  await doc.send(
+    new UpdateCommand({
+      TableName: table,
+      Key: key,
+      UpdateExpression: "SET lockedUntil = :until",
+      ExpressionAttributeValues: { ":until": nowMs + PIN_LIMITS.lockMs },
+    }),
+  );
+}
+
+export type PinAttempt = { allowed: boolean; caller: Guard; shelter: Guard };
+
+/** Takes one attempt from this caller's and this shelter's budgets before the PIN is checked. */
+export async function takePinAttempt(
+  doc: Doc,
+  table: string,
+  shelterId: string,
+  caller: string,
+  nowMs: number,
+): Promise<PinAttempt> {
+  const mine = await takeAttempt(doc, table, shelterId, `CALLER#${caller}`, PIN_LIMITS.perCaller, nowMs);
+  if (!mine.allowed) return { allowed: false, caller: mine, shelter: { allowed: false, count: 0 } };
+  const all = await takeAttempt(doc, table, shelterId, "ALL", PIN_LIMITS.perShelter, nowMs);
+  return { allowed: all.allowed, caller: mine, shelter: all };
+}
+
+/** After a wrong PIN: locks whichever budget this attempt used up. Returns true if now locked. */
+export async function settleWrongPin(
+  doc: Doc,
+  table: string,
+  shelterId: string,
+  caller: string,
+  attempt: PinAttempt,
+  nowMs: number,
+) {
+  let locked = false;
+  if (attempt.caller.count >= PIN_LIMITS.perCaller) {
+    await lock(doc, table, guardKey(shelterId, `CALLER#${caller}`), nowMs);
+    locked = true;
+  }
+  if (attempt.shelter.count >= PIN_LIMITS.perShelter) {
+    await lock(doc, table, guardKey(shelterId, "ALL"), nowMs);
+    locked = true;
+  }
+  return locked;
+}
+
+/** After a correct PIN: the attempt is handed back to the shelter-wide budget. */
+export async function refundShelterAttempt(doc: Doc, table: string, shelterId: string) {
+  await doc
+    .send(
+      new UpdateCommand({
+        TableName: table,
+        Key: guardKey(shelterId, "ALL"),
+        UpdateExpression: "ADD failures :neg",
+        ConditionExpression: "failures > :zero",
+        ExpressionAttributeValues: { ":neg": -1, ":zero": 0 },
+      }),
+    )
+    .catch((err: unknown) => {
+      if ((err as Error)?.name !== "ConditionalCheckFailedException") throw err;
+    });
 }
 
 /** A correct PIN clears that caller's counter (not the shelter-wide one). */

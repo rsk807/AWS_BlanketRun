@@ -137,6 +137,25 @@ async function recalculate(deps: HttpDeps, shelterId: string) {
  * has produced one. `capacity` and `district` are null when never recorded:
  * nothing is invented.
  */
+/** Rebuilds the volunteers index key from an opaque `{after: sub}` cursor. */
+async function volunteerCursorKey(
+  deps: HttpDeps,
+  raw: string | undefined,
+): Promise<Record<string, string> | undefined | "invalid"> {
+  if (raw === undefined || raw === "") return undefined;
+  if (raw.length > 200) return "invalid";
+  let after: unknown;
+  try {
+    after = (JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as { after?: unknown }).after;
+  } catch {
+    return "invalid";
+  }
+  if (typeof after !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(after)) return "invalid";
+  const user = await deps.users.get(after);
+  if (!user || user.role !== "VOLUNTEER") return "invalid";
+  return { gsi1pk: "USERS", gsi1sk: `${user.role}#${user.email}`, pk: `USER#${user.sub}`, sk: "PROFILE" };
+}
+
 async function shelterView(deps: HttpDeps, s: ShelterProfile) {
   const need = s.forecast?.periodKey ? await deps.needs.get(s.shelterId, s.forecast.periodKey) : null;
   return {
@@ -398,7 +417,13 @@ export async function route(
         target: `SHELTER#${b}`,
         ref: `${d}-${body.item}-${next.revision}`,
         nowMs: now,
-        detail: { item: body.item, quantity: typeof body.quantity === "number" ? body.quantity : null },
+        // What was decided, not what was typed: an accept approves the suggestion.
+        detail: {
+          item: body.item,
+          approved: next.items[body.item].approved,
+          previous: record.items[body.item].approved,
+          suggested: record.items[body.item].suggested,
+        },
       });
       return ok({ need: next });
     } catch (err) {
@@ -628,6 +653,7 @@ export async function route(
     if (!isId(body.requestId) || !isId(body.centreId) || !isId(body.shelterId) || typeof body.item !== "string") {
       return fail(400, "requestId, centreId, item and shelterId are required.");
     }
+    if (!isDonationItem(body.item)) return fail(400, "item must be THERMAL_BLANKET, WINTER_COAT or SLEEPING_BAG.");
     if (body.vehicleId !== undefined && !isId(body.vehicleId)) return fail(400, "Invalid vehicleId.");
     const centre = await getCentre(deps.doc, deps.table, body.centreId);
     if (!centre?.active) return fail(400, "Unknown or inactive collection centre.");
@@ -686,7 +712,9 @@ export async function route(
   // (ACTIVE, INVITED); admins also see SUSPENDED ones. Never emails or full names.
   if (method === "GET" && a === "volunteers" && !b) {
     const limit = pageLimit(query.limit);
-    const cursor = decodeCursor(query.cursor, { gsi1pk: "USERS" });
+    // The index key holds the volunteer's email, so the cursor carries only
+    // the last volunteer's id (already in the list) and the key is rebuilt here.
+    const cursor = await volunteerCursorKey(deps, query.cursor);
     if (limit === "invalid" || cursor === "invalid") return fail(400, "Invalid limit or cursor.");
     if (caller.role === "VOLUNTEER") {
       const me = await deps.users.get(caller.sub);
@@ -709,7 +737,11 @@ export async function route(
       caller.role === "PLATFORM_ADMIN" ? ["ACTIVE", "INVITED", "SUSPENDED"] : ["ACTIVE", "INVITED"],
     );
     const page = await listVolunteers(deps.doc, deps.table, { limit, startKey: cursor, statuses });
-    return ok({ volunteers: page.volunteers, nextCursor: encodeCursor(page.next) });
+    const lastSub = typeof page.next?.pk === "string" ? page.next.pk.replace(/^USER#/, "") : null;
+    return ok({
+      volunteers: page.volunteers,
+      nextCursor: lastSub ? Buffer.from(JSON.stringify({ after: lastSub })).toString("base64url") : null,
+    });
   }
 
   // GET /v1/vehicles?limit=&cursor=
@@ -809,15 +841,15 @@ export async function route(
   }
   if (method === "PUT" && a === "config" && b === "demand-policy" && !c) {
     if (!can(caller, "admin")) return FORBIDDEN("change the demand policy");
-    const policy = body.policy as DemandPolicy | undefined;
-    const problems = policy && typeof policy === "object" ? validatePolicy(policy) : ["policy is required."];
+    const problems = validatePolicy(body.policy);
     if (problems.length) return fail(400, problems.join(" "));
-    await savePolicy(deps.doc, deps.table, policy!, caller.sub, iso(now));
+    const policy = body.policy as DemandPolicy;
+    await savePolicy(deps.doc, deps.table, policy, caller.sub, iso(now));
     await writeAudit(deps.doc, deps.table, {
       actor: caller.sub,
       action: "config.demand_policy",
       target: "CONFIG#demand-policy",
-      ref: policy!.version,
+      ref: policy.version,
       nowMs: now,
     });
     return ok({ policy });

@@ -22,11 +22,17 @@ export class FakeIdp implements IdentityProvider {
   groups = new Map<string, string[]>();
   private n = 0;
 
-  private tokens(sub: string): Extract<CognitoResult, { kind: "tokens" }> {
+  /** refresh token -> the sign-in (origin_jti) it belongs to, as Cognito tracks it. */
+  private origins = new Map<string, string>();
+  private tokens(sub: string, origin?: string): Extract<CognitoResult, { kind: "tokens" }> {
     this.n += 1;
+    const originJti = origin ?? `origin-${this.n}`;
+    this.origins.set(`rt-${sub}-${this.n}`, originJti);
+    // Shaped like a JWT (the part before the first dot keeps the old "at-sub-n" form).
+    const payload = Buffer.from(JSON.stringify({ sub, origin_jti: originJti })).toString("base64url");
     return {
       kind: "tokens",
-      accessToken: `at-${sub}-${this.n}`,
+      accessToken: `at-${sub}-${this.n}.${payload}.sig`,
       idToken: idToken(sub),
       refreshToken: `rt-${sub}-${this.n}`,
       expiresIn: 3600,
@@ -71,7 +77,7 @@ export class FakeIdp implements IdentityProvider {
     this.calls.push("refresh");
     if (this.revoked.has(refreshToken)) throw new AuthError("INVALID_CREDENTIALS");
     const sub = refreshToken.split("-")[1]!;
-    const t = this.tokens(sub);
+    const t = this.tokens(sub, this.origins.get(refreshToken));
     if (this.rotate) this.revoked.add(refreshToken);
     return {
       accessToken: t.accessToken,

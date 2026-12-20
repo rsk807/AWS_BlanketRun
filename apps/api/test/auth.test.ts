@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
+import { isRevoked, originJtiOf } from "../src/auth/revocation";
 import { COOKIE, parseCookies, routeAuth, type AuthDeps, type AuthRequest } from "../src/auth/routes";
 import { dynamoSessionStore, hashId } from "../src/auth/sessions";
+import { resolveCaller } from "../src/http/auth";
 import { NOW, T, world } from "./helpers";
 
 const ORIGIN = "https://blanket-run.antiroot.tech";
@@ -161,6 +163,31 @@ describe("session lifecycle", () => {
     expect(out.cookies![0]).toContain("Max-Age=0");
     expect(idp.revoked.has(after)).toBe(true);
     expect((await call("/auth/refresh", {}, { cookies: { [COOKIE]: id } })).status).toBe(401);
+  });
+
+  test("logout also refuses the session's access tokens at the data API, including refreshed ones", async () => {
+    const { call, fake, deps } = await setup();
+    const login = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    const id = cookieValue(login.cookies)!;
+    const first = (login.body as { accessToken: string }).accessToken;
+    const refreshed = ((await call("/auth/refresh", {}, { cookies: { [COOKIE]: id } })).body as { accessToken: string })
+      .accessToken;
+    const origin = originJtiOf(first)!;
+    expect(origin).toBeTruthy();
+    expect(originJtiOf(refreshed)).toBe(origin);
+    const check = (jti: string) => isRevoked(deps.doc, deps.table, jti);
+    const claims = { sub: "volunteer", groups: ["volunteer"], originJti: origin };
+    expect((await resolveCaller(deps.users, claims, check)).ok).toBe(true);
+
+    expect((await call("/auth/logout", {}, { cookies: { [COOKIE]: id } })).status).toBe(204);
+    expect(await resolveCaller(deps.users, claims, check)).toMatchObject({ ok: false, status: 401 });
+    // The marker expires on its own after the tokens would have.
+    expect(Number(fake.get(`REVOKED#${origin}`, "JTI")!.ttl)).toBeGreaterThan(0);
+    // Another sign-in of the same user is unaffected.
+    const other = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    const otherOrigin = originJtiOf((other.body as { accessToken: string }).accessToken)!;
+    expect(otherOrigin).not.toBe(origin);
+    expect((await resolveCaller(deps.users, { ...claims, originJti: otherOrigin }, check)).ok).toBe(true);
   });
 
   test("an expired session is refused even before DynamoDB's TTL removes it", async () => {
