@@ -25,6 +25,7 @@ work out what each shelter needs, so that stock arrives before the cold does.
 could see where the blankets were.
 
 **Category:** humanitarian logistics and disaster relief, serverless on AWS.
+
 **Hackathon:** WeMakeDevs × AWS Winter Hacks.
 
 ## Hackathon submission
