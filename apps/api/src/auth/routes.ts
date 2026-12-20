@@ -112,6 +112,8 @@ function unpackChallenge(v: string): { s: string; u: string } | null {
 export const publicUser = (u: UserRecord) => ({
   sub: u.sub,
   email: u.email,
+  // Shown to the person themselves and, in the People list, to administrators.
+  name: u.name,
   role: u.role,
   status: u.status === "ACTIVE" ? "ACTIVE" : u.status === "SUSPENDED" ? "SUSPENDED" : "PENDING",
   shelterIds: u.shelterIds,
