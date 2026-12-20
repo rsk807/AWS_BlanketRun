@@ -81,7 +81,8 @@ export function buildSampleForecast(location: LatLng, nowMs: number): ForecastSn
 export const sampleForecastService: ForecastService = {
   kind: "sample",
   label: "Sample forecast",
-  detail: "Scripted forecast for the demo. Live Open-Meteo forecasts need a backend, which is not built yet.",
+  detail:
+    "Scripted forecast for the demonstration. Live operations use Open-Meteo forecasts, read on the server every hour.",
   forecastFor: async (location, nowMs) => buildSampleForecast(location, nowMs),
 };
 

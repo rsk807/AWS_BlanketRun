@@ -103,43 +103,58 @@ describe("live mode", () => {
   });
 });
 
-describe("production build (sample data not allowed)", () => {
+describe("production build: public demonstration when signed out", () => {
   afterEach(() => {
     sampleDataPolicy.allowed = true;
   });
 
-  test("signing out empties the village instead of showing the sample dataset", () => {
+  test("a confirmed sign-out replaces every live record with the labelled demonstration", () => {
     sampleDataPolicy.allowed = false;
     store().enterLiveMode();
     store().applyLiveSnapshot(snap());
     expect(store().shelters.map((s) => s.id)).toEqual(["s-live"]);
     store().leaveLiveMode();
+    expect(store().dataMode).toBe("sample");
+    const ids = [...store().shelters, ...store().centres].map((x) => x.id);
+    expect(ids).not.toContain("s-live");
+    expect(ids).not.toContain("c-live");
+    expect(store().reservations).toEqual([]);
+    expect(store().needs).toEqual({});
+    expect(store().shelters.length).toBeGreaterThan(0);
+  });
+
+  test("an API error keeps the live screen; it never shows the demonstration", () => {
+    sampleDataPolicy.allowed = false;
+    store().enterLiveMode();
+    store().applyLiveSnapshot(snap());
+    store().setLiveSyncError("Couldn't refresh.");
     expect(store().dataMode).toBe("live");
-    expect(store().liveSync?.state).toBe("signed-out");
-    expect(store().centres).toEqual([]);
-    expect(store().shelters).toEqual([]);
-    expect(store().volunteers).toEqual([]);
-    expect(store().vehicles).toEqual([]);
-    expect(store().deliveries).toEqual([]);
-    expect(store().events).toEqual([]);
-    expect(store().intake).toEqual([]);
+    expect(store().liveSync?.state).toBe("error");
+    expect(store().shelters.map((s) => s.id)).toEqual(["s-live"]);
   });
 
-  test("the sample scenario can't be restarted", () => {
+  test("live data can't be reset to the scenario; the demonstration can", () => {
     sampleDataPolicy.allowed = false;
     store().enterLiveMode();
-    store().leaveLiveMode();
+    store().applyLiveSnapshot(snap());
     store().resetSimulation();
-    expect(store().centres).toEqual([]);
-    expect(store().intake).toEqual([]);
+    expect(store().shelters.map((s) => s.id)).toEqual(["s-live"]);
+    store().leaveLiveMode();
+    const before = store().simNonce;
+    store().resetSimulation();
+    expect(store().simNonce).toBe(before + 1);
   });
 
-  test("a later sign-in reads live data again", () => {
+  test("signing in from the demonstration drops it before live data arrives", () => {
     sampleDataPolicy.allowed = false;
     store().enterLiveMode();
     store().leaveLiveMode();
+    expect(store().dataMode).toBe("sample");
     store().enterLiveMode();
+    expect(store().dataMode).toBe("live");
     expect(store().liveSync?.state).toBe("loading");
+    expect(store().shelters).toEqual([]);
+    expect(store().centres).toEqual([]);
     store().applyLiveSnapshot(snap(12));
     expect(store().shelters[0]?.occupancy).toBe(12);
   });

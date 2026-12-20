@@ -330,16 +330,19 @@ function viewCommandFor(
 }
 
 /**
- * Whether the sample dataset may be shown. Off in a production build (sign-in
- * on); tests switch it to check the production path.
+ * Whether the app *starts* on the demonstration dataset. True in a build
+ * without sign-in. A production build starts empty while it checks for a
+ * session, then shows live data (signed in) or the labelled public
+ * demonstration (confirmed signed out). Tests switch it to check both paths.
  */
 export const sampleDataPolicy = { allowed: SAMPLE_DATA_ALLOWED };
 
-const SIGNED_OUT: LiveSyncState = { state: "signed-out", updatedAt: null, message: null, unplaced: [], partial: [] };
+/** Production, before the session check has answered: nothing shown yet. */
+const CHECKING: LiveSyncState = { state: "loading", updatedAt: null, message: null, unplaced: [], partial: [] };
 
 export const useVillageStore = create<VillageState>((set, get) => ({
   dataMode: sampleDataPolicy.allowed ? "sample" : "live",
-  liveSync: sampleDataPolicy.allowed ? null : SIGNED_OUT,
+  liveSync: sampleDataPolicy.allowed ? null : CHECKING,
   centres: sampleDataPolicy.allowed ? INITIAL_DONATION_CENTRES : [],
   shelters: sampleDataPolicy.allowed ? INITIAL_SHELTERS : [],
   volunteers: sampleDataPolicy.allowed ? INITIAL_VOLUNTEERS : [],
@@ -419,8 +422,8 @@ export const useVillageStore = create<VillageState>((set, get) => ({
 
   setSimPaused: (paused) => set({ simPaused: paused }),
   resetSimulation: () => {
-    // The sample scenario only; a production build has nothing to reset to.
-    if (!sampleDataPolicy.allowed) return;
+    // The demonstration only: live data is never replaced by the scenario.
+    if (get().dataMode !== "sample") return;
     set((state) => ({
       centres: INITIAL_DONATION_CENTRES,
       shelters: INITIAL_SHELTERS,
@@ -1160,35 +1163,12 @@ export const useVillageStore = create<VillageState>((set, get) => ({
         : state,
     ),
   leaveLiveMode: () => {
+    // Called only for a confirmed sign-out (services/live-sync.ts), never for
+    // an API or network error: those keep the live screen with an error.
+    // Every live record is dropped before the demonstration loads.
     if (get().dataMode !== "live") return;
-    if (!sampleDataPolicy.allowed) {
-      // Production: signing out (or being signed out) empties the village. It
-      // never falls back to the sample dataset.
-      if (get().liveSync?.state === "signed-out") return;
-      trafficRegistry.world = null;
-      trafficRegistry.people = null;
-      set((state) => ({
-        liveSync: SIGNED_OUT,
-        centres: [],
-        shelters: [],
-        volunteers: [],
-        vehicles: [],
-        deliveries: [],
-        events: [],
-        reservations: [],
-        intake: [],
-        needs: {},
-        forecasts: {},
-        routeChanges: [],
-        notices: [],
-        simStatus: {},
-        peopleStatus: {},
-        selectedEntity: null,
-        hoveredEntity: null,
-        simNonce: state.simNonce + 1,
-      }));
-      return;
-    }
+    trafficRegistry.world = null;
+    trafficRegistry.people = null;
     set((state) => ({
       dataMode: "sample",
       liveSync: null,

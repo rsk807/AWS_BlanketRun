@@ -1,7 +1,7 @@
 # Launch runbook
 
 How Blanket Run is built, deployed, operated and checked. Facts were read from
-the live account (466578118722, ap-south-1) and the live site on 2026-12-20.
+the live AWS account (ap-south-1) and the live site on 2026-12-20.
 Anything marked **not verified** or **estimate** must be checked before you
 rely on it.
 
@@ -9,13 +9,13 @@ rely on it.
 
 | Area | State (2026-12-20) |
 |---|---|
-| Website `https://blanket-run.antiroot.tech` | Live, production build (sign-in on, no sample data). Amplify app `dgmviu4uj7pwb`, deployed by CI from `main` |
+| Website `https://blanket-run.antiroot.tech` | Live, production build. Signed out: the labelled interactive demonstration, run in the browser. Signed in: live data only. Amplify app `dgmviu4uj7pwb`, deployed by CI from `main` |
 | API `https://api.blanket-run.antiroot.tech` | Live. HTTP API `4tsj5umbj2` behind the custom domain; certificate valid to 2027-07-06 |
 | Sign-in | Cognito pool `ap-south-1_tCO8qvMoV`; access and ID tokens 15 minutes, refresh 30 days; TOTP required for admins |
 | Data | DynamoDB `blanketrun`, on demand, deletion protection, point-in-time recovery (35 days) |
 | Scheduled jobs | Hold sweeper every minute; cold-wave demand run hourly at :05 IST. Both enabled; recent cold-wave runs `SUCCEEDED` |
 | Alarms | 10 CloudWatch alarms, all `OK`, all sending to SNS `blanketrun-ops-alerts` |
-| Alert subscribers | 3 email subscriptions: 2 confirmed, 1 **pending confirmation** (Yashraj's) |
+| Alert subscribers | 3 email subscriptions: 2 confirmed, 1 **pending confirmation** (a team member's) |
 | Budget | `blanketrun-monthly`, $60/month without credits; $0.008 actual this month |
 | Lambda concurrency | 10 (account default), acceptable for the current scale with the browser's request safeguards. Increase to 1,000 requested; AWS case 179776781700100 is open, **not approved**. See section 10 |
 | Test data | E2E run `ae39ad15` cleaned up on 2026-12-20: 7 Cognito users and 143 records deleted; its 189 audit entries kept |
@@ -48,7 +48,7 @@ Five Lambda functions (Node.js 22, arm64): `http-api` and `auth-api` (512 MB),
    `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech` and publishes it
    to Amplify through the `blanketrun-gha-deploy-web` role. Without both
    variables it publishes nothing (sample builds never reach production).
-4. Nobody runs `tofu apply` by hand. State is shared with Yashraj; never run
+4. Nobody runs `tofu apply` by hand. State is shared with the rest of the team; never run
    two applies at once (CI serialises them).
 
 ## 3. Roles and permissions
@@ -65,19 +65,19 @@ table on every request, so changes apply at once.
 | Volunteer | Claim stock for a shelter, collect, deliver with the shelter's PIN, cancel their own holds | Other volunteers' runs; any admin or manager action |
 | Operations viewer | Read dashboards | Any write (each is refused) |
 
-Signed-out visitors see the public pages only; `/admin` is never shown to them.
+Signed-out visitors see the interactive demonstration (illustrative data that runs in the browser and never calls the API); `/admin` is never shown to them, and every API route still requires sign-in.
 
 ## 4. The first administrator
 
-The real admin account (`ranasushant807@gmail.com`) exists in Cognito with a
+The real admin account (its address is `ADMIN_EMAIL` below) exists in Cognito with a
 `PLATFORM_ADMIN` profile. Until its first sign-in Cognito holds it in
 `FORCE_CHANGE_PASSWORD`; check with
-`aws cognito-idp admin-get-user --profile BlanketRun --region ap-south-1 --user-pool-id ap-south-1_tCO8qvMoV --username ranasushant807@gmail.com --query UserStatus`.
+`aws cognito-idp admin-get-user --profile BlanketRun --region ap-south-1 --user-pool-id ap-south-1_tCO8qvMoV --username "$ADMIN_EMAIL" --query UserStatus`.
 
 1. Find Cognito's invitation email ("Your temporary password", from
    `no-reply@verificationemail.com`). If it has expired (7 days) or is lost,
    an engineer resends it:
-   `aws cognito-idp admin-create-user --profile BlanketRun --region ap-south-1 --user-pool-id ap-south-1_tCO8qvMoV --username ranasushant807@gmail.com --message-action RESEND`.
+   `aws cognito-idp admin-create-user --profile BlanketRun --region ap-south-1 --user-pool-id ap-south-1_tCO8qvMoV --username "$ADMIN_EMAIL" --message-action RESEND`.
 2. On a trusted device, open `https://blanket-run.antiroot.tech/login`, sign
    in with the temporary password and choose a new one. The pool asks for at
    least 8 characters with a lower-case letter and a number; use a long one
@@ -203,7 +203,7 @@ night in progress (an open decision, section 16).
 ## 8. Monitoring and alerts
 
 Every alarm sends to `blanketrun-ops-alerts`
-(`arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`).
+(find its ARN with `aws sns list-topics --profile BlanketRun --region ap-south-1`).
 
 | Alarm | Means | First step |
 |---|---|---|
@@ -218,7 +218,7 @@ Every alarm sends to `blanketrun-ops-alerts`
 
 Subscribers: 2 confirmed, 1 pending confirmation. To add one: SNS console
 (Mumbai) → topic → Create subscription → Email; the person confirms by email;
-check with `aws sns list-subscriptions-by-topic --profile BlanketRun --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`.
+check with `aws sns list-subscriptions-by-topic --profile BlanketRun --region ap-south-1 --topic-arn "$ALERTS_TOPIC_ARN"`.
 Test delivery with one `aws sns publish` to the topic (it emails every
 subscriber); never use `set-alarm-state` on a production alarm.
 
@@ -448,4 +448,4 @@ reset or remove its data afterwards the same careful way as a test run.
 - Cold-wave runs after midnight still target the night in progress; changing
   that waits for the product owner's decision.
 - The restore drill (section 11) hasn't been run.
-- Yashraj's alert subscription is still pending confirmation.
+- One team member's alert subscription is still pending confirmation.

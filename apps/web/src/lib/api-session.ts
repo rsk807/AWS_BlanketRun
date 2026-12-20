@@ -45,7 +45,17 @@ export function apiBaseUrl(): string | null {
   return v && /^https:\/\/[^/]+$/.test(v) ? v : null;
 }
 
-function setCurrent(next: SignedIn | null) {
+/**
+ * Why there is no session: "network" when the last renewal couldn't reach the
+ * auth service (the user may well still be signed in), "signed-out" otherwise.
+ * The public demonstration is shown only for "signed-out", so a connection
+ * problem never swaps an operator's live screen for illustrative data.
+ */
+let noSessionReason: "signed-out" | "network" = "signed-out";
+export const sessionUnreachable = () => current === null && noSessionReason === "network";
+
+function setCurrent(next: SignedIn | null, reason: "signed-out" | "network" = "signed-out") {
+  noSessionReason = reason;
   current = next;
   for (const l of listeners) l(next?.user ?? null);
 }
@@ -92,7 +102,8 @@ export function refreshSession(): Promise<SignedIn | null> {
   inflight ??= authPost("/auth/refresh")
     .then((reply) => {
       if (reply.kind === "signed-in") return reply;
-      setCurrent(null);
+      const unreachable = reply.kind === "error" && (reply.code === "NETWORK" || reply.code === "UNAVAILABLE");
+      setCurrent(null, unreachable ? "network" : "signed-out");
       return null;
     })
     .finally(() => {
@@ -195,5 +206,6 @@ export function resetSessionForTests() {
   waiting.length = 0;
   current = null;
   inflight = null;
+  noSessionReason = "signed-out";
   listeners.clear();
 }

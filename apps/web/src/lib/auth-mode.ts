@@ -14,9 +14,10 @@ import { cognitoAuthAdapter } from "./cognito-auth-adapter";
 export const AUTH_ENABLED: boolean = import.meta.env.VITE_AUTH_MODE === "cognito" && apiBaseUrl() !== null;
 
 /**
- * A build with sign-in on is a production build: it never shows the sample
- * dataset, not even to a signed-out visitor or after an error. Signed out,
- * the village is empty and asks for sign-in.
+ * Whether the app starts on the demonstration dataset. A build with sign-in
+ * on starts empty, checks for a session, and shows the labelled public
+ * demonstration only once the visitor is confirmed signed out. Live data
+ * never falls back to it after an error (services/live-sync.ts).
  */
 export const SAMPLE_DATA_ALLOWED: boolean = !AUTH_ENABLED;
 

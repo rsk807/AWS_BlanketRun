@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 
-import { apiFetch, ApiError, currentAccessToken } from "@/lib/api-session";
+import { apiFetch, ApiError, currentAccessToken, currentUser, sessionUnreachable } from "@/lib/api-session";
 import { AUTH_ENABLED } from "@/lib/auth-mode";
-import { restoreSessionOnce, useAuthUser } from "@/lib/auth-session";
+import { restoreSessionOnce, useAuthUser, whenSessionSettled } from "@/lib/auth-session";
 import { readLiveWorld } from "@/lib/live-api";
 import { buildSnapshot, type PlotMemory } from "@/lib/live-entities";
 import { connectRealtime, type RealtimeConfig, type RealtimeState } from "@/services/realtime";
@@ -91,8 +91,11 @@ function setRealtime(state: RealtimeState | "unavailable") {
 /**
  * Restores the session and, for a signed-in, active user, keeps every module
  * in step with the API: a read on start, on each push event, after each
- * confirmed write, and every minute while the tab is visible. Signed out (or
- * with sign-in off) the app stays on the labelled sample dataset.
+ * confirmed write, and every minute while the tab is visible. Confirmed
+ * signed out (or with sign-in off) it shows the labelled public
+ * demonstration. If the session check couldn't reach the auth service, it
+ * stays on the live screen with an error instead: a connection problem never
+ * swaps live operations for illustrative data.
  */
 export function useLiveEntitySync() {
   const user = useAuthUser();
@@ -106,8 +109,20 @@ export function useLiveEntitySync() {
   useEffect(() => {
     const store = useVillageStore.getState();
     if (!active || !user) {
-      store.leaveLiveMode();
-      return;
+      let gone = false;
+      void whenSessionSettled().then(() => {
+        if (gone || (AUTH_ENABLED && currentUser()?.status === "ACTIVE")) return;
+        if (sessionUnreachable()) {
+          useVillageStore
+            .getState()
+            .setLiveSyncError("Can't reach Blanket Run to check your sign-in. Check your connection and reload.");
+          return;
+        }
+        useVillageStore.getState().leaveLiveMode();
+      });
+      return () => {
+        gone = true;
+      };
     }
     store.enterLiveMode();
     let cancelled = false;

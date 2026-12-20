@@ -1,81 +1,337 @@
-# Blanket Run
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="apps/web/public/branding/blanket-run-primary.webp">
+    <img src="apps/web/public/icon.png" alt="Blanket Run logo" width="160">
+  </picture>
+</p>
 
-Winter relief logistics: get donated blankets and jackets from collection
-centres to night shelters before the cold arrives. Shelter managers see how
-much tonight's weather means they need, volunteers claim and deliver stock,
-and every count stays correct when many people act at once.
+<h1 align="center">Blanket Run</h1>
 
-- **Live:** https://blanket-run.antiroot.tech (API: `https://api.blanket-run.antiroot.tech`)
-- **Region:** AWS ap-south-1 (Mumbai), serverless, on-demand billing
+<p align="center"><strong>Warmth where it's needed, before nightfall.</strong></p>
 
-## What it does
+<p align="center">
+  <a href="https://blanket-run.antiroot.tech">Live site</a> ·
+  <a href="https://github.com/rsk807/AWS_BlanketRun">Repository</a> ·
+  <a href="ADD_YOUTUBE_DEMO_URL">Demo video</a> ·
+  <a href="docs/README.md">Documentation</a>
+</p>
 
-| Area | Implemented |
+Blanket Run coordinates winter relief. It moves donated blankets and jackets
+from collection centres to night shelters, using the overnight forecast to
+work out what each shelter needs, so that stock arrives before the cold does.
+
+**Mission:** no shelter should run short on the coldest night because nobody
+could see where the blankets were.
+
+**Category:** humanitarian logistics and disaster relief, serverless on AWS.
+
+## Contents
+
+1. [The problem](#the-problem)
+2. [Our vision](#our-vision)
+3. [What Blanket Run does](#what-blanket-run-does)
+4. [How it works](#how-it-works)
+5. [Architecture](#architecture)
+6. [Tech stack](#tech-stack)
+7. [AWS services](#aws-services)
+8. [Security and reliability](#security-and-reliability)
+9. [Impact](#impact)
+10. [Cost and scalability](#cost-and-scalability)
+11. [Getting started](#getting-started)
+12. [Project structure](#project-structure)
+13. [Screenshots and demo](#screenshots-and-demo)
+14. [Limitations](#limitations)
+15. [Contributors](#contributors)
+16. [License](#license)
+
+## The problem
+
+When a cold wave arrives, night shelters fill up faster than donations reach
+them. Blankets sit at one collection centre while a shelter across the city
+runs out. Coordination usually happens over phone calls and spreadsheets:
+
+- Nobody can see, in one place, which centre holds how much stock.
+- Need is estimated by hand, often after the temperature has already dropped.
+- Two volunteers can set off for the same last box while another shelter waits.
+- A delivery leaves no record of whether it actually reached the shelter.
+
+## Our vision
+
+A single shared picture of winter relief: what is in stock, what each shelter
+needs tonight, and who is bringing it. Shelter managers should spend the
+evening caring for people, not chasing supplies. Volunteers should always know
+which run matters most. Every count should stay correct when many people act
+at once.
+
+## What Blanket Run does
+
+| Capability | What happens |
 |---|---|
-| Weather-driven demand | An hourly job reads the overnight forecast (Open-Meteo) for every shelter and suggests tonight's blankets and jackets from occupancy and temperature. The shelter manager accepts, edits or rejects it |
-| Donations and stock | Centre managers record donations, then an intake quality check; only accepted units become available stock |
-| Reservations and delivery | A volunteer claims stock for a shelter (a 15-minute hold), collects it at the centre and delivers it with the shelter's handover PIN. Unclaimed holds release themselves |
-| Concurrency safety | Stock moves are DynamoDB transactions with conditions, so two volunteers can't take the same last blanket; writes are idempotent and versioned (stale screens get "changed by someone else", never a silent overwrite) |
-| Operations | Admins invite people, approve volunteer sign-ups, assign managers to shelters or centres, take vans out of service, and read a 400-day audit log |
-| Live view | Dashboards, a geographic map and a 3D village update within seconds through push events (AppSync Events) |
-| Roles | Platform admin, collection centre manager, shelter manager, volunteer, operations viewer. The API enforces every permission |
+| **Donation intake** | Centre managers record donations. A quality check accepts or rejects each batch, and only accepted units become available stock |
+| **Stock** | Per-centre stock of blankets and jackets, split into available, held, collected and delivered |
+| **Reservations and concurrency** | A volunteer claims stock for a shelter as a 15-minute hold. Stock moves are conditional DynamoDB transactions, so two people can never take the same last blanket. Unclaimed holds release themselves |
+| **Volunteer pickup and delivery** | The volunteer collects at the centre and completes the delivery with the shelter's handover PIN, which confirms the stock arrived |
+| **Shelter demand** | Shelter managers record occupancy and stock. A suggested need for tonight is calculated from the forecast, and the manager accepts, edits or rejects it |
+| **Weather-driven demand** | An hourly job reads the overnight forecast (Open-Meteo) for every shelter. A forecast cold night triggers a cold-wave alert to the operations team |
+| **Role dashboards** | Platform admin, collection centre manager, shelter manager, volunteer and operations viewer each see the work that belongs to them. The API enforces every permission |
+| **Live updates** | Dashboards, the map and the 3D village update within seconds through push events (AppSync Events) |
+| **3D village and map** | A 3D winter village and a geographic map show centres, shelters, vans and routes. Vans have no GPS, so the map shows planned routes, not live positions |
+| **Administration** | Invitations, access-request approval, role and place assignment, vans in and out of service, and a 400-day audit log |
+| **Public demonstration** | Signed-out visitors can try the whole interface on an illustrative dataset that runs in their browser. It is labelled on every page and never touches live data |
 
-Not implemented (and never shown as if it were): live vehicle GPS, SMS or
-push notifications, and a native mobile app. See
-[docs/launch.md](docs/launch.md#16-known-limitations-not-done).
+## How it works
+
+1. A centre manager records a donation, and the intake check makes the
+   accepted units available.
+2. Every hour, a scheduled job reads the overnight forecast for each shelter
+   and calculates tonight's suggested blankets and jackets from occupancy and
+   temperature.
+3. The shelter manager reviews the suggestion and approves the need.
+4. A volunteer claims stock from a centre for that shelter. The stock is held
+   for 15 minutes in one transaction.
+5. The volunteer collects the stock and delivers it, and the shelter's
+   handover PIN confirms the delivery.
+6. Every change is pushed to open dashboards, and admin actions are written
+   to the audit log.
+
+```mermaid
+flowchart LR
+  subgraph Public["Signed out: public demonstration"]
+    D1["Illustrative dataset<br/>in the browser"] --> D2["Simulated claims,<br/>deliveries and weather"]
+  end
+  subgraph Live["Signed in: live operations"]
+    A[Donation recorded] --> B[Intake check]
+    B --> C[Available stock]
+    W[Hourly forecast] --> N[Suggested need]
+    N --> M[Manager approves need]
+    C --> R["Volunteer claims<br/>15-minute hold"]
+    M --> R
+    R --> P[Collected at centre]
+    P --> V["Delivered with<br/>shelter PIN"]
+  end
+  Public -. "Sign in" .-> Live
+```
+
+The demonstration and live operations never share data. The demonstration
+makes no API calls, and signing in clears it before any live data loads.
 
 ## Architecture
 
+```mermaid
+flowchart TB
+  user([Browser])
+  subgraph Edge["Hosting and sign-in"]
+    amp["AWS Amplify Hosting<br/>prerendered React app + 3D village"]
+    cog["Amazon Cognito<br/>user pool, TOTP for admins"]
+  end
+  subgraph API["API"]
+    apigw["API Gateway HTTP API<br/>custom domain, ACM certificate,<br/>JWT authorizer, throttling"]
+    http["Lambda: http-api"]
+    auth["Lambda: auth-api"]
+  end
+  subgraph Data["Data"]
+    ddb[("DynamoDB<br/>single table, PITR,<br/>deletion protection")]
+  end
+  subgraph Async["Scheduled and event-driven"]
+    sched[EventBridge Scheduler]
+    cold["Lambda: cold-wave-scheduled<br/>hourly"]
+    sweep["Lambda: release-expired-holds<br/>every minute"]
+    pub["Lambda: events-publisher"]
+    dlq[["SQS dead-letter queue"]]
+  end
+  subgraph Realtime["Live updates"]
+    appsync[AWS AppSync Events]
+  end
+  subgraph Ops["Operations"]
+    cw[CloudWatch logs and alarms]
+    sns["SNS alerts topic<br/>email"]
+  end
+  meteo[("Open-Meteo<br/>forecast API")]
+
+  user --> amp
+  user -->|"/auth"| apigw
+  user -->|"/v1 + access token"| apigw
+  apigw --> auth
+  apigw --> http
+  auth --> cog
+  auth --> ddb
+  http --> ddb
+  http --> cog
+  sched --> cold
+  sched --> sweep
+  cold --> meteo
+  cold --> ddb
+  cold --> sns
+  sweep --> ddb
+  ddb -->|stream| pub
+  pub --> appsync
+  pub -.->|failed batches| dlq
+  appsync -->|push events| user
+  http --> cw
+  cw --> sns
 ```
-Browser ─▶ Amplify (static, prerendered React + 3D village)
-        ─▶ API Gateway HTTP API ─▶ Lambda (http-api, auth-api) ─▶ DynamoDB (single table)
-                                                   └─▶ Cognito (sign-in, TOTP for admins)
-        ◀─ AppSync Events ◀─ Lambda (events-publisher) ◀─ DynamoDB stream
-EventBridge Scheduler ─▶ Lambda (cold-wave hourly, hold sweeper every minute)
-CloudWatch alarms ─▶ SNS email
-```
 
-Security in brief: refresh token in an httpOnly cookie and the access token
-(15 minutes) in memory only; CSRF header and origin checks on sign-in routes;
-server-side role and place checks on every write; per-network limits on
-sign-in, password reset and sign-up; no emails or PINs in logs or audit
-entries. Details: [docs/security/auth-design.md](docs/security/auth-design.md).
+Details: [docs/02-system-architecture.md](docs/02-system-architecture.md).
 
-**Capacity today.** This AWS account's Lambda concurrency limit is **10**
-(the new-account default). The browser limits how many requests each tab
-sends at once and retries throttled reads, which is enough for a demo and
-small teams. An increase to 1,000 has been requested from AWS and is
-**pending approval**; until then, heavy simultaneous use may see brief
-throttling.
+## Tech stack
 
-## Repository
-
-Bun workspaces and Turborepo.
-
-| Path | What |
+| Layer | Technology |
 |---|---|
-| `apps/web` | Web app (Vite, TanStack Start, React Three Fiber) |
-| `apps/api` | Lambda handlers, data access, scheduled jobs |
-| `packages/domain` | Shared rules: demand calculation, reservations, supply gap |
-| `infra/` | OpenTofu for every AWS resource |
-| `docs/` | Runbook, backend, web and security documentation |
+| Web app | React 19, TypeScript, Vite, TanStack Start and Router (prerendered static pages), Tailwind CSS 4, zustand |
+| 3D and map | three.js, React Three Fiber and drei; Leaflet with OpenStreetMap tiles |
+| API | TypeScript on AWS Lambda (Node.js 22, arm64), AWS SDK for JavaScript v3 |
+| Shared rules | `packages/domain`: demand calculation, reservations and supply gap, shared by the browser and the API |
+| Infrastructure | OpenTofu, applied by GitHub Actions through OIDC (no long-lived keys in CI) |
+| Tooling | Bun workspaces, Turborepo, oxlint (type-aware), oxfmt, lefthook git hooks, `bun test` |
+
+## AWS services
+
+Everything runs in ap-south-1 (Mumbai).
+
+| Service | Role in Blanket Run |
+|---|---|
+| **AWS Amplify Hosting** | Serves the prerendered web app over its CDN on the custom domain, with a managed certificate |
+| **Amazon Cognito** | User pool for sign-in. Admins create accounts (no open self-registration), and admins must use TOTP |
+| **Amazon API Gateway (HTTP API)** | `/auth` and `/v1` routes, a JWT authorizer on `/v1`, stage throttling and access logs |
+| **AWS Lambda** | Five functions: `http-api`, `auth-api`, `cold-wave-scheduled`, `release-expired-holds` and `events-publisher` |
+| **Amazon DynamoDB** | One on-demand table for every record, with conditional transactions, a stream, TTL, point-in-time recovery and deletion protection |
+| **Amazon EventBridge Scheduler** | Runs the hourly demand job and the one-minute hold sweeper |
+| **AWS AppSync Events** | Pushes change events to open dashboards |
+| **Amazon SQS** | Dead-letter queue for live-update batches that fail |
+| **Amazon SNS** | Email alerts for alarms and cold-wave warnings |
+| **Amazon CloudWatch** | Function and API logs with 14-day retention, and 10 alarms on errors, missed schedules and publishing lag |
+| **AWS Certificate Manager** | TLS certificate for the API's custom domain |
+| **AWS IAM** | One least-privilege role per function, and GitHub OIDC roles for CI |
+| **Amazon S3** | Encrypted, versioned, private bucket for the OpenTofu state |
+
+More: [docs/04-aws-infrastructure.md](docs/04-aws-infrastructure.md).
+
+## Security and reliability
+
+- **Sessions:** server-side. The browser holds only an opaque session id in
+  an httpOnly cookie, and the Cognito refresh token stays in DynamoDB. The
+  access token (15 minutes) is kept in memory, never in localStorage or
+  sessionStorage.
+- **Authorization on the server:** every `/v1` route passes a JWT authorizer,
+  and every write checks the caller's role and assigned places. Hiding a
+  button is never the only guard.
+- **Browser protections:** sign-in routes need a CSRF header and an allowed
+  origin, and CORS allows only the site.
+- **Abuse limits:** per-network limits on sign-in, password reset and access
+  requests, on top of API throttling.
+- **Correct counts under contention:** conditional transactions for stock,
+  versioned updates (a stale screen gets "changed by someone else", never a
+  silent overwrite) and idempotency keys for donations and claims.
+- **Privacy:** logs and audit entries carry ids and counts, not emails or
+  PINs, and the API access log stores no IP addresses.
+- **Recoverability:** point-in-time recovery (35 days), deletion protection,
+  a lease lock and per-hour run records for scheduled jobs, and a dead-letter
+  queue for live updates.
+- **An isolated demonstration:** it runs only in the browser, and only after
+  the visitor is confirmed signed out. A network error never replaces live
+  data with demonstration data.
+
+More: [docs/06-security-and-operations.md](docs/06-security-and-operations.md).
+
+## Impact
+
+Blanket Run has not yet been used in a real relief operation, so this section
+reports engineering outcomes, not beneficiaries.
+
+- The full workflow runs in production: intake, demand, claim, collection,
+  PIN-confirmed delivery and audit.
+- 328 automated tests (API 169, web 116, domain 43) cover the rules that
+  matter on a cold night, including racing claims for the last unit, stale
+  edits, expired holds and permission boundaries.
+- A browser acceptance run against production covered every role's workflow.
+  See [docs/launch.md](docs/launch.md#9-browser-acceptance-test-2026-12-20-production).
+
+The numbers in the public demonstration (shelters, people, blankets) are
+**illustrative** and describe no real place or person. More:
+[docs/05-impact-and-outcomes.md](docs/05-impact-and-outcomes.md).
+
+## Cost and scalability
+
+Everything is serverless and billed on demand, so cost follows use. Actual
+usage so far has cost a few cents a month. The figures below are estimates
+from list prices and stated assumptions, not bills:
+
+| Scale | Estimated monthly cost |
+|---|---|
+| Demonstration (a few open tabs) | about $1 |
+| About 100 active users | about $18 |
+
+**Today's limits.** The AWS account's Lambda concurrency limit is **10**
+(the new-account default), shared by all five functions. The browser limits
+its own request rate and retries throttled reads, which is enough for a
+demonstration and small teams. An increase has been requested from AWS and
+is **pending, not granted**. Serving several hundred active users would need
+that increase, plus the planned change to apply push updates directly instead
+of re-reading. Details:
+[docs/07-deployment-and-cost.md](docs/07-deployment-and-cost.md).
+
+## Getting started
+
+Requirements: [Bun](https://bun.sh) 1.4 or later.
 
 ```bash
-bun install          # dependencies and git hooks
-bun run dev          # web app locally (sample scenario, no AWS needed)
-bun run test         # unit and integration tests
+bun install      # dependencies and git hooks
+bun run dev      # web app on http://localhost:3000, demonstration data, no AWS needed
+bun run test     # all tests
 bun run typecheck && bun run lint && bun run fmt:check
 ```
 
-Changes go through pull requests; CI checks them, applies `infra/` and deploys
-the site on merge to `main`. Rules for contributors are in
-[AGENTS.md](AGENTS.md) and [REVIEW.md](REVIEW.md).
+To build the web app against a deployed API, set these at build time. Never
+commit real values:
 
-## Documentation
+```bash
+VITE_AUTH_MODE=cognito
+VITE_API_BASE_URL=https://api.example.org   # your API's custom domain
+```
 
-- [docs/launch.md](docs/launch.md): status, deployment, roles, workflows,
-  monitoring, quotas, cost, demo walkthrough and known limitations
-- [docs/backend.md](docs/backend.md): API, data model and guarantees
-- [docs/web.md](docs/web.md): pages, live data and the 3D village
-- [docs/security/auth-design.md](docs/security/auth-design.md): sign-in design
-- [docs/infra-backend.md](docs/infra-backend.md): infrastructure
+Deploying the backend needs an AWS account and OpenTofu. See
+[docs/07-deployment-and-cost.md](docs/07-deployment-and-cost.md).
+
+## Project structure
+
+```text
+apps/
+  web/              React app, 3D village, map and dashboards
+  api/              Lambda handlers, data access, scheduled jobs, tests
+packages/
+  domain/           Shared rules: demand, reservations, supply gap
+  typescript-config/
+infra/              OpenTofu for every AWS resource
+docs/               Project documentation (start at docs/README.md)
+.github/workflows/  CI, infrastructure apply, web deploy
+```
+
+## Screenshots and demo
+
+- Demo video: `ADD_YOUTUBE_DEMO_URL`
+- Screenshots (to be added in `docs/images/`): dashboard, 3D village, map,
+  volunteer dispatch and admin.
+
+To explore without an account, open the [live site](https://blanket-run.antiroot.tech)
+signed out. Every page runs on the labelled demonstration dataset.
+
+## Limitations
+
+- **No live vehicle tracking.** Vans have no GPS; the map shows planned
+  routes only.
+- **Notifications are email only**, for the operations team. There are no
+  SMS or push notifications for volunteers.
+- **Capacity is bounded** by the account's Lambda concurrency limit of 10
+  until AWS approves the requested increase.
+
+## Contributors
+
+- **Sushant Kumar** ([@rsk807](https://github.com/rsk807)): web app, 3D
+  village, API, domain rules and documentation
+- **Yashraj Narke** ([@yashraj-n](https://github.com/yashraj-n)): initial
+  OpenTofu infrastructure, CI and deploy workflows, and early UI components
+
+## License
+
+This repository has no license file yet. Until one is added, all rights are
+reserved by the authors, and reuse needs their permission.

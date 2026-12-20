@@ -737,8 +737,8 @@ function DashboardPage() {
       </div>
       {!liveFooter && (
         <p className="mt-6 text-[13px] text-ink-3">
-          Sample data and a scripted sample forecast, calculated by the same demand engine the planned backend will use.
-          Nothing here is live.
+          Interactive demonstration: illustrative data and a scripted forecast, run through the same demand engine as
+          live operations. Nothing here is a real shelter, person or delivery.
         </p>
       )}
     </div>
