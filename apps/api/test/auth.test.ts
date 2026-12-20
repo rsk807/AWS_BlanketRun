@@ -144,6 +144,9 @@ describe("admin MFA", () => {
     expect(wrong.status).toBe(400);
     const ok = await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "123456" });
     expect(ok.status).toBe(200);
+    // Expiry comes from the token itself (15 minutes from issue, 5 already
+    // spent enrolling), not an assumed hour.
+    expect((ok.body as { expiresAt: number }).expiresAt).toBeLessThanOrEqual(NOW + 900_000);
     expect(cookieValue(ok.cookies)).toBeTruthy();
     expect(sessionRows()).toHaveLength(1);
     expect(idp.calls).toContain("prefer");
@@ -318,5 +321,68 @@ describe("access requests can't be used to flood the admins", () => {
     advance(3600_000);
     expect((await from(7, "203.0.113.9")).status).toBe(202);
     expect((await deps.requests.listPending()).requests).toHaveLength(7);
+  });
+});
+
+describe("per-address limits on sign-in", () => {
+  const login = (call: Awaited<ReturnType<typeof setup>>["call"], ip: string) =>
+    call("/auth/login", { email: "volunteer@example.org", password: "wrong-guess" }, { sourceIp: ip });
+
+  test("one address is stopped after 90 attempts in 15 minutes, before Cognito is asked", async () => {
+    const { call, idp, advance } = await setup();
+    for (let i = 0; i < 90; i++) expect((await login(call, "203.0.113.20")).status).toBe(401);
+    const asked = idp.calls.length;
+    const refused = await login(call, "203.0.113.20");
+    expect(refused.status).toBe(429);
+    expect(refused.body).toMatchObject({ code: "TOO_MANY_ATTEMPTS" });
+    expect(idp.calls.length).toBe(asked);
+    // Another address, and the right password from it, still work.
+    expect(
+      (
+        await call(
+          "/auth/login",
+          { email: "volunteer@example.org", password: "winter-2026" },
+          { sourceIp: "198.51.100.20" },
+        )
+      ).status,
+    ).toBe(200);
+    advance(15 * 60_000);
+    expect((await login(call, "203.0.113.20")).status).toBe(401);
+  });
+
+  test("TOTP and new-password steps count towards the same limit", async () => {
+    const { call } = await setup();
+    for (let i = 0; i < 90; i++) await login(call, "203.0.113.21");
+    const res = await call(
+      "/auth/challenge",
+      { challenge: "SOFTWARE_TOKEN_MFA", session: "anything", code: "123456" },
+      { sourceIp: "203.0.113.21" },
+    );
+    expect(res.status).toBe(429);
+  });
+
+  test("password resets are limited to 10 an hour per address", async () => {
+    const { call, idp } = await setup();
+    const forgot = () => call("/auth/forgot", { email: "volunteer@example.org" }, { sourceIp: "203.0.113.22" });
+    for (let i = 0; i < 10; i++) expect((await forgot()).status).toBe(200);
+    expect((await forgot()).status).toBe(429);
+    expect(idp.calls.filter((c) => c.startsWith("forgot:"))).toHaveLength(10);
+    const confirm = await call(
+      "/auth/confirm-forgot",
+      { email: "volunteer@example.org", code: "123456", newPassword: "x" },
+      { sourceIp: "203.0.113.22" },
+    );
+    expect(confirm.status).toBe(429);
+  });
+
+  test("if the counter can't be written, sign-in still works", async () => {
+    const { call, fake } = await setup();
+    fake.failNext("Update");
+    const res = await call(
+      "/auth/login",
+      { email: "volunteer@example.org", password: "winter-2026" },
+      { sourceIp: "203.0.113.23" },
+    );
+    expect(res.status).toBe(200);
   });
 });

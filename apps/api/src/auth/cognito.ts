@@ -1,6 +1,7 @@
 import {
   AdminAddUserToGroupCommand,
   AdminCreateUserCommand,
+  AdminDeleteUserCommand,
   AdminRemoveUserFromGroupCommand,
   AdminUserGlobalSignOutCommand,
   AssociateSoftwareTokenCommand,
@@ -62,6 +63,8 @@ export interface IdentityProvider {
   addToGroup(username: string, group: string): Promise<void>;
   removeFromGroup(username: string, group: string): Promise<void>;
   globalSignOut(username: string): Promise<void>;
+  /** Undoes an invitation whose database records couldn't be written. */
+  deleteInvited(username: string): Promise<void>;
 }
 
 /** Claims from an ID token that came straight from Cognito over TLS (not from a client). */
@@ -73,6 +76,20 @@ export function idTokenClaims(idToken: string): { sub: string; email: string; us
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   const sub = text(payload.sub);
   return { sub, email: text(payload.email), username: text(payload["cognito:username"]) || sub };
+}
+
+/**
+ * Seconds until a Cognito JWT expires, read from its exp claim, so the
+ * browser renews on time whatever the pool's token lifetime is.
+ */
+export function secondsLeft(jwt: string, nowMs: number): number {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")) as { exp?: unknown };
+    if (typeof payload.exp === "number") return Math.max(0, Math.floor(payload.exp - nowMs / 1000));
+  } catch {
+    // Not a readable JWT: fall through to the shortest lifetime we configure.
+  }
+  return 900;
 }
 
 function mapError(err: unknown): never {
@@ -277,6 +294,9 @@ export function cognitoProvider(cfg: { userPoolId: string; clientId: string; cli
       await call(() =>
         client.send(new AdminUserGlobalSignOutCommand({ UserPoolId: cfg.userPoolId, Username: username })),
       );
+    },
+    async deleteInvited(username) {
+      await call(() => client.send(new AdminDeleteUserCommand({ UserPoolId: cfg.userPoolId, Username: username })));
     },
   };
 }

@@ -98,8 +98,10 @@ resource "aws_cognito_user_pool_client" "web" {
     "http://localhost:3000/",
   ]
 
-  access_token_validity  = 60
-  id_token_validity      = 60
+  # Short-lived bearer tokens: a suspended user can't open new live-update
+  # subscriptions for longer than this. The browser renews a minute early.
+  access_token_validity  = 15
+  id_token_validity      = 15
   refresh_token_validity = 30
   token_validity_units {
     access_token  = "minutes"
@@ -132,8 +134,10 @@ resource "aws_cognito_user_pool_client" "bff" {
   # Time allowed to finish a sign-in step such as choosing a password or MFA.
   auth_session_validity = 10
 
-  access_token_validity  = 60
-  id_token_validity      = 60
+  # Short-lived bearer tokens: a suspended user can't open new live-update
+  # subscriptions for longer than this. The browser renews a minute early.
+  access_token_validity  = 15
+  id_token_validity      = 15
   refresh_token_validity = 30
   token_validity_units {
     access_token  = "minutes"
