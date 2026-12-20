@@ -1244,8 +1244,11 @@ async function decide() {
   const blanket = before?.record?.items.BLANKET;
   const expected = blanket ? Math.max(0, blanket.required - blanket.existing) : -1;
   check(
-    "current suggestion is revision 1, blankets pending review, suggested = required - on hand",
-    before?.record?.revision === 1 &&
+    // The hourly job may already have revised it as stock arrived; any revision
+    // works, as long as only the system has touched it and it awaits review.
+    "current suggestion awaits review (system revisions only), suggested = required - on hand",
+    (before?.record?.revision ?? 0) >= 1 &&
+      before?.record?.history.every((h) => h.actor === "system") === true &&
       blanket?.status === "PENDING_REVIEW" &&
       blanket.suggested === expected &&
       blanket.suggested > 0,
@@ -1277,7 +1280,7 @@ async function decide() {
     expectedRevision: before.record.revision,
   });
   check(
-    `accepting ${suggested} blankets on revision 1 succeeds`,
+    `accepting ${suggested} blankets on revision ${before.record.revision} succeeds`,
     accept.status === 200,
     accept.status === 200 ? undefined : accept,
   );
@@ -1285,8 +1288,8 @@ async function decide() {
   const afterAccept = await readNeed(shelter, period);
   const b = afterAccept?.record?.items.BLANKET;
   check(
-    "DynamoDB: revision is now 2",
-    afterAccept?.record?.revision === 2 && afterAccept.revision === 2,
+    `DynamoDB: revision is now ${before.record.revision + 1}`,
+    afterAccept?.record?.revision === before.record.revision + 1 && afterAccept.revision === before.record.revision + 1,
     afterAccept?.revision,
   );
   check(
@@ -1312,7 +1315,7 @@ async function decide() {
     kind: "accept",
     expectedRevision: before.record.revision,
   });
-  check("a decision on stale revision 1 is refused with HTTP 409", stale.status === 409, stale);
+  check(`a decision on stale revision ${before.record.revision} is refused with HTTP 409`, stale.status === 409, stale);
   const afterStale = await readNeed(shelter, period);
   check(
     "DynamoDB: the stale decision changed nothing",
