@@ -14,7 +14,7 @@ const snap = (occupancy = 30) =>
         latitude: null,
         longitude: null,
         active: true,
-        stock: [{ item: "BLANKET", available: 10, held: 0, collected: 0, delivered: 0, version: 1 }],
+        stock: [{ item: "THERMAL_BLANKET", available: 10, held: 0, collected: 0, delivered: 0, version: 1 }],
       },
     ],
     [
