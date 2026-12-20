@@ -29,13 +29,15 @@ export class FakeIdp implements IdentityProvider {
     const originJti = origin ?? `origin-${this.n}`;
     this.origins.set(`rt-${sub}-${this.n}`, originJti);
     // Shaped like a JWT (the part before the first dot keeps the old "at-sub-n" form).
-    const payload = Buffer.from(JSON.stringify({ sub, origin_jti: originJti })).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({ sub, origin_jti: originJti, exp: Math.floor(NOW / 1000) + 900 }),
+    ).toString("base64url");
     return {
       kind: "tokens",
       accessToken: `at-${sub}-${this.n}.${payload}.sig`,
       idToken: idToken(sub),
       refreshToken: `rt-${sub}-${this.n}`,
-      expiresIn: 3600,
+      expiresIn: 900,
     };
   }
   async passwordAuth(email: string, password: string): Promise<CognitoResult> {

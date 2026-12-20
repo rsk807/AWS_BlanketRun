@@ -75,6 +75,20 @@ export function idTokenClaims(idToken: string): { sub: string; email: string; us
   return { sub, email: text(payload.email), username: text(payload["cognito:username"]) || sub };
 }
 
+/**
+ * Seconds until a Cognito JWT expires, read from its exp claim, so the
+ * browser renews on time whatever the pool's token lifetime is.
+ */
+export function secondsLeft(jwt: string, nowMs: number): number {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split(".")[1] ?? "", "base64url").toString("utf8")) as { exp?: unknown };
+    if (typeof payload.exp === "number") return Math.max(0, Math.floor(payload.exp - nowMs / 1000));
+  } catch {
+    // Not a readable JWT: fall through to the shortest lifetime we configure.
+  }
+  return 900;
+}
+
 function mapError(err: unknown): never {
   switch ((err as Error)?.name) {
     case "NotAuthorizedException":

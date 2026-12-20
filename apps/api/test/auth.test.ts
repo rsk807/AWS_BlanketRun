@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { secondsLeft } from "../src/auth/cognito";
 import { isRevoked, originJtiOf } from "../src/auth/revocation";
 import { COOKIE, parseCookies, routeAuth, type AuthDeps, type AuthRequest } from "../src/auth/routes";
 import { dynamoSessionStore, hashId, unseal } from "../src/auth/sessions";
@@ -144,6 +145,9 @@ describe("admin MFA", () => {
     expect(wrong.status).toBe(400);
     const ok = await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "123456" });
     expect(ok.status).toBe(200);
+    // Expiry comes from the token itself (15 minutes from issue, 5 already
+    // spent enrolling), not an assumed hour.
+    expect((ok.body as { expiresAt: number }).expiresAt).toBeLessThanOrEqual(NOW + 900_000);
     expect(cookieValue(ok.cookies)).toBeTruthy();
     expect(sessionRows()).toHaveLength(1);
     expect(idp.calls).toContain("prefer");
@@ -318,5 +322,14 @@ describe("access requests can't be used to flood the admins", () => {
     advance(3600_000);
     expect((await from(7, "203.0.113.9")).status).toBe(202);
     expect((await deps.requests.listPending()).requests).toHaveLength(7);
+  });
+});
+
+describe("token lifetime", () => {
+  test("seconds left are read from the token's exp claim", () => {
+    const jwt = (exp: unknown) => `h.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.s`;
+    expect(secondsLeft(jwt(Math.floor(NOW / 1000) + 600), NOW)).toBe(600);
+    expect(secondsLeft(jwt(Math.floor(NOW / 1000) - 5), NOW)).toBe(0);
+    expect(secondsLeft("not-a-jwt", NOW)).toBe(900);
   });
 });
