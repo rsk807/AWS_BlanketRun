@@ -86,6 +86,7 @@ export function useLiveEntitySync() {
     let timer: number | undefined;
     let running: Promise<void> | null = null;
     let again = false;
+    let disconnect: (() => void) | null = null;
 
     const read = async () => {
       window.clearTimeout(timer);
@@ -96,6 +97,13 @@ export function useLiveEntitySync() {
         useVillageStore.getState().applyLiveSnapshot(snapshot);
       } catch (err) {
         if (cancelled) return;
+        // The API refused this account (suspended, signed out elsewhere, access
+        // changed): stop listening for live updates too, not just reading.
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          disconnect?.();
+          disconnect = null;
+          setRealtime("unavailable");
+        }
         const message =
           err instanceof ApiError && err.status === 403
             ? "Your account can't read centres and shelters."
@@ -125,7 +133,6 @@ export function useLiveEntitySync() {
     refreshNow = trigger;
 
     let debounce: number | undefined;
-    let disconnect: (() => void) | null = null;
     void apiFetch<RealtimeConfig>("/v1/config/realtime")
       .then((config) => {
         if (cancelled) return;

@@ -186,15 +186,23 @@ export async function getIntake(doc: Doc, table: string, centreId: string, intak
   return (res.Item as IntakeBatch | undefined) ?? null;
 }
 
-export async function listIntake(doc: Doc, table: string, centreId: string) {
+export async function listIntake(
+  doc: Doc,
+  table: string,
+  centreId: string,
+  limit = 50,
+  startKey?: Record<string, unknown>,
+) {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
       KeyConditionExpression: "pk = :pk AND begins_with(sk, :i)",
       ExpressionAttributeValues: { ":pk": `CENTRE#${centreId}`, ":i": "INTAKE#" },
+      Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
-  return (res.Items ?? []) as IntakeBatch[];
+  return { intake: (res.Items ?? []) as IntakeBatch[], next: res.LastEvaluatedKey };
 }
 
 export type ProcessIntakeResult =

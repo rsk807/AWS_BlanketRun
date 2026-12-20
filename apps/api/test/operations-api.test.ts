@@ -5,6 +5,8 @@ import { route } from "../src/http/router";
 import { claim } from "../src/reservations/dynamo-reservations";
 import { caller, NOW, user, world } from "./helpers";
 
+const byText = (x: unknown, y: unknown) => String(x).localeCompare(String(y));
+
 type Body = Record<string, unknown>;
 
 async function as(w: Awaited<ReturnType<typeof world>>, who: keyof Awaited<ReturnType<typeof world>>["people"]) {
@@ -324,5 +326,142 @@ describe("demand decisions", () => {
 
     const stale = await decide("POST", path, { item: "BLANKET", kind: "reject", expectedRevision: record.revision });
     expect(stale.status).toBe(409);
+  });
+});
+
+describe("list endpoints are paged, bounded and keep their scope", () => {
+  async function withHolds() {
+    const w = await world();
+    for (const centre of ["harbor", "ridge"]) {
+      w.fake.put({
+        pk: `CENTRE#${centre}`,
+        sk: "ITEM#THERMAL_BLANKET",
+        available: 100,
+        held: 0,
+        collected: 0,
+        delivered: 0,
+        version: 0,
+      });
+    }
+    // 7 holds over two shelters and two centres.
+    for (let i = 0; i < 7; i++) {
+      const res = await claim(
+        w.doc,
+        "blanketrun",
+        {
+          requestId: `h${i}`,
+          centreId: i % 2 ? "ridge" : "harbor",
+          item: "THERMAL_BLANKET",
+          quantity: 1,
+          shelterId: i < 4 ? "pinecrest" : "cedarvale",
+          volunteerId: "volunteer",
+        },
+        NOW + i * 1000,
+      );
+      expect(res.status).toBe(201);
+    }
+    return w;
+  }
+
+  async function walk(get: (q: Record<string, string>) => Promise<{ status: number; body: unknown }>, key: string) {
+    const seen: Body[] = [];
+    const cursors: string[] = [];
+    let cursor: string | null = null;
+    for (let n = 0; n < 20; n++) {
+      const res = await get({ limit: "2", ...(cursor ? { cursor } : {}) });
+      expect(res.status).toBe(200);
+      const body = res.body as Record<string, unknown>;
+      const items = body[key] as Body[];
+      expect(items.length).toBeLessThanOrEqual(2);
+      seen.push(...items);
+      cursor = (body.nextCursor as string | null) ?? null;
+      if (!cursor) break;
+      cursors.push(cursor);
+    }
+    return { seen, cursors };
+  }
+
+  test("admins page through every active hold across shelters, each once", async () => {
+    const w = await withHolds();
+    const get = await as(w, "admin");
+    const { seen } = await walk((q) => get("GET", "/v1/reservations", {}, q), "reservations");
+    const ids = seen.map((r) => r.requestId);
+    expect(ids.toSorted(byText)).toEqual(["h0", "h1", "h2", "h3", "h4", "h5", "h6"]);
+  });
+
+  test("a centre manager's pages hold only their centre's holds", async () => {
+    const w = await withHolds();
+    const get = await as(w, "centre"); // harbor
+    const { seen } = await walk((q) => get("GET", "/v1/reservations", {}, q), "reservations");
+    expect(seen.map((r) => r.requestId).toSorted(byText)).toEqual(["h0", "h2", "h4", "h6"]);
+    expect(seen.every((r) => r.centreId === "harbor")).toBe(true);
+  });
+
+  test("a shelter manager's pages hold only their shelter, and a cursor can't reach another shelter", async () => {
+    const w = await withHolds();
+    const get = await as(w, "shelter"); // pinecrest
+    const { seen } = await walk((q) => get("GET", "/v1/reservations", {}, q), "reservations");
+    expect(seen.map((r) => r.requestId).toSorted(byText)).toEqual(["h0", "h1", "h2", "h3"]);
+    const forged = Buffer.from(JSON.stringify({ s: "cedarvale" })).toString("base64url");
+    expect((await get("GET", "/v1/reservations", {}, { cursor: forged })).status).toBe(400);
+    const junk = Buffer.from(JSON.stringify({ s: "pinecrest", k: "USER#x" })).toString("base64url");
+    expect((await get("GET", "/v1/reservations", {}, { cursor: junk })).status).toBe(400);
+  });
+
+  test("a volunteer's own list is newest first and paged", async () => {
+    const w = await withHolds();
+    const get = await as(w, "volunteer");
+    const { seen } = await walk((q) => get("GET", "/v1/reservations/mine", {}, q), "reservations");
+    expect(seen.map((r) => r.requestId)).toEqual(["h6", "h5", "h4", "h3", "h2", "h1", "h0"]);
+  });
+
+  test("users are paged with a cursor that holds no email", async () => {
+    const w = await withVolunteers();
+    const get = await as(w, "admin");
+    const { seen, cursors } = await walk((q) => get("GET", "/v1/users", {}, q), "users");
+    const subs = seen.map((u) => u.sub as string);
+    expect(new Set(subs).size).toBe(subs.length);
+    expect(subs).toContain("v-asha");
+    expect(subs.length).toBeGreaterThanOrEqual(9);
+    for (const c of cursors) expect(Buffer.from(c, "base64url").toString("utf8")).not.toContain("@");
+  });
+
+  test("pending access requests are paged, and their cursor holds no email", async () => {
+    const w = await world();
+    for (let i = 0; i < 5; i++) {
+      await w.deps.requests.create(
+        {
+          id: `rq${i}`,
+          name: `R${i}`,
+          email: `r${i}@example.org`,
+          note: "",
+          status: "PENDING",
+          createdAt: `2026-12-19T00:00:0${i}.000Z`,
+        },
+        3600,
+      );
+    }
+    const get = await as(w, "admin");
+    const { seen, cursors } = await walk((q) => get("GET", "/v1/access-requests", {}, q), "requests");
+    expect(seen.map((r) => r.id)).toEqual(["rq0", "rq1", "rq2", "rq3", "rq4"]);
+    expect(seen[0]).not.toHaveProperty("emailHash");
+    for (const c of cursors) expect(Buffer.from(c, "base64url").toString("utf8")).not.toContain("@");
+  });
+
+  test("audit, movements and intake are paged, and their cursors stay on their own partition", async () => {
+    const w = await withHolds();
+    const admin = await as(w, "admin");
+    const day = new Date(NOW).toISOString().slice(0, 10);
+    for (let i = 0; i < 5; i++) {
+      w.fake.put({ pk: `AUDIT#${day}`, sk: `${day}T00:00:0${i}.000Z#a${i}#x`, action: "x" });
+    }
+    const audit = await walk((q) => admin("GET", `/v1/audit/${day}`, {}, q), "events");
+    expect(audit.seen.length).toBeGreaterThanOrEqual(5);
+    const otherDay = Buffer.from(JSON.stringify({ pk: "AUDIT#2026-01-01", sk: "x" })).toString("base64url");
+    expect((await admin("GET", `/v1/audit/${day}`, {}, { cursor: otherDay })).status).toBe(400);
+    const centre = await as(w, "centre");
+    const otherCentre = Buffer.from(JSON.stringify({ pk: "CENTRE#ridge", sk: "INTAKE#x" })).toString("base64url");
+    expect((await centre("GET", "/v1/centres/harbor/intake", {}, { cursor: otherCentre })).status).toBe(400);
+    expect((await centre("GET", "/v1/centres/harbor/intake", {}, { limit: "500" })).status).toBe(400);
   });
 });

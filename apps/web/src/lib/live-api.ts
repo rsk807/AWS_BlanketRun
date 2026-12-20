@@ -56,7 +56,8 @@ const failed = (err: unknown, fallback: string): OpsResult => ({
 });
 
 /** Reads every page of a paged list route. */
-async function allPages<T>(path: string, key: string): Promise<T[]> {
+/** Follows `nextCursor` (the API's pages are bounded), up to 20 pages of 100. */
+export async function allPages<T>(path: string, key: string): Promise<T[]> {
   const out: T[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 20; page++) {
@@ -109,7 +110,7 @@ export async function readLiveWorld(user: AuthUser, nowMs = Date.now()): Promise
     optional(
       "reservations",
       fails,
-      async () => (await apiFetch<{ reservations: ApiReservation[] }>("/v1/reservations")).reservations ?? [],
+      () => allPages<ApiReservation>("/v1/reservations", "reservations"),
       [] as ApiReservation[],
     ),
     optional("volunteers", fails, () => allPages<ApiVolunteer>("/v1/volunteers", "volunteers"), []),
@@ -120,10 +121,7 @@ export async function readLiveWorld(user: AuthUser, nowMs = Date.now()): Promise
       async () =>
         (
           await Promise.all(
-            intakeCentres.map(
-              async (id) =>
-                (await apiFetch<{ intake: ApiIntake[] }>(`/v1/centres/${encodeURIComponent(id)}/intake`)).intake ?? [],
-            ),
+            intakeCentres.map((id) => allPages<ApiIntake>(`/v1/centres/${encodeURIComponent(id)}/intake`, "intake")),
           )
         ).flat(),
       [] as ApiIntake[],

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import { Button, Panel, SourceNotice, StatusText, ViewHeader } from "@/components/dashboard/dashboard-ui";
 import { apiFetch, ApiError } from "@/lib/api-session";
 import { useAuthUser } from "@/lib/auth-session";
+import { allPages } from "@/lib/live-api";
 import { pageHead } from "@/lib/site";
 import { cn } from "@/lib/utils";
 import { requestLiveRefresh } from "@/services/live-sync";
@@ -48,11 +49,16 @@ const ROLES: { id: Role; label: string }[] = [
 const field = "tap h-9 w-full rounded-md border border-line-strong bg-surface px-2.5 text-[14px] text-ink";
 const slug = (v: string) => /^[A-Za-z0-9_-]{1,64}$/.test(v);
 
-async function send(path: string, method: string, body: Record<string, unknown>, success: string): Promise<Result> {
+async function send(
+  path: string,
+  method: string,
+  body: Record<string, unknown>,
+  success: string | ((res: Record<string, unknown>) => string),
+): Promise<Result> {
   try {
-    await apiFetch(path, { method, body });
+    const res = (await apiFetch<Record<string, unknown>>(path, { method, body })) ?? {};
     await requestLiveRefresh();
-    return { ok: true, text: success };
+    return { ok: true, text: typeof success === "string" ? success : success(res) };
   } catch (err) {
     return {
       ok: false,
@@ -103,8 +109,7 @@ function AccessRequests() {
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
-      const r = await apiFetch<{ requests: AccessRequest[] }>("/v1/access-requests");
-      setRequests(r.requests ?? []);
+      setRequests(await allPages<AccessRequest>("/v1/access-requests", "requests"));
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't load requests.");
@@ -254,7 +259,7 @@ function People() {
   const me = useAuthUser();
   const load = useCallback(async () => {
     try {
-      setUsers((await apiFetch<{ users: PublicUser[] }>("/v1/users")).users ?? []);
+      setUsers(await allPages<PublicUser>("/v1/users", "users"));
       setError(null);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Couldn't load people.");
@@ -264,11 +269,12 @@ function People() {
   const setStatus = async (u: PublicUser, status: "ACTIVE" | "SUSPENDED") => {
     setBusy(true);
     setResult(
-      await send(
-        `/v1/users/${encodeURIComponent(u.sub)}`,
-        "PATCH",
-        { status },
-        status === "SUSPENDED" ? `${u.name} is suspended and signed out.` : `${u.name} is active again.`,
+      await send(`/v1/users/${encodeURIComponent(u.sub)}`, "PATCH", { status }, (res) =>
+        status !== "SUSPENDED"
+          ? `${u.name} is active again.`
+          : res.sessionsEnded === false
+            ? `${u.name} is suspended and blocked from Blanket Run. Signing them out of their other sessions failed, so they may stay signed in to the sign-in service for up to an hour.`
+            : `${u.name} is suspended and signed out.`,
       ),
     );
     setBusy(false);

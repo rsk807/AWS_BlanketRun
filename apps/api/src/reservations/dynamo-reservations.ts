@@ -151,7 +151,13 @@ export function buildClaimTransaction(table: string, req: ClaimRequest, nowMs: n
   items.push({
     Put: {
       TableName: table,
-      Item: { pk: `VOLRES#${req.volunteerId}`, sk: `RES#${req.requestId}`, requestId: req.requestId },
+      // Sorted by claim time ("T#" sorts after the older "RES#" pointers), so
+      // the newest come first when read in reverse.
+      Item: {
+        pk: `VOLRES#${req.volunteerId}`,
+        sk: `T#${new Date(nowMs).toISOString()}#${req.requestId}`,
+        requestId: req.requestId,
+      },
     },
   });
   // And a van's assignments.
@@ -497,31 +503,71 @@ export async function deliver(
 }
 
 /** A volunteer's reservations, newest first. */
-export async function reservationsForVolunteer(doc: Doc, table: string, volunteerId: string, limit = 50) {
+/** A volunteer's reservations, newest first, one page at a time. */
+export async function reservationsForVolunteerPage(
+  doc: Doc,
+  table: string,
+  volunteerId: string,
+  limit = 50,
+  startKey?: Record<string, unknown>,
+) {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
       KeyConditionExpression: "pk = :pk",
       ExpressionAttributeValues: { ":pk": `VOLRES#${volunteerId}` },
+      ScanIndexForward: false,
       Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
   const found = await Promise.all((res.Items ?? []).map((i) => getReservation(doc, table, String(i.requestId))));
-  return found.filter((r): r is Reservation => !!r).toSorted((a, b) => b.heldAt - a.heldAt);
+  return {
+    reservations: found.filter((r): r is Reservation => !!r).toSorted((a, b) => b.heldAt - a.heldAt),
+    next: res.LastEvaluatedKey,
+  };
 }
 
-/** Active reservations (HELD or COLLECTED) allocated to a shelter. */
-export async function activeAllocations(doc: Doc, table: string, shelterId: string) {
+/** A volunteer's newest reservations (their active ones are always among them). */
+export async function reservationsForVolunteer(doc: Doc, table: string, volunteerId: string, limit = 50) {
+  return (await reservationsForVolunteerPage(doc, table, volunteerId, limit)).reservations;
+}
+
+/** One page of the active reservations (HELD or COLLECTED) allocated to a shelter. */
+export async function activeAllocationsPage(
+  doc: Doc,
+  table: string,
+  shelterId: string,
+  limit: number,
+  startKey?: Record<string, unknown>,
+) {
   const res = await doc.send(
     new QueryCommand({
       TableName: table,
       KeyConditionExpression: "pk = :pk AND begins_with(sk, :alloc)",
       ExpressionAttributeValues: { ":pk": `SHELTER#${shelterId}`, ":alloc": "ALLOC#" },
+      Limit: limit,
+      ExclusiveStartKey: startKey,
     }),
   );
   const ids = (res.Items ?? []).map((i) => String(i.requestId));
   const found = await Promise.all(ids.map((id) => getReservation(doc, table, id)));
-  return found.filter((r): r is Reservation => !!r && (r.status === "HELD" || r.status === "COLLECTED"));
+  return {
+    reservations: found.filter((r): r is Reservation => !!r && (r.status === "HELD" || r.status === "COLLECTED")),
+    next: res.LastEvaluatedKey as Record<string, string> | undefined,
+  };
+}
+
+/** Every active reservation allocated to one shelter (internal planning; pages until done). */
+export async function activeAllocations(doc: Doc, table: string, shelterId: string) {
+  const out: Reservation[] = [];
+  let start: Record<string, unknown> | undefined;
+  do {
+    const page = await activeAllocationsPage(doc, table, shelterId, 100, start);
+    out.push(...page.reservations);
+    start = page.next;
+  } while (start);
+  return out;
 }
 
 /**

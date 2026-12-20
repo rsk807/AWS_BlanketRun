@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { isRevoked, originJtiOf } from "../src/auth/revocation";
 import { COOKIE, parseCookies, routeAuth, type AuthDeps, type AuthRequest } from "../src/auth/routes";
-import { dynamoSessionStore, hashId } from "../src/auth/sessions";
+import { dynamoSessionStore, hashId, unseal } from "../src/auth/sessions";
 import { resolveCaller } from "../src/http/auth";
 import { NOW, T, world } from "./helpers";
 
@@ -31,6 +31,7 @@ async function setup() {
       headers: { origin: ORIGIN, "x-br-csrf": "1", "content-type": "application/json", ...extra.headers },
       cookies: extra.cookies ?? {},
       body,
+      sourceIp: extra.sourceIp,
       ...(extra.method ? { method: extra.method } : {}),
     });
   return { ...w, deps, call, advance: (ms: number) => (now += ms) };
@@ -69,7 +70,20 @@ describe("sign-in", () => {
     expect(set).not.toContain("Domain=");
     const id = cookieValue(res.cookies)!;
     const stored = fake.get(`SESSION#${hashId(id)}`, "SESSION")!;
-    expect(stored.refreshToken).toMatch(/^rt-volunteer-/);
+    // The row holds no usable token: only ciphertext keyed by the cookie, which is never stored.
+    expect(stored.refreshToken).toBeUndefined();
+    expect(JSON.stringify(stored)).not.toContain("rt-volunteer-");
+    expect(unseal(id, "refresh", `SESSION#${hashId(id)}`, String(stored.refreshTokenSealed))).toMatch(/^rt-volunteer-/);
+    // Under any other cookie value, or moved to another row, it doesn't open.
+    expect(
+      unseal(
+        id.replace(/^./, (c) => (c === "A" ? "B" : "A")),
+        "refresh",
+        `SESSION#${hashId(id)}`,
+        String(stored.refreshTokenSealed),
+      ),
+    ).toBeNull();
+    expect(unseal(id, "refresh", "SESSION#other", String(stored.refreshTokenSealed))).toBeNull();
     expect(fake.get(`SESSION#${id}`, "SESSION")).toBeUndefined(); // only the hash is a key
   });
 
@@ -120,6 +134,11 @@ describe("admin MFA", () => {
     const sessionRows = () => [...fake.items.values()].filter((i) => String(i.pk).startsWith("SESSION#"));
     expect(sessionRows()).toHaveLength(0);
     const session = (res.body as { session: string }).session;
+    // The enrolment row holds the admin's tokens only as ciphertext.
+    const enrol = [...fake.items.values()].find((i) => String(i.pk).startsWith("MFASETUP#"))!;
+    expect(enrol.accessToken).toBeUndefined();
+    expect(enrol.refreshToken).toBeUndefined();
+    expect(JSON.stringify(enrol)).not.toMatch(/at-admin-|rt-admin-/);
 
     const wrong = await call("/auth/challenge", { challenge: "MFA_SETUP", session, code: "000000" });
     expect(wrong.status).toBe(400);
@@ -146,16 +165,38 @@ describe("admin MFA", () => {
 });
 
 describe("session lifecycle", () => {
+  test("a session stored before sealing still refreshes, and is sealed on first use", async () => {
+    const { call, fake } = await setup();
+    const login = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
+    const id = cookieValue(login.cookies)!;
+    const pk = `SESSION#${hashId(id)}`;
+    const row = fake.get(pk, "SESSION")!;
+    const token = unseal(id, "refresh", pk, String(row.refreshTokenSealed))!;
+    const { refreshTokenSealed: _drop, ...legacy } = row;
+    fake.put({ ...legacy, refreshToken: token }); // the old plaintext shape
+    expect((await call("/auth/refresh", {}, { cookies: { [COOKIE]: id } })).status).toBe(200);
+    const upgraded = fake.get(pk, "SESSION")!;
+    expect(upgraded.refreshToken).toBeUndefined();
+    expect(typeof upgraded.refreshTokenSealed).toBe("string");
+  });
+
   test("refresh rotates the stored token; logout revokes it and clears the cookie", async () => {
     const { call, fake, idp } = await setup();
     idp.rotate = true;
     const login = await call("/auth/login", { email: "volunteer@example.org", password: "winter-2026" });
     const id = cookieValue(login.cookies)!;
-    const before = fake.get(`SESSION#${hashId(id)}`, "SESSION")!.refreshToken as string;
+    const open = () =>
+      unseal(
+        id,
+        "refresh",
+        `SESSION#${hashId(id)}`,
+        String(fake.get(`SESSION#${hashId(id)}`, "SESSION")!.refreshTokenSealed),
+      );
+    const before = open()!;
 
     const r = await call("/auth/refresh", {}, { cookies: { [COOKIE]: id } });
     expect(r.status).toBe(200);
-    const after = fake.get(`SESSION#${hashId(id)}`, "SESSION")!.refreshToken as string;
+    const after = open()!;
     expect(after).not.toBe(before);
 
     const out = await call("/auth/logout", {}, { cookies: { [COOKIE]: id } });
@@ -225,10 +266,57 @@ describe("recovery and access requests", () => {
     const res = await call("/auth/access-request", { name: "New Volunteer", email: "new@example.org" });
     expect(res.status).toBe(202);
     expect(idp.invited).toHaveLength(0);
-    expect(await deps.requests.listPending()).toHaveLength(1);
+    expect((await deps.requests.listPending()).requests).toHaveLength(1);
   });
 });
 
 test("payload v2 cookies parse", () => {
   expect(parseCookies([`${COOKIE}=abc`, "other=1=2"])).toEqual({ [COOKIE]: "abc", other: "1=2" });
+});
+
+describe("access requests can't be used to flood the admins", () => {
+  test("one pending request per email; the answer is the same either way", async () => {
+    const { call, deps, fake } = await setup();
+    const body = { name: "Asha", email: "asha@example.org", note: "" };
+    const first = await call("/auth/access-request", body, { sourceIp: "203.0.113.5" });
+    const again = await call(
+      "/auth/access-request",
+      { ...body, email: "ASHA@example.org" },
+      { sourceIp: "198.51.100.7" },
+    );
+    expect(first).toEqual(again);
+    expect(first.status).toBe(202);
+    expect((await deps.requests.listPending()).requests).toHaveLength(1);
+    // The guard key holds a hash, never the email.
+    expect([...fake.items.keys()].some((k) => k.includes("asha@"))).toBe(false);
+  });
+
+  test("a decided request frees the email for a new request", async () => {
+    const { call, deps } = await setup();
+    await call("/auth/access-request", { name: "Ben", email: "ben@example.org" }, { sourceIp: "203.0.113.5" });
+    const [pending] = (await deps.requests.listPending()).requests;
+    expect(
+      await deps.requests.decide(pending!.id, "REJECTED", "admin", "2026-12-19T12:00:00.000Z", {
+        actor: "admin",
+        action: "access_request.reject",
+        target: `REQUEST#${pending!.id}`,
+        ref: pending!.id,
+        nowMs: NOW,
+      }),
+    ).toBe(true);
+    await call("/auth/access-request", { name: "Ben", email: "ben@example.org" }, { sourceIp: "203.0.113.5" });
+    expect((await deps.requests.listPending()).requests).toHaveLength(1);
+  });
+
+  test("more than 5 requests an hour from one address are refused", async () => {
+    const { call, deps, advance } = await setup();
+    const from = (n: number, ip: string) =>
+      call("/auth/access-request", { name: "X", email: `x${n}@example.org` }, { sourceIp: ip });
+    for (let i = 0; i < 5; i++) expect((await from(i, "203.0.113.9")).status).toBe(202);
+    expect((await from(5, "203.0.113.9")).status).toBe(429);
+    expect((await from(6, "198.51.100.1")).status).toBe(202); // another address is unaffected
+    advance(3600_000);
+    expect((await from(7, "203.0.113.9")).status).toBe(202);
+    expect((await deps.requests.listPending()).requests).toHaveLength(7);
+  });
 });

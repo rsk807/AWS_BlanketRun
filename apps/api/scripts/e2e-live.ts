@@ -497,6 +497,40 @@ async function run() {
     expectedVersion: 1,
   });
 
+  // 6c. More resource scope, refused and allowed side by side.
+  await deny("centre manager reads another centre's intake", centreMgr, "GET", `/v1/centres/${centre2}/intake`);
+  await deny(
+    "centre manager checks an intake batch at another centre",
+    centreMgr,
+    "POST",
+    `/v1/centres/${centre2}/intake/e2e-none/process`,
+    { accepted: 1, rejected: 0 },
+  );
+  await deny(
+    "shelter manager decides another shelter's demand",
+    shelterMgr,
+    "POST",
+    `/v1/shelters/${shelter2}/needs/2026-12-20/decision`,
+    { item: "BLANKET", kind: "accept", expectedRevision: 1 },
+  );
+  await deny("shelter manager edits another shelter's profile", shelterMgr, "PUT", `/v1/shelters/${shelter2}/profile`, {
+    capacity: 10,
+    expectedVersion: 1,
+  });
+  const ownIntake = await call(centreMgr, "GET", `/v1/centres/${centre}/intake`);
+  check("allowed: centre manager reads their own centre's intake", ownIntake.status === 200, ownIntake.status);
+  const ownPin = await call(shelterMgr, "PUT", `/v1/shelters/${shelter}/pin`, { pin: "5791" });
+  check("allowed: shelter manager sets their own shelter's PIN", ownPin.status === 200, ownPin);
+  const ownList = await call(centreMgr, "GET", `/v1/reservations`);
+  check(
+    "allowed: centre manager lists reservations (scoped list, checked again after the claims)",
+    ownList.status === 200,
+    ownList.status,
+  );
+  // Admins aren't scoped: the same reads succeed for them.
+  const adminIntake = await call(admin, "GET", `/v1/centres/${centre2}/intake`);
+  check("allowed: an admin reads any centre's intake", adminIntake.status === 200, adminIntake.status);
+
   // 7. Donations and intake.
   const intakeId = `e2e-in-${s.runId}`;
   const d1 = await call(centreMgr, "POST", `/v1/centres/${centre}/donations`, {
@@ -802,6 +836,11 @@ async function run() {
   // 15. Suspension.
   const susp = await call(admin, "PATCH", `/v1/users/${people.viewer!.sub}`, { status: "SUSPENDED" });
   check("admin suspends the viewer", susp.status === 200, susp);
+  check(
+    "suspension reports the viewer's Cognito sessions ended (needs PR #24)",
+    (susp.body as { sessionsEnded?: boolean } | undefined)?.sessionsEnded === true,
+    susp.body,
+  );
   const suspLogin = await auth("login", { email: people.viewer!.email, password: people.viewer!.password });
   check("a suspended account can't sign in", suspLogin.status === 403 && !suspLogin.body.accessToken, suspLogin.body);
   const suspData = await call(viewer, "GET", "/v1/shelters");
