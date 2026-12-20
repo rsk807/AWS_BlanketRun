@@ -10,10 +10,35 @@ import { useVillageStore } from "@/store/village-store";
 
 import type { AuthUser } from "@/lib/auth-adapter";
 
-/** How often everything is re-read while the tab is visible, with or without push updates. */
-const POLL_MS = 60_000;
+/** Re-read interval while push updates are connected: they carry the changes, the poll is a safety net. */
+export const POLL_LIVE_MS = 5 * 60_000;
+/** Re-read interval without push updates (connecting, offline or unavailable). */
+export const POLL_MS = 60_000;
+
+/**
+ * When to read again: rarely while push updates are live, every minute
+ * without them, and backing off (to at most 5 minutes) after failed reads
+ * so an outage isn't made worse by every open tab retrying each minute.
+ */
+export function nextPollDelay(realtime: string | undefined, failures: number): number {
+  const base = realtime === "live" ? POLL_LIVE_MS : POLL_MS;
+  if (failures <= 0) return base;
+  return Math.min(POLL_LIVE_MS, Math.max(base, POLL_MS * 2 ** Math.min(failures, 3)));
+}
 /** Push events arrive in bursts (one write touches several records): re-read once per burst. */
 const EVENT_DEBOUNCE_MS = 400;
+/**
+ * At most one push-triggered re-read per tab in this window. Every write is
+ * pushed to every open tab, and each re-read is about 10 API calls, so
+ * without a floor the load grows with writes × open tabs.
+ */
+export const EVENT_READ_FLOOR_MS = 15_000;
+
+/** Delay before a push-triggered re-read: debounce, the per-tab floor, and jitter so tabs don't read in lockstep. */
+export function eventReadDelay(nowMs: number, lastReadAt: number, jitter: number): number {
+  const floor = Math.max(0, lastReadAt + EVENT_READ_FLOOR_MS - nowMs);
+  return Math.max(EVENT_DEBOUNCE_MS, floor) + Math.round(jitter * 2000);
+}
 /** Plot assignments, so each record keeps its place in the village on this device. Ids only, no personal data. */
 const PLOTS_KEY = "br-plots";
 
@@ -87,16 +112,22 @@ export function useLiveEntitySync() {
     let running: Promise<void> | null = null;
     let again = false;
     let disconnect: (() => void) | null = null;
+    let failures = 0;
+    let lastReadAt = 0;
+    let lastRealtime: string | undefined;
 
     const read = async () => {
       window.clearTimeout(timer);
+      lastReadAt = Date.now();
       try {
         const snapshot = await readLiveEntities(user, loadMemory());
         if (cancelled) return;
         saveMemory(snapshot.memory);
         useVillageStore.getState().applyLiveSnapshot(snapshot);
+        failures = 0;
       } catch (err) {
         if (cancelled) return;
+        failures += 1;
         // The API refused this account (suspended, signed out elsewhere, access
         // changed): stop listening for live updates too, not just reading.
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -110,7 +141,10 @@ export function useLiveEntitySync() {
             : "Couldn't refresh from Blanket Run. Showing the last update.";
         useVillageStore.getState().setLiveSyncError(message);
       }
-      if (!cancelled && document.visibilityState === "visible") timer = window.setTimeout(() => trigger(), POLL_MS);
+      if (!cancelled && document.visibilityState === "visible") {
+        const realtime = useVillageStore.getState().liveSync?.realtime;
+        timer = window.setTimeout(() => trigger(), nextPollDelay(realtime, failures));
+      }
     };
 
     // One read at a time; a request during a read queues exactly one more.
@@ -139,10 +173,16 @@ export function useLiveEntitySync() {
         disconnect = connectRealtime({
           config,
           token: currentAccessToken,
-          onState: setRealtime,
+          onState: (state) => {
+            setRealtime(state);
+            // Back online after a gap: read once, since pushes sent while
+            // disconnected are lost. Then the slow poll takes over.
+            if (state === "live" && lastRealtime !== undefined && lastRealtime !== "live") trigger();
+            lastRealtime = state;
+          },
           onEvent: () => {
             window.clearTimeout(debounce);
-            debounce = window.setTimeout(trigger, EVENT_DEBOUNCE_MS);
+            debounce = window.setTimeout(trigger, eventReadDelay(Date.now(), lastReadAt, Math.random()));
           },
         });
       })
