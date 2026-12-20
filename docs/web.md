@@ -52,7 +52,7 @@ Twelve tiles, each counted once from a single source:
 | Active collection centres | Centres in the dataset; the sub-line counts those low on stock |
 | Active shelters | Shelters in the dataset; the sub-line sums tonight's occupancy |
 | Completed deliveries | Delivered village runs plus delivered dispatch reservations. They are separate records, so the sum never counts a delivery twice |
-| Pending volunteer approvals | Shown as "—", "Available once accounts are connected". There are no accounts in this build, so no number is invented |
+| Vans in service | Vans with status `AVAILABLE` (out-of-service vans are left out); the sub-line sums their free cargo slots |
 
 ## Collapsible panels
 

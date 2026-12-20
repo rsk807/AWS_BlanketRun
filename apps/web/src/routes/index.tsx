@@ -253,6 +253,8 @@ function Kpis() {
   const reservations = useVillageStore((s) => s.reservations);
   const intake = useVillageStore((s) => s.intake);
   const status = useVillageStore((s) => s.opsStatus);
+  const vehicles = useVillageStore((s) => s.vehicles);
+  const signedOut = useVillageStore((s) => s.liveSync?.state === "signed-out");
   const gap = useSupplyGap();
   const ready = status === "ready" && gap;
 
@@ -301,7 +303,7 @@ function Kpis() {
         <Kpi
           label="Approved shelter demand"
           value={ready ? approved : dash}
-          sub={ready ? `${pending} more awaiting review` : "Calculating"}
+          sub={ready ? `${pending} more awaiting review` : signedOut ? "Sign in to see" : "Calculating"}
         />
         <Kpi
           label="Reserved stock"
@@ -319,12 +321,16 @@ function Kpis() {
         <Kpi
           label="Active collection centres"
           value={centres.length}
-          sub={lowStockCentres ? `${lowStockCentres} low on stock` : "All stocked"}
+          sub={centres.length === 0 ? "None yet" : lowStockCentres ? `${lowStockCentres} low on stock` : "All stocked"}
           tone={lowStockCentres ? "hold" : "neutral"}
         />
         <Kpi label="Active shelters" value={shelters.length} sub={`${people} people tonight`} />
         <Kpi label="Completed deliveries" value={completed} sub="Handed over this session" />
-        <Kpi label="Pending volunteer approvals" value={dash} sub="Available once accounts are connected" />
+        <Kpi
+          label="Vans in service"
+          value={vehicles.length}
+          sub={`${vehicles.reduce((n, v) => n + (v.freeSlots ?? v.capacitySlots), 0)} cargo slots free`}
+        />
       </div>
     </section>
   );
