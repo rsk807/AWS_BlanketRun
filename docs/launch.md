@@ -15,7 +15,7 @@ rely on it.
 | Data | DynamoDB `blanketrun`, on demand, deletion protection, point-in-time recovery (35 days) |
 | Scheduled jobs | Hold sweeper every minute; cold-wave demand run hourly at :05 IST. Both enabled; recent cold-wave runs `SUCCEEDED` |
 | Alarms | 10 CloudWatch alarms, all `OK`, all sending to SNS `blanketrun-ops-alerts` |
-| Alert subscribers | 3 email subscriptions: 2 confirmed, 1 **pending confirmation** (a team member's) |
+| Alert subscribers | 3 email subscriptions, all confirmed (checked 2026-12-20) |
 | Budget | `blanketrun-monthly`, $60/month without credits; $0.008 actual this month |
 | Lambda concurrency | 10 (account default), acceptable for the current scale with the browser's request safeguards. Increase to 1,000 requested; AWS case 179776781700100 is open, **not approved**. See section 10 |
 | Test data | E2E run `ae39ad15` cleaned up on 2026-12-20: 7 Cognito users and 143 records deleted; its 189 audit entries kept |
@@ -216,7 +216,7 @@ Every alarm sends to `blanketrun-ops-alerts`
 | `blanketrun-events-publisher-errors` / `-lagging` | Live updates failing or behind | Screens still poll every 5 minutes |
 | `blanketrun-events-dlq-not-empty` | Live-update batches were given up on | Inspect the queue; no data is lost, only pushes |
 
-Subscribers: 2 confirmed, 1 pending confirmation. To add one: SNS console
+Subscribers: 3, all confirmed. To add one: SNS console
 (Mumbai) → topic → Create subscription → Email; the person confirms by email;
 check with `aws sns list-subscriptions-by-topic --profile BlanketRun --region ap-south-1 --topic-arn "$ALERTS_TOPIC_ARN"`.
 Test delivery with one `aws sns publish` to the topic (it emails every
@@ -448,4 +448,32 @@ reset or remove its data afterwards the same careful way as a test run.
 - Cold-wave runs after midnight still target the night in progress; changing
   that waits for the product owner's decision.
 - The restore drill (section 11) hasn't been run.
-- One team member's alert subscription is still pending confirmation.
+
+## 17. Demonstration accounts in production (`demo-seed`)
+
+Separately from the browser demonstration, production holds a seeded
+demonstration dataset, created on 2026-12-20 and marked `invitedBy:
+"demo-seed"` on its first account. A read-only inventory on 2026-12-20:
+
+| Kind | Count | Notes |
+|---|---|---|
+| Cognito users `demo-*` | 10 | All confirmed and enabled: 1 admin, 2 centre managers, 2 shelter managers, 4 volunteers, 1 operations viewer |
+| User profiles | 10 | The admin is marked `demo-seed`; the other 9 were invited by that admin |
+| Place assignments | 8 | Managers' centres and shelters |
+| Centres | 3 | With 7 stock items, 7 donation batches and 22 movements |
+| Shelters | 5 | With 5 need records |
+| Vans | 3 | |
+| Reservations | 5 | All delivered, with their volunteer and van records |
+| PIN guards | 10 | Lockout counters from the seeded handovers |
+| Audit entries | 29 | Kept: the audit log is append-only |
+
+Every centre, shelter and van in production today belongs to this dataset,
+so signed-in dashboards currently show it as live data. No real operational
+records exist yet, apart from the real administrator's account.
+
+**Open decision.** The demo admin account holds the full platform-admin
+role (Cognito `admin` group, TOTP enrolled). Anyone with its credentials can
+change any record and suspend other accounts, including the real admin.
+Before real use, the owner should disable or downgrade it, and either
+remove the seeded places or keep them clearly separate from real ones. Those
+are data changes, so they need approval and haven't been made.

@@ -13,7 +13,8 @@
   <a href="https://blanket-run.antiroot.tech">Live site</a> ·
   <a href="https://github.com/rsk807/AWS_BlanketRun">Repository</a> ·
   <a href="ADD_YOUTUBE_DEMO_URL">Demo video</a> ·
-  <a href="docs/README.md">Documentation</a>
+  <a href="submission/README.md"><strong>Hackathon submission</strong></a> ·
+  <a href="docs/README.md">Engineering docs</a>
 </p>
 
 Blanket Run coordinates winter relief. It moves donated blankets and jackets
@@ -24,6 +25,16 @@ work out what each shelter needs, so that stock arrives before the cold does.
 could see where the blankets were.
 
 **Category:** humanitarian logistics and disaster relief, serverless on AWS.
+
+## Hackathon submission
+
+**Team Beyond Bytes:** Sushant Kumar, Yashraj Narke, Ashish Sharma and
+Vanshika Kaushal.
+
+The complete submission dossier is **[submission/README.md](submission/README.md)**.
+It covers the vision, the scope of work, the AWS solution architecture
+diagram, every AWS service's role, security, testing, impact, cost and the
+team's contributions. Start there to evaluate the project.
 
 ## Contents
 
@@ -171,7 +182,7 @@ flowchart TB
   cw --> sns
 ```
 
-Details: [docs/02-system-architecture.md](docs/02-system-architecture.md).
+Details, with the full AWS architecture diagram: [submission/README.md, section H](submission/README.md#h-system-architecture).
 
 ## Tech stack
 
@@ -204,7 +215,7 @@ Everything runs in ap-south-1 (Mumbai).
 | **AWS IAM** | One least-privilege role per function, and GitHub OIDC roles for CI |
 | **Amazon S3** | Encrypted, versioned, private bucket for the OpenTofu state |
 
-More: [docs/04-aws-infrastructure.md](docs/04-aws-infrastructure.md).
+More: [submission/README.md, section K](submission/README.md#k-aws-services-one-by-one).
 
 ## Security and reliability
 
@@ -231,7 +242,7 @@ More: [docs/04-aws-infrastructure.md](docs/04-aws-infrastructure.md).
   the visitor is confirmed signed out. A network error never replaces live
   data with demonstration data.
 
-More: [docs/06-security-and-operations.md](docs/06-security-and-operations.md).
+More: [submission/README.md, section L](submission/README.md#l-security-and-reliability-engineering).
 
 ## Impact
 
@@ -248,7 +259,7 @@ reports engineering outcomes, not beneficiaries.
 
 The numbers in the public demonstration (shelters, people, blankets) are
 **illustrative** and describe no real place or person. More:
-[docs/05-impact-and-outcomes.md](docs/05-impact-and-outcomes.md).
+[submission/README.md, section N](submission/README.md#n-impact-and-measurable-outcomes).
 
 ## Cost and scalability
 
@@ -268,7 +279,7 @@ demonstration and small teams. An increase has been requested from AWS and
 is **pending, not granted**. Serving several hundred active users would need
 that increase, plus the planned change to apply push updates directly instead
 of re-reading. Details:
-[docs/07-deployment-and-cost.md](docs/07-deployment-and-cost.md).
+[docs/launch.md](docs/launch.md).
 
 ## Getting started
 
@@ -290,7 +301,7 @@ VITE_API_BASE_URL=https://api.example.org   # your API's custom domain
 ```
 
 Deploying the backend needs an AWS account and OpenTofu. See
-[docs/07-deployment-and-cost.md](docs/07-deployment-and-cost.md).
+[docs/launch.md](docs/launch.md).
 
 ## Project structure
 
@@ -309,8 +320,9 @@ docs/               Project documentation (start at docs/README.md)
 ## Screenshots and demo
 
 - Demo video: `ADD_YOUTUBE_DEMO_URL`
-- Screenshots (to be added in `docs/images/`): dashboard, 3D village, map,
-  volunteer dispatch and admin.
+- Screenshots of the dashboard, 3D village, map, shelter demand, volunteer
+  dispatch and phone layout:
+  [submission/README.md, section P](submission/README.md#p-deployment-and-project-links)
 
 To explore without an account, open the [live site](https://blanket-run.antiroot.tech)
 signed out. Every page runs on the labelled demonstration dataset.
@@ -326,10 +338,17 @@ signed out. Every page runs on the labelled demonstration dataset.
 
 ## Contributors
 
+Team **Beyond Bytes**:
+
 - **Sushant Kumar** ([@rsk807](https://github.com/rsk807)): web app, 3D
-  village, API, domain rules and documentation
-- **Yashraj Narke** ([@yashraj-n](https://github.com/yashraj-n)): initial
-  OpenTofu infrastructure, CI and deploy workflows, and early UI components
+  village, API, domain rules, AWS architecture and integration, documentation
+- **Yashraj Narke** ([@yashraj-n](https://github.com/yashraj-n)): repository
+  and OpenTofu infrastructure foundation, CI and deploy workflows, Amplify
+  hosting, early UI scaffolding
+- **Ashish Sharma**
+- **Vanshika Kaushal**: production operations alert recipient
+
+Details: [submission/README.md, section Q](submission/README.md#q-team-and-individual-contributions).
 
 ## License
 
