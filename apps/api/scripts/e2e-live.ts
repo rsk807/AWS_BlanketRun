@@ -3,6 +3,7 @@ import {
   AdminCreateUserCommand,
   AdminDeleteUserCommand,
   AdminGetUserCommand,
+  ListUsersCommand,
   AdminSetUserPasswordCommand,
   CognitoIdentityProviderClient,
   DescribeUserPoolCommand,
@@ -1009,6 +1010,31 @@ async function cleanupPlan() {
     if (sub !== p.sub) throw new Error(`STOP: ${p.email} has sub ${sub}, the run recorded ${String(p.sub)}`);
     users.push({ email: p.email, username: u.Username ?? "", sub });
     out(`user  ${tag.padEnd(7)} ${p.email}  sub ${sub}  username ${u.Username ?? "?"}  ${u.UserStatus ?? "?"}`);
+  }
+  // Accounts made during manual or browser testing of this run (for example
+  // an invitation sent from the admin screen) carry the run's plus-tag too.
+  const known = new Set(users.map((u) => u.sub));
+  const locals = [...new Set(people.map(([, p]) => p.email.split("+")[0]!))];
+  for (const local of locals) {
+    const prefix = `${local}+e2e-${s.runId}-`;
+    let token: string | undefined;
+    do {
+      const page = await idp.send(
+        new ListUsersCommand({ UserPoolId: POOL, Filter: `email ^= "${prefix}"`, PaginationToken: token }),
+      );
+      for (const u of page.Users ?? []) {
+        const email = u.Attributes?.find((x) => x.Name === "email")?.Value ?? "";
+        const sub = u.Attributes?.find((x) => x.Name === "sub")?.Value ?? "";
+        if (!email.startsWith(prefix) || !sub || known.has(sub)) continue;
+        known.add(sub);
+        subs.push(sub);
+        users.push({ email, username: u.Username ?? "", sub });
+        out(
+          `user  extra   ${email}  sub ${sub}  username ${u.Username ?? "?"}  ${u.UserStatus ?? "?"}  (made during testing)`,
+        );
+      }
+      token = page.PaginationToken;
+    } while (token);
   }
   const plan: CleanupPlan = { at: Date.now(), users, keys: [], auditKept: [], sharedKept: [] };
   let start: Record<string, unknown> | undefined;
