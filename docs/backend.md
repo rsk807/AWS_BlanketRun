@@ -282,11 +282,11 @@ DynamoDB stream → `blanketrun-events-publisher` → AppSync Events namespace
 ## Known gaps
 
 - **Invitation is two systems.** `POST /v1/users` creates the Cognito user,
-  then the DynamoDB record. If the second step fails, the Cognito user exists
-  without a profile and is refused at sign-in ("not set up yet"). An admin
-  must delete it by hand. Approving an access request marks it APPROVED before
-  inviting, so a failed invitation leaves it approved with no user. Both need
-  a retryable reconciliation step.
+  then the DynamoDB records. If the second step fails, the new Cognito user is
+  deleted and the API answers 503; a failed approval also puts the request
+  back in the queue. Only if that delete itself fails (logged as
+  `user.invite_rollback_failed`, with the sub) does an admin need to remove
+  the account by hand.
 - `setScopes` replaces a user's scopes with a delete followed by puts, so two
   admins editing one user at once can interleave. It is low risk (admins
   only) and not stock-related.
