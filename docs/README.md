@@ -1,28 +1,14 @@
-# Blanket Run documentation
+# BlanketRun engineering references
 
-Start with the project overview in the [main README](../README.md). These
-documents go deeper, in reading order:
+The project overview and hackathon submission is a single document:
+**[submission/README.md](../submission/README.md)**. The references below are
+the detailed engineering documents it draws on.
 
-| # | Document | What it covers |
-|---|---|---|
-| 1 | [Project vision](01-project-vision.md) | The problem, who it is for, and design principles |
-| 2 | [System architecture](02-system-architecture.md) | Components, data flow, live updates and the public demonstration |
-| 3 | [Technical implementation](03-technical-implementation.md) | Data model, concurrency guarantees, demand engine, web app |
-| 4 | [AWS infrastructure](04-aws-infrastructure.md) | Every AWS service in use, its configuration and why |
-| 5 | [Impact and outcomes](05-impact-and-outcomes.md) | What has been built and verified, and what has not |
-| 6 | [Security and operations](06-security-and-operations.md) | Authentication, authorization, privacy, monitoring, demonstration data |
-| 7 | [Deployment and cost](07-deployment-and-cost.md) | CI/CD, deploying from scratch, cost estimates, capacity |
-| 8 | [Scope and future roadmap](08-scope-and-future-roadmap.md) | What is in scope, known gaps, next steps |
-
-## Reference material
-
-Detailed engineering references that the documents above summarise:
-
-- [launch.md](launch.md): operations runbook (status, first administrator,
-  monitoring, quotas, backup drill, acceptance test results)
-- [backend.md](backend.md): API routes, single-table design and guarantees
-- [web.md](web.md): pages, live data, 3D village and accessibility
-- [security/auth-design.md](security/auth-design.md): sign-in and session design
-- [infra-backend.md](infra-backend.md): infrastructure changes and IAM design
-- [infra-findings.md](infra-findings.md): the original infrastructure review
-  (historical; its findings have been addressed)
+| Document | What it covers |
+|---|---|
+| [launch.md](launch.md) | Operations runbook: status, first administrator, monitoring, quotas, backup drill, cost, acceptance test results, demonstration accounts |
+| [backend.md](backend.md) | API routes, single-table design, inventory guarantees, scheduled jobs, live updates |
+| [web.md](web.md) | Pages, live data, the public demonstration, the 3D village, map and accessibility |
+| [security/auth-design.md](security/auth-design.md) | Sign-in, sessions, CSRF, authorization and audit design |
+| [infra-backend.md](infra-backend.md) | Infrastructure changes and IAM design |
+| [infra-findings.md](infra-findings.md) | The original infrastructure review (historical; its findings have been addressed) |
