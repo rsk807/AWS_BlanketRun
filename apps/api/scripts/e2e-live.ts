@@ -783,6 +783,8 @@ async function verify() {
     out("No cold-wave run has included the e2e shelter yet (it runs at :05 past each hour, IST).");
   } else {
     check("cold-wave run stored a forecast summary for the e2e shelter", fc.status === "OK", fc);
+    const age = Date.now() - Date.parse(String(fc.retrievedAt));
+    check("forecast is fresh (retrieved within the last 2 hours)", age >= 0 && age < 2 * 3600_000, fc.retrievedAt);
     const needs = (items.Items ?? []).filter((i) => String(i.sk).startsWith("NEED#"));
     const tonight = needs.find((n) => String(n.sk).includes(String(fc.periodKey)));
     check(
@@ -791,15 +793,27 @@ async function verify() {
       needs.map((n) => n.sk),
     );
     if (tonight) {
-      const t = tonight as {
-        revision?: number;
-        urgency?: string;
-        items?: Record<string, { required: number; suggested: number }>;
-      };
-      out(
-        `  tonight ${String(fc.periodKey)}: min ${String(fc.minTemperatureC)}°C, urgency ${String(t.urgency)}, revision ${String(t.revision)}, ` +
-          `blankets ${t.items?.BLANKET?.suggested ?? "?"} suggested, jackets ${t.items?.JACKET?.suggested ?? "?"} suggested`,
+      // The need item stores the domain record under `record`.
+      const t = (tonight as { record?: Record<string, unknown> }).record as
+        | {
+            revision?: number;
+            urgency?: string;
+            items?: Record<string, { required: number; suggested: number; status: string }>;
+          }
+        | undefined;
+      check(
+        "tonight's suggestion is complete (both items, a revision)",
+        Boolean(t?.items?.BLANKET && t?.items?.JACKET && t?.revision),
+        t?.revision,
       );
+      out(
+        `  night ${String(fc.periodKey)}: min ${String(fc.minTemperatureC)}°C, urgency ${String(t?.urgency)}, revision ${String(t?.revision)}`,
+      );
+      for (const [item, v] of Object.entries(t?.items ?? {})) {
+        out(
+          `  ${item}: required ${v.required}, suggested ${v.suggested}${v.suggested === 0 ? " (zero demand)" : ""}, ${v.status}`,
+        );
+      }
     }
   }
 }
