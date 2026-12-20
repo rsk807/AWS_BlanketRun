@@ -11,6 +11,13 @@ export function useDataSource(): DataSourceDescriptor & { short: string } {
   const sync = useVillageStore((s) => s.liveSync);
   if (mode === "sample" || !sync) return { ...DATA_SOURCE, short: `${DATA_SOURCE.label} · not live` };
   const at = sync.updatedAt ? formatLocalTime(sync.updatedAt) : null;
+  if (sync.state === "signed-out")
+    return {
+      kind: "live",
+      label: "Signed out",
+      short: "Sign in to see live data",
+      detail: "Sign in to see centres, shelters and deliveries. Nothing is shown until you do.",
+    };
   if (sync.state === "loading")
     return {
       kind: "live",
@@ -29,7 +36,6 @@ export function useDataSource(): DataSourceDescriptor & { short: string } {
     kind: "live",
     label: "Live data",
     short: at ? `Live data · updated ${at}` : "Live data",
-    detail:
-      "Centres and shelters from Blanket Run. Deliveries, intake and volunteer activity aren't connected yet, so they're empty here.",
+    detail: "Centres, shelters, stock, reservations and demand from Blanket Run, as your role allows.",
   };
 }

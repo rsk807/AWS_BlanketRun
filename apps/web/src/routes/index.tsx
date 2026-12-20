@@ -56,11 +56,13 @@ function StatusBar() {
   const tonight = useTonight();
   const shelters = useVillageStore((s) => s.shelters);
   const status = useVillageStore((s) => s.opsStatus);
+  const signedOut = useVillageStore((s) => s.liveSync?.state === "signed-out");
   const critical = shelters.filter((s) => shelterUrgency(s) === "CRITICAL").length;
   const updated = tonight ? new Date(tonight.retrievedAt) : null;
   const tone: Tone = status !== "ready" ? "neutral" : critical ? "short" : "ok";
-  const word =
-    status !== "ready"
+  const word = signedOut
+    ? "Signed out"
+    : status !== "ready"
       ? "Loading"
       : critical
         ? `${critical} shelter${critical > 1 ? "s" : ""} critical`
@@ -87,7 +89,9 @@ function StatusBar() {
         </span>
         <span className="inline-flex items-center gap-2">
           Tonight&apos;s low <span className="num font-medium text-ink">{tonight ? fmtTemp(tonight.minC) : "—"}</span>
-          <SampleBadge>{tonight?.source === "open-meteo" ? "Live forecast" : "Sample forecast"}</SampleBadge>
+          {tonight && (
+            <SampleBadge>{tonight.source === "open-meteo" ? "Live forecast" : "Sample forecast"}</SampleBadge>
+          )}
         </span>
       </p>
     </header>
@@ -400,7 +404,8 @@ function ForecastCharts() {
   const state = useChartState();
   const outlook = useMemo(() => hourlyOutlook(forecasts, now, Number(hours)), [forecasts, now, hours]);
   const nights = useMemo(() => demandByNight(shelters, tonight?.nights ?? {}), [shelters, tonight]);
-  const live = tonight?.source === "open-meteo";
+  // Labelled "sample" only when a sample forecast is actually on screen.
+  const live = tonight ? tonight.source === "open-meteo" : true;
   const tempSeries = [{ key: "temp", label: "Average across shelters", color: S1, values: outlook.values }];
   const demandSeries: Series[] = [
     { key: "blankets", label: "Blankets", color: S1 },
@@ -539,7 +544,11 @@ function MovementChart() {
   const [days, setDays] = useState<DaysFilter>("14");
   const intake = useVillageStore((s) => s.intake);
   const reservations = useVillageStore((s) => s.reservations);
-  const m = useMemo(() => inventoryMovement(intake, reservations, Number(days)), [intake, reservations, days]);
+  const liveData = useVillageStore((s) => s.dataMode === "live");
+  const m = useMemo(
+    () => inventoryMovement(intake, reservations, Number(days), liveData),
+    [intake, reservations, days, liveData],
+  );
   const series = [
     { key: "in", label: "Received (passed checks)", color: S1, values: m.received },
     { key: "out", label: "Delivered to shelters", color: S2, values: m.delivered },
@@ -548,7 +557,9 @@ function MovementChart() {
     <ChartFrame
       title="Inventory movement over time"
       unit={`Items per completed day. So far this session: ${m.today.received} received, ${m.today.delivered} delivered.`}
-      sample="Sample history"
+      sample={liveData ? undefined : "Sample history"}
+      state={liveData ? "empty" : "ready"}
+      emptyText="Daily history isn't kept yet. The totals above count what this session has seen."
       filters={
         <Segmented
           label="Time range"
@@ -672,6 +683,7 @@ function Priorities() {
 /* -------------------------------------------------------------------- page */
 
 function DashboardPage() {
+  const liveFooter = useVillageStore((s) => s.dataMode === "live");
   return (
     <div>
       <StatusBar />
@@ -717,10 +729,12 @@ function DashboardPage() {
           <MovementChart />
         </div>
       </div>
-      <p className="mt-6 text-[13px] text-ink-3">
-        Sample data and a scripted sample forecast, calculated by the same demand engine the planned backend will use.
-        Nothing here is live.
-      </p>
+      {!liveFooter && (
+        <p className="mt-6 text-[13px] text-ink-3">
+          Sample data and a scripted sample forecast, calculated by the same demand engine the planned backend will use.
+          Nothing here is live.
+        </p>
+      )}
     </div>
   );
 }
