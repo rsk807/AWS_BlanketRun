@@ -65,9 +65,10 @@ Each step names who does it. Nothing here needs a new AWS service.
 5. **Repository admin:** set the GitHub repository variables (Settings →
    Secrets and variables → Actions → Variables; public build settings, not
    secrets): `VITE_AUTH_MODE=cognito`,
-   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech`,
-   `BLANKETRUN_REQUIRE_LIVE=1`. Re-run `deploy-web`. Its summary must say
-   "Production build".
+   `VITE_API_BASE_URL=https://api.blanket-run.antiroot.tech`. Re-run
+   `deploy-web`. Its summary must say "Production build". Until both are
+   set, `deploy-web` publishes nothing: sample-mode builds are never
+   published.
 6. **First admin:** section 3.
 7. **Engineer and admin:** browser test every role (section 8) with the e2e
    identities, then clean the e2e data up (section 9).
@@ -136,8 +137,12 @@ position and an occupancy produces its first demand suggestion.
 
 ## 6. Alerts
 
-The topic exists and every alarm points at it, but no one is subscribed, so
-alarms and cold-wave alerts currently reach nobody.
+Every alarm sends to `blanketrun-ops-alerts`
+(`arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`), on ALARM and,
+for most, again on OK. CloudWatch's delivery to the topic is proven: the
+alarm history shows "Successfully executed action" to it for three alarms
+on 2026-12-19. One email subscriber is confirmed (2026-12-20); add a backup
+person the same way.
 
 1. AWS console → SNS (Asia Pacific (Mumbai)) → Topics →
    `blanketrun-ops-alerts` → Create subscription → Protocol: Email →
@@ -145,8 +150,12 @@ alarms and cold-wave alerts currently reach nobody.
 2. Each person clicks "Confirm subscription" in the email AWS sends.
 3. An engineer checks: `aws sns list-subscriptions-by-topic --profile BlanketRun --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts`
    lists them with real ARNs (not `PendingConfirmation`).
-4. Test it once: publish a test message from the console ("Publish message")
-   and confirm both people received it.
+4. Test delivery without touching any alarm (approval needed: it sends one
+   email to every subscriber, nothing else changes):
+   `aws sns publish --profile BlanketRun --region ap-south-1 --topic-arn arn:aws:sns:ap-south-1:466578118722:blanketrun-ops-alerts --subject "Blanket Run alert test" --message "Test of the operations alert channel. No action needed."`
+   Every subscriber should get it within a minute; check spam too. Don't use
+   `set-alarm-state` on a production alarm to test: it can wake people for
+   nothing and hides real state until the next evaluation.
 
 What each alarm means:
 
@@ -156,50 +165,83 @@ What each alarm means:
 | `blanketrun-cold-wave-scheduled-errors` | The hourly demand run failed | Its log group; the last run's status is in `RUN#cold-wave` |
 | `blanketrun-events-publisher-errors` / `-lagging` | Live updates are failing or behind | Screens still refresh every minute by polling |
 | `blanketrun-events-dlq-not-empty` | Some live-update batches were given up on | Inspect the queue; no data is lost, only pushes |
+| `blanketrun-http-api-errors` / `blanketrun-auth-api-errors` (PR #30) | An API function crashed | Its log group; users saw a 500 |
+| `blanketrun-api-5xx` (PR #30) | More than 5 server errors in 5 minutes | The API access log, then the function logs |
+| `blanketrun-release-expired-holds-not-running` / `blanketrun-cold-wave-scheduled-not-running` (PR #30) | A schedule stopped (10 minutes / 2 hours without a run) | EventBridge Scheduler: is the schedule enabled? |
+
+| Alarm | Statistic, period | Fires when | Missing data | Notifies |
+|---|---|---|---|---|
+| `*-errors` (5 functions) | Sum, 5 min, 1 period | > 0 | not breaching | ALARM and OK |
+| `events-dlq-not-empty` | Max, 5 min, 1 period | > 0 messages | not breaching | ALARM |
+| `events-publisher-lagging` | Max iterator age, 5 min, 2 periods | > 5 min behind | not breaching | ALARM |
+| `api-5xx` | Sum, 5 min, 1 period | > 5 | not breaching | ALARM and OK |
+| `*-not-running` (2 jobs) | Sum of invocations; 5 min × 2 or 1 h × 2 | < 1 | **breaching** | ALARM and OK |
 
 ## 7. Backup and recovery
 
 Point-in-time recovery is on with 35 days of history, and the table has
-deletion protection. A restore creates a **new** table, never overwrites
-the live one.
+deletion protection. A restore creates a **new** table and never touches
+the live one. Cognito users aren't in the table: the user pool has its own
+deletion protection, and the profiles the app relies on are in the table.
 
-Drill (do it once before launch, then quarterly; needs approval because it
-creates and deletes a table):
+Drill plan (needs approval: it creates and then deletes one table; the
+`BlanketRun` identity is allowed every step, checked by IAM simulation):
 
-1. `aws dynamodb restore-table-to-point-in-time --profile BlanketRun --region ap-south-1 --source-table-name blanketrun --target-table-name blanketrun-restore-drill-YYYYMMDD --use-latest-restorable-time`
-2. Wait for `TableStatus` `ACTIVE` (`describe-table`). Restores take minutes
-   for a table this size.
-3. Compare: item count, and a few known items (a centre profile, a shelter
-   profile, the latest audit day) between the two tables.
-4. Delete the drill table (it has no deletion protection).
-5. Record the date, the restore time and the result here.
+1. Record the live table's item count:
+   `aws dynamodb scan --profile BlanketRun --region ap-south-1 --table-name blanketrun --select COUNT --consistent-read`
+2. Restore (a few minutes at this size):
+   `aws dynamodb restore-table-to-point-in-time --profile BlanketRun --region ap-south-1 --source-table-name blanketrun --target-table-name blanketrun-restore-drill-YYYYMMDD --use-latest-restorable-time`
+   then wait: `aws dynamodb wait table-exists --profile BlanketRun --region ap-south-1 --table-name blanketrun-restore-drill-YYYYMMDD`.
+3. Compare: the scan count, `gsi1` present, and three items read from both
+   tables: a centre `PROFILE`, a shelter `PROFILE` and the `RUN#cold-wave`
+   record. The restored table has no stream, TTL, PITR or deletion
+   protection (restores don't copy them); that's expected for a drill.
+4. Delete only the drill table:
+   `aws dynamodb delete-table --profile BlanketRun --region ap-south-1 --table-name blanketrun-restore-drill-YYYYMMDD`.
+   The live table can't be deleted by mistake: deletion protection is on.
+5. Record here: date, restore duration, counts, result.
 
-A real recovery restores the same way, then the app is pointed at the
-restored table (`TABLE_NAME` in infra) through a reviewed PR. Cognito users
-are not in the table backup: the pool itself has deletion protection, and
-user profiles in the table are what the app relies on.
-
-Cost of a drill: about $0.15 per GB restored. The table is under 1 MB.
+Cost: about $0.15 per GB restored; the table is under 1 MB, so under a cent.
+A real recovery restores the same way, then points the app at the restored
+table (`TABLE_NAME` in infra) through a reviewed PR, and re-enables the
+stream, TTL, PITR and deletion protection on it.
 
 ## 8. Browser acceptance test
 
-Use the e2e identities from the latest run (their passwords and the admin's
-TOTP secret are in the run's state file, readable only by its owner). Test
-on `https://blanket-run.antiroot.tech` after step 5 of section 2.
+Run after section 2, step 5, on `https://blanket-run.antiroot.tech`, using the
+e2e run's six accounts (run `ae39ad15`). Their passwords and the admin's TOTP
+secret are in the run's state file, readable only by its owner; never paste
+them into a ticket or chat. Use a separate browser profile per role, and
+keep DevTools open (Console and Network).
 
-| Role | Check |
-|---|---|
-| All | Sign in, refresh the page (still signed in), sign out (back to the empty signed-out village, no sample data), sign in again |
-| Admin | TOTP at sign-in; approve a volunteer; invite a user; change a manager's scope; suspend then reactivate (the suspended browser is signed out on its next request); register a centre, shelter and van; open today's audit |
-| Centre manager | Sees only their centre; records a donation and its intake check (garment size); can't open another centre |
-| Shelter manager | Sees only their shelter; updates counts; sees tonight's suggestion; accepts it; a second tab's stale decision gets "changed since you opened it" |
-| Volunteer | Claims stock, sees the hold timer, cancels one, collects one, delivers with the PIN; a wrong PIN is refused; can't see another volunteer's work |
-| Viewer | Sees everything in scope; every action button is refused |
-| Live updates | Two browsers: a change in one shows in the other within a few seconds |
+Anything created during the test must stay findable by cleanup: invite only
+`+e2e-ae39ad15-…` addresses, register places as `e2e-…-ae39ad15`, and work
+only with the e2e centre, shelter and van. Re-run `cleanup-plan` afterwards
+and check every new record appears in it before approving cleanup.
 
-The browser console must show no errors, and the network panel only calls
-to `blanketrun`'s own site and `api.blanket-run.antiroot.tech` (plus the
-AppSync realtime host and the map tiles).
+| # | Role (account) | Steps | Pass when |
+|---|---|---|---|
+| 1 | Every role | Sign in; reload; open each page in the menu; sign out; reload | Signed in after reload; only that role's data; after sign-out the village is empty with "Signed out", no sample names |
+| 2 | Admin (`admin`) | Sign in with password and TOTP | TOTP asked every time; wrong code refused |
+| 3 | Admin | Admin page: users and access requests lists | Lists load in pages; no errors |
+| 4 | Admin | Invite `ranasushant807+e2e-ae39ad15-browser@gmail.com` as a volunteer | Created as INVITED; Cognito sends the email |
+| 5 | Admin | Change the e2e shelter manager's shelters to add `e2e-shelter2-ae39ad15`, then back | Saved; the manager sees the change after a refresh |
+| 6 | Admin, viewer | Suspend `viewer` while its browser is open; then reactivate | The viewer's next action signs it out with a clear message; after reactivation it can sign in |
+| 7 | Admin | Mark `e2e-van-ae39ad15` out of service and back | Version conflict shown if another tab changed it first |
+| 8 | Admin | Audit page for today | Entries for the actions above, newest first, no emails shown |
+| 9 | Centre manager (`centre`) | Open inventory; record a donation of 4 blankets with an intake check (3 accepted, 1 rejected, size M) | Available stock rises by 3; can't select `e2e-centre2-ae39ad15` |
+| 10 | Shelter manager (`shelter`) | Update occupancy and stock on hand; open tonight's demand | Saved; tonight's decision shows (accepted earlier); a stale save in a second tab is refused, not overwritten |
+| 11 | Volunteer (`vol1`) | Claim 2 blankets for the e2e shelter; watch the hold timer; cancel | Held then released; stock back |
+| 12 | Volunteer (`vol1`) | Claim again, collect, deliver with a wrong PIN, then the right one | Wrong PIN refused; delivery recorded; shelter stock rises |
+| 13 | Volunteer (`vol2`) | Look for `vol1`'s reservations | Not visible |
+| 14 | Viewer (`viewer`) | Try every action button | Each is refused with a message; nothing changes |
+| 15 | Two browsers | Admin and `vol1` side by side; `vol1` claims | The admin's screen updates within seconds without reload |
+| 16 | Any, with the network off | Disconnect, act, reconnect | A clear error, then recovery; no sample data appears |
+
+Overall pass: every row passes, the Console shows no errors (the first
+signed-out `/auth/refresh` 401 is expected), and the Network panel shows
+calls only to the site, `api.blanket-run.antiroot.tech`, the AppSync
+realtime host and map tiles.
 
 ## 9. Cleaning up a test run
 
@@ -289,8 +331,17 @@ applies) make the 100-user column lower in practice. The cheapest saving if
 it grows: poll every 5 minutes instead of every minute while live updates
 are connected, which cuts API, Lambda and DynamoDB costs by roughly 80%.
 
-Set a budget alert now (two budgets are free): AWS Budgets, monthly cost
-budget of $25, alerts at 80% actual and 100% forecast to the ops lead.
+Actual spend so far (Cost Explorer): November $0.00; 1–20 December
+$0.0058 of usage, fully covered by credits. The account is effectively
+free today, so a budget is an early warning, not a cap.
+
+Recommended budget (needs approval to create; the `BlanketRun` identity is
+allowed to): monthly cost budget `blanketrun-monthly` of **$10**, measured
+**without credits** (so it reflects real usage before any credits end),
+email to the ops lead at 50% and 100% of actual spend and 100% of forecast.
+$10 is about five times today's idle estimate and below the 100-user
+estimate, so it fires on any unexpected growth or a runaway loop. The first
+two budgets are free. AWS Budgets doesn't stop spending; it only alerts.
 
 ## 12. Performance notes
 
