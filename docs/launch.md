@@ -305,43 +305,73 @@ product owner's yes before anyone codes it.
 
 ## 11. Cost
 
-Prices are AWS list prices for ap-south-1 as best known on 2026-12-20, and
-are estimates; check the AWS pricing calculator before budgeting. Usage
-assumptions are stated, because the biggest driver is how long people keep
-the dashboard open: each open tab re-reads its data once a minute (about
-10 requests) besides receiving pushes.
+**Actual billing** (Cost Explorer, 2026-12-20): November $0.00; 1–20
+December $0.006 of usage, fully covered by credits. Budget
+`blanketrun-monthly` ($60/month, measured without credits) emails at 50%,
+75% and 100% of actual spend and 100% of forecast. The remaining $40 of the
+$100 hackathon credits is a buffer.
 
-| | Idle (no users) | 100 users | 1,000 users |
-|---|---|---|---|
-| Assumption | Scheduled jobs only | 30 tabs open 8 h a day, about 4.5M API requests a month | 300 tabs open 8 h a day, about 45M requests a month |
-| API Gateway (HTTP, $1.00/M) | $0 | ~$4.50 | ~$45 |
-| Lambda (arm64, 512 MB, ~130 ms average) | $0 (free tier) | ~$5 | ~$50 |
-| DynamoDB on demand | <$0.50 | ~$2 | ~$20 |
-| AppSync Events (connection-minutes and messages) | $0 | ~$1 | ~$8 |
-| Cognito (Essentials, free to 10,000 MAU) | $0 | $0 | $0 |
-| CloudWatch (5 alarms, logs at 14 days) | ~$1 | ~$2 | ~$8 |
-| Amplify hosting (served from CDN) | <$1 | ~$1 | ~$5 |
-| **Total, estimated** | **~$2 a month** | **~$15 a month** | **~$135 a month** |
-| Optional: SES | | ~$0.10 | ~$1 |
-| Optional: CloudFront + WAF | | ~$7 | ~$35 |
+Everything below is an **estimate** from ap-south-1 list prices and stated
+assumptions, not billing data. Check the AWS pricing calculator before
+relying on it.
 
-Free tiers (Lambda's 1M requests and 400,000 GB-s, CloudWatch's 10 alarms
-and 5 GB of logs, and API Gateway's first-year 1M requests where it
-applies) make the 100-user column lower in practice. The cheapest saving if
-it grows: poll every 5 minutes instead of every minute while live updates
-are connected, which cuts API, Lambda and DynamoDB costs by roughly 80%.
+**How load is generated.** A signed-in tab re-reads all its data (about 10
+API calls) when a push update arrives and on a timer. With PR #33 that's
+every 5 minutes while push is connected, and at most once per 15 seconds
+per tab for pushes. Every write is pushed to every open tab, so traffic
+grows with *writes × open tabs*. Each API call costs about $2.50 per
+million all-in: API Gateway $1.00, Lambda about $1.07 (arm64, 512 MB,
+~130 ms), DynamoDB about $0.43 (about 3 read units).
 
-Actual spend so far (Cost Explorer): November $0.00; 1–20 December
-$0.0058 of usage, fully covered by credits. The account is effectively
-free today, so a budget is an early warning, not a cap.
+Assumptions: 30% of active users keep a tab open 8 hours a day, and each
+active user makes about 5 writes a day.
 
-Recommended budget (needs approval to create; the `BlanketRun` identity is
-allowed to): monthly cost budget `blanketrun-monthly` of **$10**, measured
-**without credits** (so it reflects real usage before any credits end),
-email to the ops lead at 50% and 100% of actual spend and 100% of forecast.
-$10 is about five times today's idle estimate and below the 100-user
-estimate, so it fires on any unexpected growth or a runaway loop. The first
-two budgets are free. AWS Budgets doesn't stop spending; it only alerts.
+| | Demo (5 tabs, 4 h/day) | 100 users | 500 users | 1,000 users |
+|---|---|---|---|---|
+| Open tabs (peak) | 5 | 30 | 150 | 300 |
+| API calls a month | ~0.2M | ~5M | ~90M | ~180M+ |
+| Peak API rate | <1/s | ~6/s | **~105/s** | **~210/s** |
+| API Gateway | $0 (free tier) | ~$5 | ~$90 | ~$180 |
+| Lambda | $0 (free tier) | ~$5 | ~$95 | ~$190 |
+| DynamoDB (on demand) | <$0.50 | ~$2 | ~$40 | ~$80 |
+| AppSync Events (deliveries, connection-minutes) | $0 | ~$1.50 | ~$32 | ~$130 |
+| CloudWatch (10 alarms free; logs over 5 GB) | $0 | ~$2 | ~$35 | ~$70 |
+| Cognito Essentials (free to 10,000 MAU) | $0 | $0 | $0 | $0 |
+| Amplify hosting | $0 | ~$1–2 | ~$5 | ~$10 |
+| SNS, EventBridge Scheduler | $0 | $0 | $0 | $0 |
+| **Estimated total** | **~$1** | **~$18** | **~$300** | **~$650** |
+
+**The 500 and 1,000 columns can't run on today's design.** The API stage
+allows 25 requests a second, and this account's Lambda concurrency limit is
+**10** (new-account default, shared by all five functions), so requests
+would be throttled long before those bills. Today's design comfortably
+serves about 100 active users (30 open tabs).
+
+**Three largest cost drivers, and their controls:**
+1. **Push-triggered full re-reads (writes × open tabs).** Control: apply
+   push payloads directly and re-read only the record that changed (the
+   events already name it). That cuts a push from about 10 calls per tab to
+   0–1, giving an estimated ~$25 at 500 users and ~$50 at 1,000. This is the
+   next engineering step before scaling past about 100 users.
+2. **Timer re-reads from idle dashboards.** Controlled by PR #33 (5 minutes
+   while push works; paused when the tab is hidden).
+3. **CloudWatch log ingestion** (every request writes access, REPORT and
+   app lines). Control: keep 14-day retention, log ids and counts only (as
+   now), and drop the per-request info lines in http-api if volume grows.
+
+**Free tier versus credits.** At demo and 100-user scale, Lambda (1M
+requests and 400,000 GB-s), CloudWatch (10 alarms, 5 GB of logs), Cognito
+(10,000 MAU), EventBridge Scheduler (14M invocations) and SNS email absorb
+most of it. API Gateway's 1M-request free tier applies only in the
+account's first 12 months. Whatever remains is drawn from the $100 of
+credits before any card charge.
+
+**Lambda concurrency quota.** Requesting an increase from 10 to 1,000 in
+Service Quotas (Lambda, "Concurrent executions", ap-south-1) is free and
+removes the throttling risk. It needs approval because it's an account
+change. After that, reserved concurrency of 2 for the hold sweeper would
+keep stock release running during an API burst; it isn't possible today,
+because AWS keeps at least 10 unreserved.
 
 ## 12. Performance notes
 
@@ -349,7 +379,8 @@ two budgets are free. AWS Budgets doesn't stop spending; it only alerts.
   239 MB of 512 MB; no throttles. Memory is about right.
 - DynamoDB partitions: centre stock items are the hottest keys (every claim
   updates one), well within one partition's 1,000 writes per second.
-- API throttling: 25 requests per second (burst 50) for the whole API.
-  About 150 open dashboards polling once a minute use about 25 requests per
-  second, so beyond that the poll interval (above) or the limit must change.
+- API throttling: 25 requests per second (burst 50) for the whole API, and
+  only 10 concurrent Lambda executions in the account (see Cost). With
+  PR #33, about 30 open dashboards stay well inside both; see Cost for
+  what has to change beyond that.
 - Web assets are content-hashed and served by Amplify's CDN.
