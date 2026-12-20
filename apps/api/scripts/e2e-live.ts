@@ -2,25 +2,36 @@ import {
   AdminAddUserToGroupCommand,
   AdminCreateUserCommand,
   AdminDeleteUserCommand,
+  AdminGetUserCommand,
   AdminSetUserPasswordCommand,
   CognitoIdentityProviderClient,
   DescribeUserPoolCommand,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { defaultProvider } from "@aws-sdk/credential-provider-node";
-import { DeleteCommand, DynamoDBDocumentClient, PutCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  DeleteCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  ScanCommand,
+} from "@aws-sdk/lib-dynamodb";
 /**
  * Live end-to-end check against the deployed Blanket Run stack (real Cognito,
  * API Gateway, Lambda, DynamoDB and AppSync Events). Nothing here is mocked.
  *
  *   AWS_PROFILE=BlanketRun E2E_API=https://<api> E2E_STATE=/path/state.json \
- *     bun apps/api/scripts/e2e-live.ts run|later|cleanup
+ *     bun apps/api/scripts/e2e-live.ts <mode>
  *
- * - run:     creates e2e- people and places, then drives every workflow.
- * - later:   run 16+ minutes after `run`: hold expiry, and the hourly demand
- *            suggestion for the e2e shelter once the cold-wave job has run.
- * - cleanup: deletes the e2e Cognito users and every e2e record except the
- *            audit log, which is listed instead.
+ * - run:          writes. Creates e2e- people and places, drives every workflow.
+ * - verify:       read-only (DynamoDB reads, no sign-in): hold expiry, and the
+ *                 hourly demand suggestion once the cold-wave job has run.
+ * - later:        writes (sign-ins, a demand decision). Demand decisions through
+ *                 the API, including a stale-revision refusal.
+ * - cleanup-plan: read-only. Lists exactly what cleanup would delete and keep.
+ * - cleanup:      writes. Deletes the e2e Cognito users and e2e records; keeps
+ *                 the audit log and job history, and lists them.
  *
  * Every record and user it creates is prefixed e2e-, invitations go to
  * plus-addresses of E2E_MAILBOX, and it refuses to run outside account
@@ -664,43 +675,133 @@ async function later() {
 
 /* ---------------------------------------------------------------- cleanup */
 
-async function cleanup() {
+/**
+ * Deletes (or, with dryRun, only lists) the e2e Cognito users and every
+ * record that names an e2e id, e2e plus-address or e2e user. Never touched:
+ * the audit log (listed instead), job run records and locks, and cached
+ * forecasts, which are keyed by coordinates and expire on their own.
+ */
+async function cleanup(dryRun: boolean) {
   const s = load();
+  const verb = dryRun ? "would delete" : "deleted";
   const subs = Object.values(s.people)
     .map((p) => p.sub)
     .filter((x): x is string => Boolean(x));
   for (const p of Object.values(s.people)) {
     try {
-      await idp.send(new AdminDeleteUserCommand({ UserPoolId: POOL, Username: p.email }));
-      out(`deleted Cognito user ${p.email}`);
+      if (dryRun) {
+        const u = await idp.send(new AdminGetUserCommand({ UserPoolId: POOL, Username: p.email }));
+        out(`${verb} Cognito user ${p.email} (${u.UserStatus ?? "?"})`);
+      } else {
+        await idp.send(new AdminDeleteUserCommand({ UserPoolId: POOL, Username: p.email }));
+        out(`${verb} Cognito user ${p.email}`);
+      }
     } catch (err) {
       out(`Cognito user ${p.email}: ${(err as Error).name}`);
     }
   }
   const mine = (v: unknown) => {
     const t = typeof v === "string" ? v : JSON.stringify(v ?? "");
-    return t.includes("e2e-") || t.includes("+e2e-") || subs.some((x) => t.includes(x));
+    return t.includes("e2e-") || subs.some((x) => t.includes(x));
   };
   const kept: string[] = [];
-  let deleted = 0;
+  const shared: string[] = [];
+  let count = 0;
   let start: Record<string, unknown> | undefined;
   do {
-    const page = await doc.send(new ScanCommand({ TableName: TABLE, ExclusiveStartKey: start }));
+    const page = await doc.send(new ScanCommand({ TableName: TABLE, ConsistentRead: true, ExclusiveStartKey: start }));
     for (const item of page.Items ?? []) {
-      // Job history and locks are shared with real runs: never deleted here.
-      if (/^(RUN|LOCK)#/.test(String(item.pk)) || !mine(item)) continue;
-      const key = { pk: item.pk, sk: item.sk };
-      if (String(item.pk).startsWith("AUDIT#")) {
-        kept.push(`${String(item.pk)} ${String(item.sk)} ${String(item.action ?? "")}`);
+      if (!mine(item)) continue;
+      const pk = String(item.pk);
+      const sk = String(item.sk);
+      if (/^(RUN|LOCK)#/.test(pk)) {
+        shared.push(`${pk} ${sk}`);
         continue;
       }
-      await doc.send(new DeleteCommand({ TableName: TABLE, Key: key }));
-      deleted++;
+      if (pk.startsWith("AUDIT#")) {
+        kept.push(`${pk} ${sk} ${String(item.action ?? "")}`);
+        continue;
+      }
+      if (dryRun) out(`${verb} ${pk} | ${sk}`);
+      else await doc.send(new DeleteCommand({ TableName: TABLE, Key: { pk: item.pk, sk: item.sk } }));
+      count++;
     }
     start = page.LastEvaluatedKey;
   } while (start);
-  out(`deleted ${deleted} e2e records; kept ${kept.length} audit entries:`);
+  out(`${verb} ${count} e2e records.`);
+  out(`Kept, job history that mentions e2e ids (${shared.length}):`);
+  for (const k of shared) out(`  ${k}`);
+  out(`Kept, audit log entries (${kept.length}):`);
   for (const k of kept) out(`  ${k}`);
+}
+
+/** Read-only: hold expiry and the hourly demand result, straight from DynamoDB. No sign-in. */
+async function verify() {
+  const s = load();
+  if (s.expiryHold) {
+    const res = await doc.send(
+      new GetCommand({
+        TableName: TABLE,
+        ConsistentRead: true,
+        Key: { pk: `RES#${s.expiryHold.requestId}`, sk: "RES" },
+      }),
+    );
+    const r = res.Item as { status?: string; expiresAt?: number; releasedAt?: number } | undefined;
+    const due = s.expiryHold.claimedAt + 15 * 60_000;
+    if (Date.now() < due + 120_000) out(`Hold not due for release until ${new Date(due + 120_000).toISOString()}.`);
+    else {
+      check("abandoned hold was released by the sweeper", r?.status === "RELEASED", r);
+      check(
+        "released within 2 minutes of expiry",
+        typeof r?.releasedAt === "number" && typeof r.expiresAt === "number" && r.releasedAt - r.expiresAt < 120_000,
+        r,
+      );
+      const stock = await doc.send(
+        new GetCommand({
+          TableName: TABLE,
+          ConsistentRead: true,
+          Key: { pk: "CENTRE#e2e-centre", sk: "ITEM#THERMAL_BLANKET" },
+        }),
+      );
+      const st = stock.Item as { available?: number; held?: number } | undefined;
+      check("its stock is available again", st?.available === s.expiryHold.availableBefore + 2 && st?.held === 0, st);
+    }
+  }
+  const items = await doc.send(
+    new QueryCommand({
+      TableName: TABLE,
+      ConsistentRead: true,
+      KeyConditionExpression: "pk = :p",
+      ExpressionAttributeValues: { ":p": "SHELTER#e2e-shelter" },
+    }),
+  );
+  const profile = (items.Items ?? []).find((i) => i.sk === "PROFILE") as
+    | { forecast?: Record<string, unknown> }
+    | undefined;
+  const fc = profile?.forecast;
+  if (!fc) {
+    out("No cold-wave run has included the e2e shelter yet (it runs at :05 past each hour, IST).");
+  } else {
+    check("cold-wave run stored a forecast summary for the e2e shelter", fc.status === "OK", fc);
+    const needs = (items.Items ?? []).filter((i) => String(i.sk).startsWith("NEED#"));
+    const tonight = needs.find((n) => String(n.sk).includes(String(fc.periodKey)));
+    check(
+      "a demand suggestion exists for tonight",
+      Boolean(tonight),
+      needs.map((n) => n.sk),
+    );
+    if (tonight) {
+      const t = tonight as {
+        revision?: number;
+        urgency?: string;
+        items?: Record<string, { required: number; suggested: number }>;
+      };
+      out(
+        `  tonight ${String(fc.periodKey)}: min ${String(fc.minTemperatureC)}°C, urgency ${String(t.urgency)}, revision ${String(t.revision)}, ` +
+          `blankets ${t.items?.BLANKET?.suggested ?? "?"} suggested, jackets ${t.items?.JACKET?.suggested ?? "?"} suggested`,
+      );
+    }
+  }
 }
 
 /* -------------------------------------------------------------------- main */
@@ -710,8 +811,10 @@ await accountOk();
 try {
   if (mode === "run") await run();
   else if (mode === "later") await later();
-  else if (mode === "cleanup") await cleanup();
-  else throw new Error("mode: run | later | cleanup");
+  else if (mode === "verify") await verify();
+  else if (mode === "cleanup-plan") await cleanup(true);
+  else if (mode === "cleanup") await cleanup(false);
+  else throw new Error("mode: run | verify | later | cleanup-plan | cleanup");
 } finally {
   const failed = checks.filter((c) => !c.ok).length;
   if (checks.length) out(`\n${checks.length - failed} passed, ${failed} failed`);
