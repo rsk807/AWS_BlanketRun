@@ -409,17 +409,16 @@ describe("administration", () => {
   });
 
   test("an invitation's profile and audit entry commit together", async () => {
-    const { deps, fake, people } = await world();
+    const { deps, fake, idp, people } = await world();
     fake.failNext("TransactWrite");
-    expect(
-      await threw(
-        route(deps, caller(people.admin), "POST", "/v1/users", {
-          email: "new@example.org",
-          name: "New",
-          role: "VOLUNTEER",
-        }),
-      ),
-    ).toBe(true);
+    const res = await route(deps, caller(people.admin), "POST", "/v1/users", {
+      email: "new@example.org",
+      name: "New",
+      role: "VOLUNTEER",
+    });
+    expect(res.status).toBe(503);
+    // Neither half survives: the Cognito account is deleted too.
+    expect(idp.deleted).toHaveLength(1);
     expect([...fake.items.values()].filter((i) => i.action === "user.invite")).toHaveLength(0);
     expect([...fake.items.values()].filter((i) => i.sk === "PROFILE" && i.email === "new@example.org")).toHaveLength(0);
   });

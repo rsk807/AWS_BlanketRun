@@ -20,8 +20,10 @@ locals {
       cognito     = true
       # Reads and writes, including transactions (authorized per item action).
       dynamodb = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:ConditionCheckItem"]
-      # Inviting users, setting their group, signing out a suspended user.
-      cognito_admin = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminUserGlobalSignOut"]
+      # Inviting users, setting their group, signing out a suspended user, and
+      # deleting an account it created moments earlier when the invitation's
+      # records couldn't be written (no orphaned sign-ins).
+      cognito_admin = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminDeleteUser"]
       # Tells browsers where to subscribe (GET /v1/config/realtime).
       realtime_env = true
       special      = []
