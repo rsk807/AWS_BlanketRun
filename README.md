@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://blanket-run.antiroot.tech">Live site</a> ·
   <a href="https://github.com/rsk807/AWS_BlanketRun">Repository</a> ·
-  <a href="ADD_YOUTUBE_DEMO_URL">Demo video</a> ·
+  <a href="https://www.youtube.com/watch?v=Cs3y2GBKit0">Demo video</a> ·
   <a href="submission/README.md"><strong>Hackathon submission</strong></a> ·
   <a href="docs/README.md">Engineering docs</a>
 </p>
@@ -321,7 +321,12 @@ docs/               Project documentation (start at docs/README.md)
 
 ## Screenshots and demo
 
-- Demo video: `ADD_YOUTUBE_DEMO_URL`
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=Cs3y2GBKit0"><img src="https://img.youtube.com/vi/Cs3y2GBKit0/hqdefault.jpg" alt="Watch the BlanketRun demo video on YouTube" width="560"></a>
+  <br><sub>Demo video (YouTube)</sub>
+</p>
+
+- Demo video: [https://www.youtube.com/watch?v=Cs3y2GBKit0](https://www.youtube.com/watch?v=Cs3y2GBKit0)
 - Screenshots of the dashboard, 3D village, map, shelter demand, volunteer
   dispatch and phone layout:
   [submission/README.md, section P](submission/README.md#p-deployment-and-project-links)

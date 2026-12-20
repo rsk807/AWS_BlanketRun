@@ -18,7 +18,7 @@ Weather-aware winter-relief coordination: donated blankets and jackets reach nig
 <p align="center">
   <a href="https://blanket-run.antiroot.tech">Live application</a> ·
   <a href="https://github.com/rsk807/AWS_BlanketRun">GitHub repository</a> ·
-  <a href="ADD_YOUTUBE_DEMO_URL">Demo video</a>
+  <a href="https://www.youtube.com/watch?v=Cs3y2GBKit0">Demo video</a>
 </p>
 
 <p align="center"><sub>Submission to <strong>WeMakeDevs × AWS Winter Hacks</strong> · December 2026 · Serverless on AWS, ap-south-1 (Mumbai)</sub></p>
@@ -54,7 +54,7 @@ Weather-aware winter-relief coordination: donated blankets and jackets reach nig
 | **Status** | Deployed to production on AWS. Every workflow runs end to end. Not yet used in a real relief operation |
 | **Live application** | https://blanket-run.antiroot.tech (signed out, it opens a labelled interactive demonstration) |
 | **Source code** | https://github.com/rsk807/AWS_BlanketRun |
-| **Demo video** | `ADD_YOUTUBE_DEMO_URL` |
+| **Demo video** | [https://www.youtube.com/watch?v=Cs3y2GBKit0](https://www.youtube.com/watch?v=Cs3y2GBKit0) |
 
 ---
 
@@ -761,7 +761,12 @@ which removes the writes × open-tabs multiplier.
 |---|---|
 | Live application | https://blanket-run.antiroot.tech |
 | GitHub repository | https://github.com/rsk807/AWS_BlanketRun |
-| Demo video | `ADD_YOUTUBE_DEMO_URL` |
+| Demo video | [https://www.youtube.com/watch?v=Cs3y2GBKit0](https://www.youtube.com/watch?v=Cs3y2GBKit0) |
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=Cs3y2GBKit0"><img src="https://img.youtube.com/vi/Cs3y2GBKit0/hqdefault.jpg" alt="Watch the BlanketRun demo video on YouTube" width="560"></a>
+  <br><sub>Demo video (YouTube)</sub>
+</p>
 
 ### Deployment architecture
 
