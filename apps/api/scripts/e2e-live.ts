@@ -89,7 +89,7 @@ interface Person {
 interface State {
   runId: string;
   /** Per-run ids, so no run ever reuses another's records or accounts. */
-  ids: { centre: string; shelter: string; van: string };
+  ids: { centre: string; shelter: string; van: string; centre2: string; shelter2: string };
   startedAt: string;
   people: Record<string, Person>;
   expiryHold?: { requestId: string; claimedAt: number; availableBefore: number };
@@ -199,6 +199,7 @@ function listen(body: Record<string, unknown>, token: string) {
   const { httpHost, realtimeHost } = cfg;
   const header = Buffer.from(JSON.stringify({ host: httpHost, Authorization: token })).toString("base64url");
   const events: string[] = [];
+  const raw: string[] = [];
   let subscribed = false;
   let error: string | null = null;
   const ws = new WebSocket(`wss://${realtimeHost}/event/realtime`, ["aws-appsync-event-ws", `header-${header}`]);
@@ -221,6 +222,7 @@ function listen(body: Record<string, unknown>, token: string) {
         resolve();
       } else if (msg.type === "data") {
         for (const e of [msg.event].flat()) {
+          raw.push(String(e));
           try {
             events.push(String((JSON.parse(String(e)) as { type?: string }).type));
           } catch {
@@ -238,7 +240,7 @@ function listen(body: Record<string, unknown>, token: string) {
     });
     setTimeout(resolve, 15_000);
   });
-  return { ready, events, close: () => ws.close(), status: () => ({ subscribed, error }) };
+  return { ready, events, raw, close: () => ws.close(), status: () => ({ subscribed, error }) };
 }
 
 /* -------------------------------------------------------------------- run */
@@ -249,11 +251,17 @@ async function run() {
   runTag = runId;
   const s: State = {
     runId,
-    ids: { centre: `e2e-centre-${runId}`, shelter: `e2e-shelter-${runId}`, van: `e2e-van-${runId}` },
+    ids: {
+      centre: `e2e-centre-${runId}`,
+      shelter: `e2e-shelter-${runId}`,
+      van: `e2e-van-${runId}`,
+      centre2: `e2e-centre2-${runId}`,
+      shelter2: `e2e-shelter2-${runId}`,
+    },
     startedAt: new Date().toISOString(),
     people: {},
   };
-  const { centre, shelter, van } = s.ids;
+  const { centre, shelter, van, centre2, shelter2 } = s.ids;
   const people = s.people;
   save(s);
 
@@ -356,6 +364,16 @@ async function run() {
     capacity: 60,
   });
   check("admin registers a shelter", sh.status === 201, sh);
+  const cTwo = await call(admin, "POST", "/v1/centres", { centreId: centre2, name: "e2e Centre Two" });
+  check("admin registers a second centre (for cross-resource checks)", cTwo.status === 201, cTwo);
+  const sh2 = await call(admin, "POST", "/v1/shelters", {
+    shelterId: shelter2,
+    name: "e2e Shelter Two",
+    latitude: 28.5355,
+    longitude: 77.391,
+    occupancy: 10,
+  });
+  check("admin registers a second shelter (for cross-resource checks)", sh2.status === 201, sh2);
   const v = await call(admin, "POST", "/v1/vehicles", {
     vehicleId: van,
     label: "e2e Van",
@@ -457,6 +475,27 @@ async function run() {
     expectedVersion: 1,
   });
   await deny("centre manager sets the handover PIN", centreMgr, "PUT", `/v1/shelters/${shelter}/pin`, { pin: "1111" });
+
+  // 6b. Resource scope: a manager is refused on a centre or shelter they don't manage.
+  await deny(
+    "centre manager records a donation at another centre",
+    centreMgr,
+    "POST",
+    `/v1/centres/${centre2}/donations`,
+    {
+      intakeId: `e2e-x-${s.runId}`,
+      item: "THERMAL_BLANKET",
+      quantity: 1,
+    },
+  );
+  await deny("shelter manager sets another shelter's PIN", shelterMgr, "PUT", `/v1/shelters/${shelter2}/pin`, {
+    pin: "2468",
+  });
+  await deny("shelter manager edits another shelter's counts", shelterMgr, "PUT", `/v1/shelters/${shelter2}/counts`, {
+    occupancy: 1,
+    stock: { BLANKET: 0, JACKET: 0 },
+    expectedVersion: 1,
+  });
 
   // 7. Donations and intake.
   const intakeId = `e2e-in-${s.runId}`;
@@ -603,10 +642,61 @@ async function run() {
   const back = await stockOf(admin, centre, "THERMAL_BLANKET");
   check("cancelled stock is available again (13)", back.available === 13 && back.held === 0, back);
 
-  // 12. A hold left to expire (checked by `later`).
+  // 11b. PIN lockout is per caller: 5 wrong PINs lock vol2 out, vol1 still delivers.
+  const lockReq = `e2e-lock-${s.runId}`;
+  check(
+    "vol2 claims and collects 1 blanket",
+    (await claim(vol2, lockReq, 1)).status === 201 &&
+      (await call(vol2, "POST", `/v1/reservations/${lockReq}/collect`)).status === 200,
+  );
+  const wrongPin = pin === "111111" ? "222222" : "111111";
+  const tries: number[] = [];
+  for (let i = 0; i < 5; i++)
+    tries.push((await call(vol2, "POST", `/v1/reservations/${lockReq}/deliver`, { pin: wrongPin })).status);
+  check(
+    "wrong PINs 1–4 are refused (403) and the 5th locks the caller out (429)",
+    tries.slice(0, 4).every((x) => x === 403) && tries[4] === 429,
+    tries,
+  );
+  const lockedRight = await call(vol2, "POST", `/v1/reservations/${lockReq}/deliver`, { pin });
+  check("while locked out, even the right PIN is refused (429)", lockedRight.status === 429, lockedRight.status);
+  const other = `e2e-other-${s.runId}`;
+  const otherOk =
+    (await claim(vol1, other, 1)).status === 201 &&
+    (await call(vol1, "POST", `/v1/reservations/${other}/collect`)).status === 200 &&
+    (await call(vol1, "POST", `/v1/reservations/${other}/deliver`, { pin })).status === 200;
+  check("another volunteer is not locked out and delivers with the right PIN", otherOk);
+
+  // 11c. Vans: out of service blocks claims on it; stale updates are refused.
+  const vans = (await call(admin, "GET", "/v1/vehicles")).body.vehicles as { vehicleId: string; version: number }[];
+  const vanVersion = vans.find((x) => x.vehicleId === van)?.version ?? -1;
+  const out1 = await call(admin, "PATCH", `/v1/vehicles/${van}`, {
+    status: "OUT_OF_SERVICE",
+    expectedVersion: vanVersion,
+  });
+  check("admin takes the van out of service", out1.status === 200, out1);
+  const staleVan = await call(admin, "PATCH", `/v1/vehicles/${van}`, {
+    status: "AVAILABLE",
+    expectedVersion: vanVersion,
+  });
+  check("a stale van update is refused (409)", staleVan.status === 409, staleVan.status);
+  const onDeadVan = await claim(vol1, `e2e-deadvan-${s.runId}`, 1, van);
+  check("a claim on an out-of-service van is refused (409)", onDeadVan.status === 409, onDeadVan.body);
+  await deny("volunteer changes a van's status", vol1, "PATCH", `/v1/vehicles/${van}`, {
+    status: "AVAILABLE",
+    expectedVersion: vanVersion + 1,
+  });
+  const back1 = await call(admin, "PATCH", `/v1/vehicles/${van}`, {
+    status: "AVAILABLE",
+    expectedVersion: vanVersion + 1,
+  });
+  check("admin returns the van to service", back1.status === 200, back1);
+
+  // 12. A hold left to expire (checked by `verify`).
   const exp = `e2e-expire-${s.runId}`;
+  const beforeExpiry = await stockOf(admin, centre, "THERMAL_BLANKET");
   check("volunteer holds 2 blankets and walks away", (await claim(vol2, exp, 2)).status === 201);
-  s.expiryHold = { requestId: exp, claimedAt: Date.now(), availableBefore: back.available - 2 };
+  s.expiryHold = { requestId: exp, claimedAt: Date.now(), availableBefore: beforeExpiry.available - 2 };
 
   // 13. Scoped reads.
   const mine = await call(vol1, "GET", "/v1/reservations/mine");
@@ -618,12 +708,45 @@ async function run() {
     vols.status === 200 && volList.length >= 2 && !JSON.stringify(volList).includes("@"),
     { status: vols.status, n: volList.length },
   );
-  const activeList = await call(centreMgr, "GET", "/v1/reservations");
-  check(
-    "GET /v1/reservations (scoped active list) — needs PR #24 deployed",
-    activeList.status === 200,
-    activeList.status === 404 ? "not deployed yet" : activeList.status,
-  );
+  type Active = { requestId: string; centreId: string; shelterId: string; volunteerId: string; status: string };
+  const active = async (token: string) => {
+    const r = await call(token, "GET", "/v1/reservations");
+    return { status: r.status, list: (r.body.reservations ?? []) as Active[], raw: JSON.stringify(r.body) };
+  };
+  const aCentre = await active(centreMgr);
+  check("GET /v1/reservations is deployed (needs PR #24)", aCentre.status === 200, aCentre.status);
+  if (aCentre.status === 200) {
+    const aShelter = await active(shelterMgr);
+    const aVol1 = await active(vol1);
+    const aVol2 = await active(vol2);
+    const aViewer = await active(viewer);
+    check(
+      "centre manager sees only their centre's active reservations",
+      aCentre.list.length >= 2 && aCentre.list.every((r) => r.centreId === centre),
+      aCentre.list.length,
+    );
+    check(
+      "shelter manager sees only their shelter's active reservations",
+      aShelter.list.length >= 2 && aShelter.list.every((r) => r.shelterId === shelter),
+      aShelter.list.length,
+    );
+    check(
+      "a volunteer sees only their own active reservations",
+      aVol1.list.every((r) => r.volunteerId === people.vol1!.sub) &&
+        aVol2.list.length === 2 &&
+        aVol2.list.every((r) => r.volunteerId === people.vol2!.sub),
+      [aVol1.list.length, aVol2.list.length],
+    );
+    check(
+      "only HELD and COLLECTED reservations are listed",
+      aViewer.list.every((r) => r.status === "HELD" || r.status === "COLLECTED"),
+      aViewer.list.map((r) => r.status),
+    );
+    check(
+      "the active list never contains an email address",
+      ![aCentre, aShelter, aVol1, aViewer].some((x) => x.raw.includes("@")),
+    );
+  }
   const audit = await call(admin, "GET", "/v1/audit");
   const actions = new Set(((audit.body.events ?? []) as { action: string }[]).map((e) => e.action));
   check(
@@ -679,10 +802,61 @@ async function run() {
   const suspData = await call(viewer, "GET", "/v1/shelters");
   check("a suspended account's existing token is refused by the data API", suspData.status === 403, suspData.status);
 
-  // 16. Live events arrived for what changed.
+  const react = await call(admin, "PATCH", `/v1/users/${people.viewer!.sub}`, { status: "ACTIVE" });
+  check("admin reactivates the viewer", react.status === 200, react);
+  const reLogin = await auth("login", { email: people.viewer!.email, password: people.viewer!.password });
+  check("a reactivated account can sign in again", reLogin.body.kind === "signed-in", reLogin.status);
+
+  // 16. Live events arrived for what changed, and carry no personal data.
   await new Promise((r) => setTimeout(r, 5_000));
   check("AppSync Events delivered change events during the run", rt.events.length > 0, [...new Set(rt.events)]);
+  const kinds = new Set(rt.events);
+  check(
+    "live events covered inventory, reservations, shelters and vans",
+    ["inventory.updated", "reservation.updated", "shelter.updated", "vehicle.updated"].every((k) => kinds.has(k)),
+    [...kinds],
+  );
+  const leaked = rt.raw.filter(
+    (e) =>
+      e.includes("@") ||
+      Object.values(people).some((p) => (p.sub && e.includes(p.sub)) || e.includes(p.email)) ||
+      /e2e (Admin|Volunteer|Centre Manager|Shelter Manager|Viewer)/.test(e),
+  );
+  check("live events carry no emails, names or user ids", leaked.length === 0, leaked.slice(0, 2));
   rt.close();
+
+  // 17. Reconciliation straight from DynamoDB: every accepted blanket is accounted for.
+  const item = (
+    await doc.send(
+      new GetCommand({
+        TableName: TABLE,
+        ConsistentRead: true,
+        Key: { pk: `CENTRE#${centre}`, sk: "ITEM#THERMAL_BLANKET" },
+      }),
+    )
+  ).Item as { available: number; held: number; collected: number; delivered: number } | undefined;
+  const moves = await doc.send(
+    new QueryCommand({
+      TableName: TABLE,
+      ConsistentRead: true,
+      KeyConditionExpression: "pk = :p AND begins_with(sk, :m)",
+      ExpressionAttributeValues: { ":p": `CENTRE#${centre}`, ":m": "MOVE#" },
+    }),
+  );
+  const accepted = ((moves.Items ?? []) as { kind?: string; quantity?: number }[])
+    .filter((m) => m.kind === "INTAKE_ACCEPTED")
+    .reduce((n, m) => n + (m.quantity ?? 0), 0);
+  const total = item ? item.available + item.held + item.collected + item.delivered : -1;
+  check(
+    "DynamoDB: available + held + collected + delivered = blankets accepted at intake (18)",
+    accepted === 18 && total === 18,
+    { item, accepted },
+  );
+  check(
+    "DynamoDB: delivered 6 (5 + 1), collected 1 (the locked-out run), held 2 (the expiry hold)",
+    item?.delivered === 6 && item.collected === 1 && item.held === 2,
+    item,
+  );
 
   s.checks = checks;
   save(s);
