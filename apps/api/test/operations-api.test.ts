@@ -423,6 +423,8 @@ describe("list endpoints are paged, bounded and keep their scope", () => {
     expect(new Set(subs).size).toBe(subs.length);
     expect(subs).toContain("v-asha");
     expect(subs.length).toBeGreaterThanOrEqual(9);
+    // The People list shows each person's name (it read "undefined" before).
+    for (const u of seen) expect(typeof u.name === "string" && (u.name as string).length > 0).toBe(true);
     for (const c of cursors) expect(Buffer.from(c, "base64url").toString("utf8")).not.toContain("@");
   });
 
