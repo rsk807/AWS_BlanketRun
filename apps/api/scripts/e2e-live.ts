@@ -27,6 +27,8 @@ import {
  * - run:          writes. Creates e2e- people and places, drives every workflow.
  * - verify:       read-only (DynamoDB reads, no sign-in): hold expiry, and the
  *                 hourly demand suggestion once the cold-wave job has run.
+ * - decide:       writes (shelter manager sign-in, two demand decisions).
+ *                 Accepts tonight's blankets, then checks a stale-revision 409.
  * - later:        writes (sign-ins, a demand decision). Demand decisions through
  *                 the API, including a stale-revision refusal.
  * - cleanup-plan: read-only. Lists exactly what cleanup would delete and keep.
@@ -735,6 +737,145 @@ async function cleanup(dryRun: boolean) {
   for (const k of kept) out(`  ${k}`);
 }
 
+/** The stored need record for a shelter and night, read straight from DynamoDB. */
+async function readNeed(shelterId: string, periodKey: string) {
+  const res = await doc.send(
+    new GetCommand({
+      TableName: TABLE,
+      ConsistentRead: true,
+      Key: { pk: `SHELTER#${shelterId}`, sk: `NEED#${periodKey}` },
+    }),
+  );
+  return (res.Item as { revision?: number; record?: NeedView } | undefined) ?? null;
+}
+type NeedView = {
+  revision: number;
+  items: Record<
+    string,
+    { suggested: number; approved: number | null; status: string; suggestedAtDecision: number | null }
+  >;
+  history: { action: string; actor: string; at: string; item?: string }[];
+};
+
+/**
+ * Writes (approved separately): signs in as the e2e shelter manager only,
+ * accepts tonight's blanket suggestion on the current revision, then sends a
+ * jacket decision on the now-stale revision, which must get a 409. Every
+ * result is checked against DynamoDB and the audit log.
+ */
+async function decide() {
+  const s = load();
+  const shelter = "e2e-shelter";
+  const manager = s.people.shelter;
+  if (!manager?.sub) throw new Error("No e2e shelter manager in the state file.");
+  const profile = await doc.send(
+    new GetCommand({ TableName: TABLE, ConsistentRead: true, Key: { pk: `SHELTER#${shelter}`, sk: "PROFILE" } }),
+  );
+  const period = (profile.Item as { forecast?: { periodKey?: string } } | undefined)?.forecast?.periodKey ?? "";
+  const before = await readNeed(shelter, period);
+  check(
+    "current suggestion is revision 1 with 83 blankets pending review",
+    before?.record?.revision === 1 &&
+      before.record.items.BLANKET?.suggested === 83 &&
+      before.record.items.BLANKET.status === "PENDING_REVIEW",
+    before?.record?.items.BLANKET,
+  );
+  if (!before?.record) return;
+  const startedAt = new Date().toISOString();
+
+  const token = await signIn(manager);
+  check("e2e shelter manager signs in", Boolean(token));
+  const viaApi = await call(token, "GET", `/v1/shelters/${shelter}/needs/${period}`);
+  check(
+    "API serves the same revision to the manager",
+    viaApi.status === 200 && (viaApi.body.need as { revision?: number }).revision === before.record.revision,
+    viaApi.status,
+  );
+
+  const accept = await call(token, "POST", `/v1/shelters/${shelter}/needs/${period}/decision`, {
+    item: "BLANKET",
+    kind: "accept",
+    expectedRevision: before.record.revision,
+  });
+  check(
+    "accepting 83 blankets on revision 1 succeeds",
+    accept.status === 200,
+    accept.status === 200 ? undefined : accept,
+  );
+
+  const afterAccept = await readNeed(shelter, period);
+  const b = afterAccept?.record?.items.BLANKET;
+  check(
+    "DynamoDB: revision is now 2",
+    afterAccept?.record?.revision === 2 && afterAccept.revision === 2,
+    afterAccept?.revision,
+  );
+  check(
+    "DynamoDB: blankets ACCEPTED, approved 83, suggested-at-decision 83",
+    b?.status === "ACCEPTED" && b.approved === 83 && b.suggestedAtDecision === 83,
+    b,
+  );
+  check(
+    "DynamoDB: jackets untouched (PENDING_REVIEW, nothing approved)",
+    afterAccept?.record?.items.JACKET?.status === "PENDING_REVIEW" && afterAccept.record.items.JACKET.approved === null,
+    afterAccept?.record?.items.JACKET,
+  );
+  // History is stored newest first.
+  const last = afterAccept?.record?.history[0];
+  check(
+    "DynamoDB: history records the manager's decision",
+    last?.actor === manager.sub && last.action === "ACCEPTED" && last.item === "BLANKET",
+    last,
+  );
+
+  const stale = await call(token, "POST", `/v1/shelters/${shelter}/needs/${period}/decision`, {
+    item: "JACKET",
+    kind: "accept",
+    expectedRevision: before.record.revision,
+  });
+  check("a decision on stale revision 1 is refused with HTTP 409", stale.status === 409, stale);
+  const afterStale = await readNeed(shelter, period);
+  check(
+    "DynamoDB: the stale decision changed nothing",
+    JSON.stringify(afterStale) === JSON.stringify(afterAccept),
+    afterStale?.revision,
+  );
+
+  const day = startedAt.slice(0, 10);
+  const audit = await doc.send(
+    new QueryCommand({
+      TableName: TABLE,
+      ConsistentRead: true,
+      KeyConditionExpression: "pk = :p AND sk >= :s",
+      ExpressionAttributeValues: { ":p": `AUDIT#${day}`, ":s": startedAt },
+    }),
+  );
+  const entries = (audit.Items ?? []) as {
+    action: string;
+    actor: string;
+    target: string;
+    detail?: Record<string, unknown>;
+    sk: string;
+  }[];
+  const needs = entries.filter((e) => e.action.startsWith("need."));
+  check(
+    "audit: exactly one need.accept for e2e-shelter blankets, by the manager",
+    needs.length === 1 &&
+      needs[0]?.action === "need.accept" &&
+      needs[0].actor === manager.sub &&
+      needs[0].target === `SHELTER#${shelter}` &&
+      needs[0].detail?.item === "BLANKET",
+    needs,
+  );
+  check(
+    "audit: the manager's sign-in is recorded",
+    entries.some((e) => e.action === "auth.sign_in" && e.actor === manager.sub),
+    entries.map((e) => e.action),
+  );
+  out(`  audit entries written during this step: ${entries.map((e) => e.sk).join(", ")}`);
+  save(s);
+}
+
 /** Read-only: hold expiry and the hourly demand result, straight from DynamoDB. No sign-in. */
 async function verify() {
   const s = load();
@@ -826,9 +967,10 @@ try {
   if (mode === "run") await run();
   else if (mode === "later") await later();
   else if (mode === "verify") await verify();
+  else if (mode === "decide") await decide();
   else if (mode === "cleanup-plan") await cleanup(true);
   else if (mode === "cleanup") await cleanup(false);
-  else throw new Error("mode: run | verify | later | cleanup-plan | cleanup");
+  else throw new Error("mode: run | verify | decide | later | cleanup-plan | cleanup");
 } finally {
   const failed = checks.filter((c) => !c.ok).length;
   if (checks.length) out(`\n${checks.length - failed} passed, ${failed} failed`);
