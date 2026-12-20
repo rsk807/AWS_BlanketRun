@@ -27,6 +27,18 @@ export function nextPollDelay(realtime: string | undefined, failures: number): n
 }
 /** Push events arrive in bursts (one write touches several records): re-read once per burst. */
 const EVENT_DEBOUNCE_MS = 400;
+/**
+ * At most one push-triggered re-read per tab in this window. Every write is
+ * pushed to every open tab, and each re-read is about 10 API calls, so
+ * without a floor the load grows with writes × open tabs.
+ */
+export const EVENT_READ_FLOOR_MS = 15_000;
+
+/** Delay before a push-triggered re-read: debounce, the per-tab floor, and jitter so tabs don't read in lockstep. */
+export function eventReadDelay(nowMs: number, lastReadAt: number, jitter: number): number {
+  const floor = Math.max(0, lastReadAt + EVENT_READ_FLOOR_MS - nowMs);
+  return Math.max(EVENT_DEBOUNCE_MS, floor) + Math.round(jitter * 2000);
+}
 /** Plot assignments, so each record keeps its place in the village on this device. Ids only, no personal data. */
 const PLOTS_KEY = "br-plots";
 
@@ -101,10 +113,12 @@ export function useLiveEntitySync() {
     let again = false;
     let disconnect: (() => void) | null = null;
     let failures = 0;
+    let lastReadAt = 0;
     let lastRealtime: string | undefined;
 
     const read = async () => {
       window.clearTimeout(timer);
+      lastReadAt = Date.now();
       try {
         const snapshot = await readLiveEntities(user, loadMemory());
         if (cancelled) return;
@@ -168,7 +182,7 @@ export function useLiveEntitySync() {
           },
           onEvent: () => {
             window.clearTimeout(debounce);
-            debounce = window.setTimeout(trigger, EVENT_DEBOUNCE_MS);
+            debounce = window.setTimeout(trigger, eventReadDelay(Date.now(), lastReadAt, Math.random()));
           },
         });
       })
