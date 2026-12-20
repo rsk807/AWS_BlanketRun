@@ -147,6 +147,7 @@ export function assignPlots(
 const ITEM_LABEL: Record<string, string> = {
   THERMAL_BLANKET: "Thermal Blankets",
   WINTER_COAT: "Insulated Coats",
+  SLEEPING_BAG: "Sub-Zero Sleeping Bags",
 };
 
 function geoOf(lat: number | null, lng: number | null) {
@@ -157,9 +158,13 @@ function geoOf(lat: number | null, lng: number | null) {
 export function toCentre(api: ApiCentre, plot: Plot): DonationCentre {
   const inventory: InventoryItem[] = [];
   for (const line of api.stock) {
-    const itemType = INVENTORY_ITEM_FOR_SUPPLY[line.item as keyof typeof INVENTORY_ITEM_FOR_SUPPLY] as
-      | ItemType
-      | undefined;
+    // The API keys stock by item type (CENTRE#…/ITEM#THERMAL_BLANKET). Supply
+    // names (BLANKET, JACKET) belong to demand decisions; accept them too.
+    const itemType = (
+      line.item in ITEM_LABEL
+        ? line.item
+        : INVENTORY_ITEM_FOR_SUPPLY[line.item as keyof typeof INVENTORY_ITEM_FOR_SUPPLY]
+    ) as ItemType | undefined;
     if (!itemType) continue;
     inventory.push({
       itemType,

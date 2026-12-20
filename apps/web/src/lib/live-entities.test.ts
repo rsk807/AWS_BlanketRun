@@ -8,7 +8,7 @@ const centre = (id: string, extra: Partial<ApiCentre> = {}): ApiCentre => ({
   latitude: 28.6,
   longitude: 77.2,
   active: true,
-  stock: [{ item: "BLANKET", available: 40, held: 5, collected: 2, delivered: 9, version: 3 }],
+  stock: [{ item: "THERMAL_BLANKET", available: 40, held: 5, collected: 2, delivered: 9, version: 3 }],
   ...extra,
 });
 const shelter = (id: string, extra: Partial<ApiShelter> = {}): ApiShelter => ({
@@ -73,6 +73,42 @@ describe("mapping API records", () => {
       collectedQty: 2,
       deliveredQty: 9,
     });
+  });
+
+  test("stock lines as the API sends them (item types) all reach the inventory", () => {
+    // GET /v1/centres returns CENTRE#…/ITEM#<item type>. Before this fix every
+    // line was dropped, so live centres showed no stock and volunteers saw
+    // "Item (0 available)" with an empty list.
+    const line = (item: string, available: number) => ({
+      item,
+      available,
+      held: 0,
+      collected: 0,
+      delivered: 0,
+      version: 1,
+    });
+    const c = buildSnapshot(
+      [
+        centre("c-1", {
+          stock: [line("THERMAL_BLANKET", 15), line("WINTER_COAT", 4), line("SLEEPING_BAG", 2), line("TORCH", 9)],
+        }),
+      ],
+      [],
+    ).centres[0];
+    expect(c.inventory.map((i) => [i.itemType, i.availableQty])).toEqual([
+      ["THERMAL_BLANKET", 15],
+      ["WINTER_COAT", 4],
+      ["SLEEPING_BAG", 2],
+    ]);
+    expect(c.status).toBe("ONLINE");
+  });
+
+  test("a supply name (BLANKET) is still understood", () => {
+    const c = buildSnapshot(
+      [centre("c-1", { stock: [{ item: "BLANKET", available: 3, held: 0, collected: 0, delivered: 0, version: 1 }] })],
+      [],
+    ).centres[0];
+    expect(c.inventory[0]).toMatchObject({ itemType: "THERMAL_BLANKET", availableQty: 3 });
   });
 
   test("shelters never get an invented capacity or need", () => {
